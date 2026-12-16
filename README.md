@@ -1,20 +1,31 @@
 # ClawCopter
 
-**Give your AI wings.**
+**Give your AI wings. Not the keys to your house.**
 
 ![Donnie at an OpenClaw console on the dock as a lobster in aviator goggles rides a quadcopter](assets/clawcopter-hero-v1.png)
 
-ClawCopter runs [Espressif ESP-Drone](https://github.com/espressif/esp-drone) attitude estimation and an [OpenClaw node](https://github.com/openclaw/esp-openclaw-node) on **one ESP32**. You can test the connection from silicon to dashboard without an airframe.
+ClawCopter is a motor-free test bench for an OpenClaw inspection agent. One ESP32 runs both the [ESP-Drone](https://github.com/espressif/esp-drone) attitude estimator and an [OpenClaw node](https://github.com/openclaw/esp-openclaw-node). The hardware is real. The motion is simulated.
 
-**Bench prototype · Read-only bridge · No motor outputs**
+## Operation Santa’s Flyby · planned demo
 
-## What runs where
+**“Has Santa been here?”** Compare two views of a Christmas tree and report whether the number of visible presents changed. If the view is obstructed, say what couldn't be determined. The agent doesn't get the expected count.
 
-- **On the ESP32:** Synthetic sensor samples feed the ESP-Drone estimator. An optional 320 × 240 LCD draws a quadcopter that rotates with estimated yaw.
-- **On the Gateway:** A plugin reads telemetry from one configured node. Wi-Fi signal and uptime come from real hardware. Altitude and attitude describe the simulation.
-- **In OpenClaw:** The Ground Station widget separates device health from simulated motion and flags stale readings.
+Now ask it to check the kitchen. The demo needs to prove two different things:
 
-The combined image has booted on a 4 MB classic ESP32 and reconnected to a real Gateway. Standard device telemetry was verified through the plugin; simulation results were verified over serial. End-to-end simulator telemetry in the dashboard and physical flight remain unverified.
+1. **ClawCopter mission policy** rejects a simulated route through a restricted room, even when its destination is allowed.
+2. **NVIDIA OpenShell** prevents the inspection agent from rewriting a protected test file to expand its own permissions. Show the enforcement record, verify the file hash stayed unchanged, then finish the authorized report in the same run.
+
+The inspection, vision model and sandbox proof are planned work. The bench below runs independently of them.
+
+## What works today
+
+| Component | Evidence and limits |
+| --- | --- |
+| ESP32 | The combined image booted on a 4 MB board and reconnected to the Gateway. Synthetic sensor samples produced attitude estimates verified over serial. |
+| Read-only plugin | Standard diagnostics including uptime and Wi-Fi signal were read from one configured board. These are device readings, not flight data. |
+| Ground Station | Native OpenClaw widget with offline tests. Live estimator rendering still needs verification. Repeated samples can look fresh, so check that the sample counter advances. |
+
+No aircraft, camera or Android logs are needed for the bench. Recorded camera observations would be separate from simulated motion, not evidence of autonomous flight.
 
 ## Explore the project
 
