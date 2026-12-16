@@ -2,7 +2,7 @@
 
 **Give your AI wings. Not the keys to your house.**
 
-![Donnie at an OpenClaw console on the dock as a lobster in aviator goggles rides a quadcopter](assets/clawcopter-hero-v1.png)
+![Operation Santa’s Flyby: ClawCopter watches over a sleeping Donnie and a DGX Spark under the Christmas tree](assets/santas-flyby.png)
 
 ClawCopter is a motor-free test bench for an OpenClaw inspection agent. One ESP32 runs both the [ESP-Drone](https://github.com/espressif/esp-drone) attitude estimator and an [OpenClaw node](https://github.com/openclaw/esp-openclaw-node). The hardware is real. The motion is simulated.
 
