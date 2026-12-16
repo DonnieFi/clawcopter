@@ -32,3 +32,9 @@ python3 -B docs/contract/validate.py
 These checks use fixtures. No board, Wi-Fi credentials or Gateway access required.
 
 Built for the OpenClaw Holiday Hackathon. The banner illustrates the idea, not a flight test.
+
+## Development display
+
+![ClawCopter simulation display](docs/display-preview.png)
+
+Rendered from the LCD drawing code using a recorded yaw sample, not a photograph or live feed.
