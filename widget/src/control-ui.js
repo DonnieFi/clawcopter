@@ -1,0 +1,817 @@
+// Native OpenClaw Control UI dashboard widget source for ClawCopter.
+// Live mode polls `clawcopter.telemetry` through the host request API with a
+// 3000 ms deadline and 1000 ms non-overlapping poll cadence. Fixture mode is
+// entered only when an explicit `fixture` widget prop is supplied.
+
+import {
+  FIXTURE_SCENARIOS,
+  FIXTURE_SOURCE_LABEL,
+  buildWidgetView as buildFixtureView,
+  defaultFixtureId,
+  getFixtureScenario,
+  getFixtureTelemetry,
+} from "./telemetry.js";
+import {
+  LIVE_FRESHNESS_TTL_MS,
+  LIVE_POLL_INTERVAL_MS,
+  buildLiveView,
+  createTelemetryModel,
+} from "./live.js";
+
+export const PLUGIN_ID = "clawcopter";
+export const WIDGET_ID = "clawcopter-telemetry";
+export const REQUEST_TIMEOUT_MS = 3_000;
+const TICK_INTERVAL_MS = 500;
+const TELEMETRY_METHOD = "clawcopter.telemetry";
+const STYLE_ATTRIBUTE = "data-clawcopter-widget-style";
+
+const WIDGET_CSS = `
+.cc-telemetry {
+  --cc-bg: var(--card, #ffffff);
+  --cc-fg: var(--card-foreground, #111827);
+  --cc-muted: var(--muted-foreground, #4b5563);
+  --cc-border: var(--border, #d1d5db);
+  --cc-soft: var(--muted, #f3f4f6);
+  --cc-accent: #0f766e;
+  --cc-sim: #b45309;
+  color: var(--cc-fg);
+  background: var(--cc-bg);
+  border: 1px solid var(--cc-border);
+  border-radius: 12px;
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  font: inherit;
+  line-height: 1.4;
+}
+.cc-telemetry * { box-sizing: border-box; }
+.cc-telemetry__eyebrow {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--cc-muted);
+  text-transform: uppercase;
+}
+.cc-telemetry__title { margin: 2px 0 0; font-size: 1.1rem; }
+.cc-telemetry__banner {
+  padding: 8px 10px;
+  border: 2px dashed var(--cc-accent);
+  border-radius: 8px;
+  background: #f0fdfa;
+  color: #134e4a;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+.cc-telemetry[data-mode="fixture"] .cc-telemetry__banner {
+  border-color: #b45309;
+  background: #fffbeb;
+  color: #78350f;
+}
+.cc-telemetry__controls { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.cc-telemetry__control { display: grid; gap: 4px; font-size: 0.78rem; color: var(--cc-muted); }
+.cc-telemetry__select {
+  font: inherit;
+  color: inherit;
+  background: var(--cc-bg);
+  border: 1px solid var(--cc-border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  max-width: 100%;
+}
+.cc-telemetry__status {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cc-border);
+  background: var(--cc-soft);
+  font-size: 0.84rem;
+}
+.cc-telemetry__status[data-state="fresh"] { border-color: #15803d; background: #f0fdf4; color: #14532d; }
+.cc-telemetry__status[data-state="stale"] { border-color: #a16207; background: #fefce8; color: #713f12; }
+.cc-telemetry__status[data-state="offline"] { border-color: #b91c1c; background: #fef2f2; color: #7f1d1d; }
+.cc-telemetry__status[data-state="unavailable"] { border-color: #6b7280; background: #f9fafb; color: #374151; }
+.cc-telemetry__state-label { display: block; font-weight: 800; letter-spacing: 0.04em; }
+.cc-telemetry__state-detail { display: block; margin-top: 2px; }
+.cc-telemetry__hero {
+  display: grid;
+  grid-template-columns: minmax(190px, 0.9fr) minmax(190px, 1.1fr);
+  gap: 12px;
+  align-items: stretch;
+}
+@media (max-width: 560px) {
+  .cc-telemetry__hero { grid-template-columns: 1fr; }
+}
+.cc-telemetry__graphic {
+  border: 1px solid var(--cc-border);
+  border-radius: 10px;
+  padding: 10px;
+  background:
+    radial-gradient(circle at 50% 28%, rgba(13, 148, 136, 0.14), transparent 60%),
+    var(--cc-soft);
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.cc-telemetry__graphic[data-available="false"] { opacity: 0.72; }
+.cc-telemetry__graphic-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cc-muted);
+}
+.cc-telemetry__graphic-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  color: var(--cc-muted);
+  font-size: 0.64rem;
+}
+.cc-telemetry__graphic[data-state="fresh"] .cc-telemetry__graphic-badge { color: #15803d; }
+.cc-telemetry__graphic[data-state="stale"] .cc-telemetry__graphic-badge { color: #a16207; }
+.cc-telemetry__graphic[data-state="offline"] .cc-telemetry__graphic-badge { color: #b91c1c; }
+.cc-drone { width: 100%; height: auto; display: block; max-height: 190px; }
+.cc-drone__arm { stroke: #334155; stroke-width: 8; stroke-linecap: round; }
+.cc-drone__arm-edge { stroke: #94a3b8; stroke-width: 2; stroke-linecap: round; }
+.cc-drone__motor { fill: #1e293b; stroke: #0f172a; stroke-width: 2; }
+.cc-drone__hub { fill: #e2e8f0; }
+.cc-drone__body { fill: #0f766e; stroke: #115e59; stroke-width: 3; }
+.cc-drone__canopy { fill: #14b8a6; }
+.cc-drone__nose { fill: #f59e0b; }
+.cc-drone__camera { fill: #0f172a; }
+.cc-drone__lens { fill: #38bdf8; }
+.cc-drone__prop { fill: rgba(15, 118, 110, 0.22); stroke: rgba(15, 118, 110, 0.65); stroke-width: 2; transform-box: fill-box; transform-origin: center; }
+.cc-drone__shadow { fill: rgba(15, 23, 42, 0.22); }
+.cc-telemetry__graphic[data-animating="true"] .cc-drone__prop { animation: cc-drone-spin 0.42s linear infinite; }
+.cc-telemetry__graphic[data-animating="true"] .cc-drone__prop--b { animation-direction: reverse; animation-duration: 0.36s; }
+.cc-telemetry__graphic[data-animating="false"] .cc-drone__prop { animation: none; }
+@keyframes cc-drone-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .cc-telemetry__graphic[data-animating="true"] .cc-drone__prop { animation: none; }
+}
+.cc-telemetry__graphic-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.cc-telemetry__chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--cc-border);
+  background: var(--cc-bg);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+.cc-telemetry__graphic-note { margin: 0; font-size: 0.68rem; color: var(--cc-muted); }
+.cc-telemetry__groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.cc-telemetry__group {
+  border: 1px solid var(--cc-border);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--cc-soft);
+  min-width: 0;
+}
+.cc-telemetry__group[data-current="false"] { opacity: 0.86; border-style: dashed; }
+.cc-telemetry__group--sim { border-left: 4px solid var(--cc-sim); }
+.cc-telemetry__group--board { border-left: 4px solid var(--cc-accent); }
+.cc-telemetry__group h4 { margin: 0; font-size: 0.88rem; letter-spacing: 0.02em; }
+.cc-telemetry__group-subtitle { margin: 3px 0 10px; color: var(--cc-muted); font-size: 0.75rem; }
+.cc-telemetry__caption {
+  margin: 0 0 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--cc-muted);
+}
+.cc-telemetry__readings { margin: 0; display: grid; gap: 8px; }
+.cc-telemetry__reading { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.cc-telemetry__reading dt { color: var(--cc-muted); font-size: 0.8rem; }
+.cc-telemetry__reading dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+.cc-telemetry__note { margin: 0; font-size: 0.78rem; color: var(--cc-muted); }
+.cc-telemetry__meta { margin: 0; color: var(--cc-muted); font-size: 0.76rem; }
+.cc-telemetry__footer { margin: 0; font-size: 0.72rem; color: var(--cc-muted); }
+`;
+
+function element(doc, tag, className, text) {
+  const node = doc.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function svgElement(doc, tag, attrs = {}) {
+  const node = doc.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attrs)) {
+    node.setAttribute(name, String(value));
+  }
+  return node;
+}
+
+function createStatus(doc) {
+  const status = element(doc, "div", "cc-telemetry__status");
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-live", "polite");
+  const label = element(doc, "span", "cc-telemetry__state-label");
+  const detail = element(doc, "span", "cc-telemetry__state-detail");
+  status.append(label, detail);
+  return { status, label, detail };
+}
+
+function updateStatus(status, view) {
+  status.status.setAttribute("data-state", view.state);
+  status.label.textContent = view.stateLabel;
+  status.detail.textContent = view.stateDetail;
+}
+
+function createGroup(doc, titleId, extraClass) {
+  const group = element(doc, "section", `cc-telemetry__group ${extraClass ?? ""}`.trim());
+  group.setAttribute("aria-labelledby", titleId);
+  const title = element(doc, "h4");
+  title.id = titleId;
+  const subtitle = element(doc, "p", "cc-telemetry__group-subtitle");
+  const caption = element(doc, "p", "cc-telemetry__caption");
+  const list = element(doc, "dl", "cc-telemetry__readings");
+  group.append(title, subtitle, caption, list);
+  return { group, title, subtitle, caption, list };
+}
+
+function fillGroup(group, data) {
+  group.group.setAttribute("data-current", String(Boolean(data.current)));
+  group.group.setAttribute("data-state", data.state ?? (data.current ? "fresh" : "stale"));
+  group.title.textContent = data.title;
+  group.subtitle.textContent = data.subtitle;
+  group.caption.textContent = data.sourceLabel
+    ? `${data.caption} · ${data.sourceLabel}`
+    : data.caption;
+  const rows = data.items.map((item) => {
+    const doc = group.list.ownerDocument;
+    const row = element(doc, "div", "cc-telemetry__reading");
+    const term = element(doc, "dt", null, item.label);
+    const description = element(doc, "dd", null, item.value);
+    row.append(term, description);
+    return row;
+  });
+  group.list.replaceChildren(...rows);
+}
+
+function createGraphic(doc) {
+  const panel = element(doc, "div", "cc-telemetry__graphic");
+  const head = element(doc, "div", "cc-telemetry__graphic-head");
+  const headTitle = element(doc, "span", null, "SIMULATED CRAFT — ESTIMATOR DRIVEN");
+  const badge = element(doc, "span", "cc-telemetry__graphic-badge");
+  head.append(headTitle, badge);
+
+  const svg = svgElement(doc, "svg", {
+    class: "cc-drone",
+    viewBox: "0 0 260 190",
+    role: "img",
+  });
+  const defs = svgElement(doc, "defs");
+  const shield = svgElement(doc, "title");
+  shield.textContent = "Simulated quadcopter graphic";
+  defs.append(shield);
+  const shadow = svgElement(doc, "ellipse", {
+    class: "cc-drone__shadow",
+    cx: 130,
+    cy: 166,
+    rx: 48,
+    ry: 8,
+  });
+  const craft = svgElement(doc, "g", { class: "cc-drone__craft" });
+
+  const armCoords = [
+    [-48, -34],
+    [48, -34],
+    [-48, 34],
+    [48, 34],
+  ];
+  armCoords.forEach(([x, y], index) => {
+    craft.append(
+      svgElement(doc, "line", {
+        class: "cc-drone__arm",
+        x1: 0,
+        y1: 0,
+        x2: x,
+        y2: y,
+      }),
+      svgElement(doc, "line", {
+        class: "cc-drone__arm-edge",
+        x1: 0,
+        y1: 0,
+        x2: x,
+        y2: y,
+      }),
+    );
+    const motor = svgElement(doc, "g", {
+      class: "cc-drone__motor-group",
+      transform: `translate(${x} ${y})`,
+    });
+    motor.append(
+      svgElement(doc, "circle", { class: "cc-drone__motor", cx: 0, cy: 0, r: 10 }),
+      svgElement(doc, "circle", { class: "cc-drone__hub", cx: 0, cy: 0, r: 4 }),
+      svgElement(doc, "ellipse", {
+        class: `cc-drone__prop ${index % 2 === 0 ? "cc-drone__prop--a" : "cc-drone__prop--b"}`,
+        cx: 0,
+        cy: 0,
+        rx: 24,
+        ry: 6,
+      }),
+      svgElement(doc, "ellipse", {
+        class: `cc-drone__prop ${index % 2 === 0 ? "cc-drone__prop--a" : "cc-drone__prop--b"}`,
+        cx: 0,
+        cy: 0,
+        rx: 24,
+        ry: 6,
+        transform: "rotate(90)",
+      }),
+    );
+    craft.append(motor);
+  });
+
+  craft.append(
+    svgElement(doc, "path", {
+      class: "cc-drone__nose",
+      d: "M -9 -20 L 0 -34 L 9 -20 Z",
+    }),
+    svgElement(doc, "rect", {
+      class: "cc-drone__body",
+      x: -30,
+      y: -21,
+      width: 60,
+      height: 42,
+      rx: 14,
+    }),
+    svgElement(doc, "rect", {
+      class: "cc-drone__canopy",
+      x: -18,
+      y: -14,
+      width: 36,
+      height: 13,
+      rx: 7,
+    }),
+    svgElement(doc, "circle", { class: "cc-drone__camera", cx: 0, cy: 9, r: 10 }),
+    svgElement(doc, "circle", { class: "cc-drone__lens", cx: 0, cy: 9, r: 4 }),
+  );
+
+  svg.append(shadow, craft);
+
+  const chips = element(doc, "div", "cc-telemetry__graphic-chips");
+  const phaseChip = element(doc, "span", "cc-telemetry__chip", "Phase: —");
+  const altChip = element(doc, "span", "cc-telemetry__chip", "Altitude: —");
+  const attitudeChip = element(doc, "span", "cc-telemetry__chip", "Attitude: —");
+  chips.append(phaseChip, altChip, attitudeChip);
+  const note = element(doc, "p", "cc-telemetry__graphic-note");
+  panel.append(head, svg, chips, note);
+
+  return { panel, headTitle, badge, svg, shadow, craft, phaseChip, altChip, attitudeChip, note };
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function updateGraphic(graphic, data) {
+  const panel = graphic.panel;
+  const available = Boolean(data.available);
+  panel.setAttribute("data-available", String(available));
+  panel.setAttribute("data-state", data.state);
+  panel.setAttribute("data-current", String(Boolean(data.current)));
+  panel.setAttribute("data-animating", String(Boolean(data.animating)));
+  graphic.headTitle.textContent = data.headTitle;
+  graphic.badge.textContent =
+    data.state === "fresh"
+      ? "FRESH"
+      : data.state === "stale"
+        ? "FROZEN"
+        : data.state === "offline"
+          ? "OFFLINE"
+          : "UNAVAILABLE";
+
+  const altitude = available ? clamp(data.altitudeM ?? 0, 0, 1.2) : 0;
+  const roll = available ? clamp(data.rollDeg ?? 0, -45, 45) : 0;
+  const pitch = available ? clamp(data.pitchDeg ?? 0, -45, 45) : 0;
+  const yaw = available ? data.yawDeg ?? 0 : 0;
+
+  const x = 130 + roll * 0.55;
+  const y = 92 + pitch * 0.55 - altitude * 14;
+  const scale = available ? 1 - altitude * 0.055 : 0.86;
+  graphic.craft.setAttribute(
+    "transform",
+    `translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${yaw.toFixed(1)}) scale(${scale.toFixed(3)})`,
+  );
+  graphic.craft.setAttribute("opacity", available ? "1" : "0.3");
+  graphic.shadow.setAttribute("rx", (available ? 50 - altitude * 10 : 44).toFixed(1));
+  graphic.shadow.setAttribute("ry", (available ? 8.5 - altitude * 1.5 : 7).toFixed(1));
+  graphic.shadow.setAttribute("opacity", (available ? 0.3 - altitude * 0.08 : 0.18).toFixed(2));
+
+  if (available) {
+    graphic.phaseChip.textContent = `Phase: ${data.phase ?? "unavailable"}`;
+    graphic.altChip.textContent = `Altitude: ${data.altitudeM.toFixed(2)} m`;
+    graphic.attitudeChip.textContent = `Roll ${data.rollDeg.toFixed(1)}° · Pitch ${data.pitchDeg.toFixed(1)}° · Yaw ${data.yawDeg.toFixed(0)}°`;
+    graphic.note.textContent = data.note;
+    graphic.svg.setAttribute(
+      "aria-label",
+      `Simulated quadcopter: ${data.phase ?? "unknown phase"}, altitude ${data.altitudeM.toFixed(2)} metres, roll ${data.rollDeg.toFixed(1)} degrees, pitch ${data.pitchDeg.toFixed(1)} degrees, yaw ${data.yawDeg.toFixed(1)} degrees. ${data.current ? "Current estimator reading." : "Reading frozen and not current."}`,
+    );
+  } else {
+    graphic.phaseChip.textContent = "Phase: unavailable";
+    graphic.altChip.textContent = "Altitude: unavailable";
+    graphic.attitudeChip.textContent = "Attitude: unavailable";
+    graphic.note.textContent = data.note;
+    graphic.svg.setAttribute(
+      "aria-label",
+      "Simulated quadcopter graphic unavailable because no valid estimator readings are present.",
+    );
+  }
+}
+
+/**
+ * Promise wrapper enforcing a finite local request deadline. The underlying
+ * host.request cannot be aborted, but late resolution is ignored and the
+ * deadline is cleared on abort/dispose.
+ */
+export function requestWithDeadline(host, { timeoutMs = REQUEST_TIMEOUT_MS, signal } = {}) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer;
+    const cleanup = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      if (signal && typeof signal.removeEventListener === "function") {
+        signal.removeEventListener("abort", onAbort);
+      }
+    };
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn(value);
+    };
+    const onAbort = () => {
+      const error = new Error("Telemetry request aborted");
+      error.code = "ABORTED";
+      finish(reject, error);
+    };
+
+    timer = setTimeout(() => {
+      const error = new Error(
+        `No telemetry completion within ${timeoutMs} ms; request was not retried`,
+      );
+      error.code = "REQUEST_TIMEOUT";
+      finish(reject, error);
+    }, timeoutMs);
+
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      if (typeof signal.addEventListener === "function") {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+    }
+
+    Promise.resolve()
+      .then(() => host.request(TELEMETRY_METHOD, {}))
+      .then(
+        (value) => finish(resolve, value),
+        (error) => finish(reject, error instanceof Error ? error : new Error(String(error))),
+      );
+  });
+}
+
+function fixtureModeRequested(context) {
+  const props = context?.props?.widget?.props;
+  return Boolean(
+    props &&
+      Object.prototype.hasOwnProperty.call(props, "fixture") &&
+      props.fixture !== undefined &&
+      props.fixture !== null,
+  );
+}
+
+function buildCommonLayout(doc, rootTitleId) {
+  const heading = element(doc, "header");
+  const eyebrow = element(doc, "div", "cc-telemetry__eyebrow", "CLAWCOPTER · NATIVE DASHBOARD WIDGET");
+  const title = element(doc, "h3", "cc-telemetry__title", "Board telemetry & simulated flight");
+  title.id = rootTitleId;
+  heading.append(eyebrow, title);
+  const banner = element(doc, "div", "cc-telemetry__banner");
+  banner.setAttribute("role", "note");
+  const status = createStatus(doc);
+  const hero = element(doc, "div", "cc-telemetry__hero");
+  const graphic = createGraphic(doc);
+  const groups = element(doc, "div", "cc-telemetry__groups");
+  const board = createGroup(doc, `${rootTitleId}-board`, "cc-telemetry__group--board");
+  const simulation = createGroup(doc, `${rootTitleId}-sim`, "cc-telemetry__group--sim");
+  groups.append(board.group, simulation.group);
+  hero.append(graphic.panel, groups);
+  const note = element(doc, "p", "cc-telemetry__note");
+  const meta = element(doc, "p", "cc-telemetry__meta");
+  const footer = element(doc, "p", "cc-telemetry__footer");
+  const root = element(doc, "section", "cc-telemetry");
+  root.setAttribute("aria-labelledby", rootTitleId);
+  root.append(heading, banner, status.status, hero, note, meta, footer);
+  return { root, banner, status, graphic, board, simulation, note, meta, footer };
+}
+
+function mountFixtureWidget(container, context, doc, layout, requestedFixture) {
+  let disposed = false;
+  const scenarioId =
+    typeof requestedFixture === "string" && getFixtureScenario(requestedFixture)
+      ? requestedFixture
+      : defaultFixtureId();
+
+  const controls = element(doc, "div", "cc-telemetry__controls");
+  const control = element(doc, "label", "cc-telemetry__control", "Fixture scenario");
+  const select = element(doc, "select", "cc-telemetry__select");
+  select.setAttribute("aria-label", "Fixture scenario");
+  for (const scenario of FIXTURE_SCENARIOS) {
+    const option = doc.createElement("option");
+    option.value = scenario.id;
+    option.textContent = scenario.label;
+    select.append(option);
+  }
+  select.value = scenarioId;
+  control.append(select);
+  controls.append(control);
+  layout.root.insertBefore?.(controls, layout.banner);
+  if (typeof layout.root.insertBefore !== "function") {
+    // Minimal DOM stub fallback: prepend by rebuilding children order.
+    layout.root.children.unshift(controls);
+    controls.parent = layout.root;
+  }
+  layout.root.setAttribute("data-mode", "fixture");
+  layout.root.setAttribute("data-fixture", "true");
+
+  let fixtureId = scenarioId;
+  let anchorNow = Date.now();
+  let anchorClock = anchorNow;
+  const fixtureNow = () => anchorNow + (Date.now() - anchorClock);
+
+  const render = () => {
+    if (disposed) return;
+    const now = fixtureNow();
+    const telemetry = getFixtureTelemetry(fixtureId, now);
+    const view = buildFixtureView(telemetry, now);
+    layout.banner.textContent = view.sourceBanner;
+    updateStatus(layout.status, view);
+    fillGroup(layout.board, view.diagnostics);
+    fillGroup(layout.simulation, view.simulation);
+    const scenario = getFixtureScenario(fixtureId);
+    const sample = telemetry.sample;
+    updateGraphic(layout.graphic, {
+      available: true,
+      state: view.state,
+      current: view.current,
+      headTitle: "FIXTURE QUADCOPTER — LABELED SYNTHETIC",
+      phase: scenario?.id === "fresh-hover" || scenario?.id === "stale-hover" || scenario?.id === "recovered-hover" ? "hover" : "ground",
+      altitudeM: sample.altitudeM,
+      rollDeg: sample.rollDeg,
+      pitchDeg: sample.pitchDeg,
+      yawDeg: sample.yawDeg,
+      animating: view.current && (scenario?.id === "fresh-hover" || scenario?.id === "recovered-hover"),
+      note: `${FIXTURE_SOURCE_LABEL}. Graphic reacts only to synthetic fixture values.`,
+    });
+    layout.note.textContent = `${view.scenarioLabel}. ${view.note}`;
+    layout.meta.textContent = `Fixture sample age: ${view.ageLabel} · Sample timestamp: ${view.sampleTimestampLabel} · No live telemetry requested`;
+    layout.footer.textContent = view.footer;
+    layout.root.setAttribute("data-state", view.state);
+  };
+
+  const onSelect = () => {
+    if (disposed) return;
+    if (!getFixtureScenario(select.value)) return;
+    fixtureId = select.value;
+    anchorNow = Date.now();
+    anchorClock = anchorNow;
+    render();
+  };
+  select.addEventListener("change", onSelect);
+
+  const timer = setInterval(render, LIVE_POLL_INTERVAL_MS);
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    clearInterval(timer);
+    select.removeEventListener("change", onSelect);
+    layout.root.remove();
+  };
+  const signal = context?.signal;
+  if (signal && typeof signal.addEventListener === "function") {
+    if (signal.aborted) dispose();
+    else signal.addEventListener("abort", dispose, { once: true });
+  }
+
+  render();
+  return { update() {}, dispose };
+}
+
+function mountLiveWidget(container, context, doc, layout) {
+  let currentContext = context;
+  let disposed = false;
+  let inFlight = false;
+  let sequence = 0;
+  let activeAbort = null;
+  const model = createTelemetryModel({ freshnessTtlMs: LIVE_FRESHNESS_TTL_MS });
+  layout.root.setAttribute("data-mode", "live");
+  layout.root.setAttribute("data-fixture", "false");
+
+  const render = () => {
+    if (disposed) return;
+    const now = Date.now();
+    const snapshot = model.snapshot(now);
+    const view = buildLiveView(snapshot, now);
+    layout.banner.textContent = view.banner;
+    updateStatus(layout.status, view);
+    fillGroup(layout.board, view.board);
+    fillGroup(layout.simulation, view.simulation);
+    updateGraphic(layout.graphic, {
+      available: view.graphic.available,
+      state: view.graphic.state,
+      current: view.graphic.current,
+      headTitle: "SIMULATED CRAFT — ESTIMATOR DRIVEN",
+      phase: view.graphic.phase,
+      altitudeM: view.graphic.altitudeM,
+      rollDeg: view.graphic.rollDeg,
+      pitchDeg: view.graphic.pitchDeg,
+      yawDeg: view.graphic.yawDeg,
+      animating: view.graphic.animating,
+      note:
+        view.graphic.state === "fresh"
+          ? "Graphic follows available estimator readings; it never drives motors."
+          : "Graphic frozen. No estimator extrapolation or fixture substitution.",
+    });
+    const rejected = snapshot.rejectedKeys ?? [];
+    layout.note.textContent =
+      rejected.length > 0
+        ? `Rejected malformed payloads: ${rejected.join(", ")}. Retained valid data was not replaced.`
+        : snapshot.lastFailureReason && snapshot.state !== "fresh"
+          ? `Last request issue: ${snapshot.lastFailureReason}`
+          : "Live response fields: online, info, status, wifi, estimator, diagnostics. Each payload must be an object or null.";
+    layout.meta.textContent = `Freshness window: ${LIVE_FRESHNESS_TTL_MS / 1000} s (fresh through the inclusive boundary) · Poll: ${LIVE_POLL_INTERVAL_MS / 1000} s · Request deadline: ${REQUEST_TIMEOUT_MS / 1000} s · Sample age: ${view.sampleAgeLabel}`;
+    layout.footer.textContent = view.footer;
+    layout.root.setAttribute("data-state", view.state);
+  };
+
+  const cancelInFlight = () => {
+    sequence += 1;
+    if (activeAbort) {
+      activeAbort.abort();
+      activeAbort = null;
+    }
+    inFlight = false;
+  };
+
+  const connectionUsable = () => {
+    const connection = currentContext?.host?.connection;
+    if (!connection) return true;
+    return connection.connected !== false && connection.canRead !== false;
+  };
+
+  const poll = () => {
+    if (disposed) return;
+    const host = currentContext?.host;
+    if (!host || typeof host.request !== "function") {
+      model.markFailure("Host request API is unavailable", Date.now());
+      render();
+      return;
+    }
+    if (!connectionUsable()) {
+      if (inFlight) cancelInFlight();
+      model.markFailure("Gateway connection is offline or lacks read access", Date.now());
+      render();
+      return;
+    }
+    if (inFlight) return;
+
+    inFlight = true;
+    const seq = ++sequence;
+    const abort = typeof AbortController === "function" ? new AbortController() : null;
+    activeAbort = abort;
+    const request = requestWithDeadline(host, {
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      signal: abort?.signal,
+    });
+
+    request.then(
+      (response) => {
+        if (disposed || seq !== sequence) return;
+        model.applyResponse(response, Date.now());
+        render();
+      },
+      (error) => {
+        if (disposed || seq !== sequence) return;
+        const code = error?.code;
+        const reason =
+          code === "REQUEST_TIMEOUT"
+            ? "REQUEST_TIMEOUT: no completion by the 3000 ms deadline; request not retried"
+            : code === "ABORTED"
+              ? "Telemetry request cancelled"
+              : `Telemetry request failed: ${error?.message ?? "unknown error"}`;
+        model.markFailure(reason, Date.now());
+        render();
+      },
+    ).finally(() => {
+      if (seq === sequence) {
+        inFlight = false;
+        activeAbort = null;
+      }
+    });
+  };
+
+  const pollTimer = setInterval(poll, LIVE_POLL_INTERVAL_MS);
+  const tickTimer = setInterval(render, TICK_INTERVAL_MS);
+  const unsubscribe = currentContext?.host?.subscribe?.(() => {
+    if (disposed) return;
+    if (!connectionUsable()) {
+      if (inFlight) cancelInFlight();
+      // Reconnect alone never refreshes retained data: link stays offline
+      // until a new valid telemetry response arrives.
+      model.markFailure("Gateway connection is offline or lacks read access", Date.now());
+      render();
+      return;
+    }
+    poll();
+    render();
+  });
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    clearInterval(pollTimer);
+    clearInterval(tickTimer);
+    cancelInFlight();
+    if (typeof unsubscribe === "function") unsubscribe();
+    const signal = currentContext?.signal;
+    if (signal && typeof signal.removeEventListener === "function") {
+      signal.removeEventListener("abort", dispose);
+    }
+    layout.root.remove();
+  };
+
+  const signal = currentContext?.signal;
+  if (signal && typeof signal.addEventListener === "function") {
+    if (signal.aborted) dispose();
+    else signal.addEventListener("abort", dispose, { once: true });
+  }
+
+  render();
+  if (!disposed) poll();
+  return {
+    update(next) {
+      if (disposed) return;
+      currentContext = next;
+      render();
+    },
+    dispose,
+  };
+}
+
+export function mountWidget(container, initialContext) {
+  const doc =
+    container.ownerDocument ??
+    initialContext?.host?.document ??
+    globalThis.document;
+  if (!doc) {
+    throw new Error("ClawCopter widget requires a document to render");
+  }
+
+  const style = doc.createElement("style");
+  style.setAttribute(STYLE_ATTRIBUTE, "");
+  style.textContent = WIDGET_CSS;
+
+  const rootTitleId = `cc-telemetry-title-${Math.random().toString(36).slice(2, 10)}`;
+  const layout = buildCommonLayout(doc, rootTitleId);
+  container.append(style, layout.root);
+
+  if (fixtureModeRequested(initialContext)) {
+    return mountFixtureWidget(
+      container,
+      initialContext,
+      doc,
+      layout,
+      initialContext?.props?.widget?.props?.fixture,
+    );
+  }
+  return mountLiveWidget(container, initialContext, doc, layout);
+}
+
+export default {
+  id: PLUGIN_ID,
+  activate(host) {
+    const unregister = host.ui.registerWidget({
+      id: WIDGET_ID,
+      label: "ClawCopter telemetry",
+      mount(container, context) {
+        return mountWidget(container, context);
+      },
+    });
+    return () => {
+      if (typeof unregister === "function") unregister();
+    };
+  },
+};

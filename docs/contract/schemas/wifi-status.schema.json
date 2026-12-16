@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clawcopter.example/contract/v1/schemas/wifi-status.schema.json",
+  "title": "ClawCopter wifi.status v1 payload",
+  "type": "object",
+  "required": ["connected", "rssi", "authMode"],
+  "properties": {
+    "connected": { "type": "boolean" },
+    "rssi": { "type": ["integer", "null"] },
+    "ip": { "type": "string", "format": "ipv4" },
+    "netmask": { "type": "string", "format": "ipv4" },
+    "gateway": { "type": "string", "format": "ipv4" },
+    "authMode": { "const": "unknown" }
+  }
+}

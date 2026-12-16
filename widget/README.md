@@ -1,0 +1,143 @@
+# ClawCopter native widget (source)
+
+Native OpenClaw Control UI dashboard widget source for plugin id **`clawcopter`**.
+It is a read-only gallery/dashboard view for `clawcopter.telemetry`; it does not
+send commands, drive motors, or install itself.
+
+## Modes
+
+### Live default
+
+Unless an explicit `fixture` widget prop is present, the widget calls:
+
+```js
+await context.host.request("clawcopter.telemetry", {})
+```
+
+with no other parameters. The response is expected to be:
+
+```json
+{
+  "online": true,
+  "info": {},
+  "status": {},
+  "wifi": {},
+  "estimator": {},
+  "diagnostics": {}
+}
+```
+
+Each command payload is a raw object or `null`. Payloads are validated against
+the v1 shapes in `docs/contract/telemetry-v1.md` before display:
+`info`/`status`/`wifi` use their standard read fields, `estimator` requires
+`schema: "clawcopter.estimator.v1"`, and `diagnostics` requires
+`schema: "clawcopter.diagnostics.v1"`. Both custom payloads must keep
+`simulated: true` and `motorOutputs: false`.
+
+- `online !== true`, a rejected request, or a missing/unusable host API shows
+  **offline/unavailable**. No fixtures are substituted.
+- `estimator` is preferred for the simulated-flight section and quadcopter
+  graphic; if no valid estimator snapshot exists, a valid
+  `diagnostics.simulation` payload is used and labeled as that source.
+- `status.battery.level: null` is never shown as a measured battery. The widget
+  says `Not reported by v1`.
+- Real board diagnostics and synthetic flight data are always visually and
+  textually separate: **BOARD DIAGNOSTICS — REAL** vs
+  **SIMULATED FLIGHT — SYNTHETIC**.
+
+### Explicit fixture prop
+
+Fixtures are entered only when the widget receives a `fixture` prop, for example:
+
+```json
+{ "fixture": "fresh-hover" }
+```
+
+In fixture mode the widget makes **zero** `host.request` calls and labels every
+reading with a `FIXTURE DATA — simulated board, no hardware connected` banner.
+Invalid fixture names fall back to `fresh-hover` within fixture mode only.
+
+## Lifecycle, freshness, and deadlines
+
+- Poll cadence: **1000 ms**, never overlapping. A request still in flight blocks
+  the next poll.
+- Request deadline: **3000 ms** local finite deadline. On timeout the widget
+  marks the data offline/frozen and does **not** retry that invocation; late
+  completions are ignored.
+- Freshness window: **2000 ms inclusive**. A source received at `t` is fresh at
+  `t + 2000` and stale at `t + 2001`.
+- Link loss or request failure marks data **offline immediately** and forces
+  retained snapshots stale. Reconnect alone never makes old data fresh; only a
+  new valid completion for that source starts a new freshness window.
+- Malformed or unsupported payloads are rejected and do not replace the last
+  valid snapshot. A request returning only `null` payloads updates nothing;
+  retained readings age toward stale.
+- Dispose and `signal` abort clear timers, unsubscribe from host updates, cancel
+  the deadline, ignore late responses, and remove only this widget's nodes.
+
+## Quadcopter graphic
+
+The SVG quadcopter responds only to available valid estimator readings:
+`altitudeM`, `rollDeg`, `pitchDeg`, `yawDeg`, `phase`, and `estimatorReady`.
+Altitude changes the craft offset/scale and shadow; roll/pitch offset it slightly;
+yaw rotates it. Rotors animate only while the simulated source is fresh, the
+estimator is not marked not-ready, and the phase is not `ground`. Animations stop
+when data is stale, offline, unavailable, or when `prefers-reduced-motion` is set.
+The graphic has an accessible `aria-label` and is always labeled as simulated —
+it is not a real airframe view.
+
+## Exact host API used
+
+Verified against the installed OpenClaw Control UI SDK
+(`src/plugin-sdk/control-ui.ts`), the installed `oc-family-pack` gallery widget,
+and the native `extensions/workboard` widget registrations.
+
+- Browser entry default export: `{ id: "clawcopter", activate(host) }`.
+- `host.ui.registerWidget({ id, label, mount })` returns a disposer.
+  - `id`: `clawcopter-telemetry`
+  - `label`: `ClawCopter telemetry`
+  - `mount(container, context)` returns `{ update(next), dispose() }`.
+- `context` supplies:
+  - `context.props.widget.props.fixture` for the explicit fixture prop.
+  - `context.host.request(method, params)` for Gateway requests.
+  - `context.host.connection.connected` / `.canRead` to avoid live calls when
+    the Gateway is disconnected or read access is denied.
+  - `context.host.subscribe(listener)` for connection-change re-checks plus the
+    returned unsubscribe disposer.
+  - `context.signal` for view retirement.
+- `activate` returns the registration disposer.
+
+The widget uses no `host.request` method other than `clawcopter.telemetry` and
+never calls it in fixture mode.
+
+## Files
+
+- `src/control-ui.js` — plugin entry, DOM/SVG rendering, polling controller,
+  deadline wrapper, injected scoped CSS.
+- `src/live.js` — live response validation, retained-source state model,
+  per-source freshness, live view model.
+- `src/telemetry.js` — explicit fixture scenarios and fixture view model.
+- `test/control-ui.test.js` — mount/lifecycle, live default, failure, reconnect,
+  explicit fixture isolation, no-overlap polling, graphic attributes.
+- `test/live.test.js` — schema validation, 2000/2001 ms freshness boundary,
+  offline/reconnect rules, malformed payload handling, timeout wrapper.
+- `test/telemetry.test.js` — fixture labeling and states.
+- `test/fake-dom.js` — dependency-free DOM stub.
+- `PACKAGING.md` — bundle/manifest guidance for embedding in plugin `clawcopter`.
+
+## Run tests offline
+
+```bash
+cd widget
+node --test test/*.test.js
+```
+
+No install is required; the tests use Node's built-in runner and a local DOM
+stub. Live tests stub `host.request`; no live Gateway, board, or network calls
+are made.
+
+## Scope
+
+This directory was not installed, built into a hashed Control UI bundle, added
+to a manifest, or wired to a backend Gateway method. Packaging steps are in
+`PACKAGING.md`; the host plugin must provide the `clawcopter.telemetry` RPC.

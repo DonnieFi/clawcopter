@@ -1,0 +1,94 @@
+{
+  "schema": "clawcopter.contract-fixtures.v1",
+  "payloads": [
+    {
+      "path": "payloads/diagnostics-takeoff.json",
+      "schema": "diagnostics.schema.json"
+    },
+    {
+      "path": "payloads/diagnostics-hover-rssi-null.json",
+      "schema": "diagnostics.schema.json"
+    },
+    {
+      "path": "payloads/estimator-hover.json",
+      "schema": "estimator.schema.json"
+    },
+    {
+      "path": "payloads/device-info.json",
+      "schema": "device-info.schema.json"
+    },
+    {
+      "path": "payloads/device-status.json",
+      "schema": "device-status.schema.json"
+    },
+    {
+      "path": "payloads/wifi-status.json",
+      "schema": "wifi-status.schema.json"
+    }
+  ],
+  "invalidPayloads": [
+    {
+      "path": "invalid/diagnostics-motor-outputs-true.json",
+      "schema": "diagnostics.schema.json",
+      "reason": "motorOutputs must be false"
+    },
+    {
+      "path": "invalid/diagnostics-missing-real.json",
+      "schema": "diagnostics.schema.json",
+      "reason": "real diagnostics object is required"
+    },
+    {
+      "path": "invalid/estimator-bad-phase.json",
+      "schema": "estimator.schema.json",
+      "reason": "phase is outside the v1 enum"
+    },
+    {
+      "path": "invalid/estimator-negative-samples.json",
+      "schema": "estimator.schema.json",
+      "reason": "samples counter must be non-negative"
+    },
+    {
+      "path": "invalid/estimator-unsupported-schema.json",
+      "schema": "estimator.schema.json",
+      "reason": "unsupported schema version"
+    }
+  ],
+  "rpc": [
+    {
+      "path": "rpc/diagnostics-takeoff-response.json",
+      "expectOk": true,
+      "payloadSchema": "diagnostics.schema.json"
+    },
+    {
+      "path": "rpc/estimator-hover-response.json",
+      "expectOk": true,
+      "payloadSchema": "estimator.schema.json"
+    },
+    {
+      "path": "rpc/device-info-response.json",
+      "expectOk": true,
+      "payloadSchema": "device-info.schema.json"
+    },
+    {
+      "path": "rpc/error-invalid-params.json",
+      "expectOk": false,
+      "expectedErrorCode": "INVALID_PARAMS"
+    },
+    {
+      "path": "rpc/error-unsupported-command.json",
+      "expectOk": false,
+      "expectedErrorCode": "UNSUPPORTED_COMMAND"
+    },
+    {
+      "path": "rpc/error-internal-serialization.json",
+      "expectOk": false,
+      "expectedErrorCode": "INTERNAL"
+    },
+    {
+      "path": "rpc/error-invalid-request-session-key.json",
+      "expectOk": false,
+      "expectedErrorCode": "INVALID_REQUEST"
+    }
+  ],
+  "freshnessVectors": "freshness/cases.json"
+}

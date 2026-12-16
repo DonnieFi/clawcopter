@@ -1,0 +1,22 @@
+{
+  "battery": {
+    "level": null,
+    "state": "unknown",
+    "lowPowerModeEnabled": false
+  },
+  "thermal": {
+    "state": "nominal"
+  },
+  "storage": {
+    "totalBytes": 0,
+    "freeBytes": 0,
+    "usedBytes": 0
+  },
+  "network": {
+    "status": "satisfied",
+    "isExpensive": false,
+    "isConstrained": false,
+    "interfaces": ["wifi"]
+  },
+  "uptimeSeconds": 100
+}

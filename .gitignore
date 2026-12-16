@@ -1,0 +1,23 @@
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+
+# Local planning and execution diagrams
+/PLAN.md
+/process-flow.html
+/docs/overview.html
+/docs/planning/
+
+/firmware/build*/
+/firmware/sdkconfig
+/firmware/sdkconfig.old
+/firmware/managed_components/
+/firmware/**/private*.h
+/firmware/*.bin
+/firmware/private/
+
+# Local issue tracker
+.beads/

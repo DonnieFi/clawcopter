@@ -1,0 +1,14 @@
+{
+  "type": "req",
+  "id": "esp32-1000003000",
+  "method": "node.invoke.result",
+  "params": {
+    "id": "req-5c07",
+    "nodeId": "clawcopter-sim-001",
+    "ok": false,
+    "error": {
+      "code": "INVALID_PARAMS",
+      "message": "clawcopter.estimator accepts only {}"
+    }
+  }
+}

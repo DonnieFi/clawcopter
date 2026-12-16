@@ -1,0 +1,14 @@
+{
+  "type": "req",
+  "id": "esp32-1000006000",
+  "method": "node.invoke.result",
+  "params": {
+    "id": "req-2a14",
+    "nodeId": "clawcopter-sim-001",
+    "ok": false,
+    "error": {
+      "code": "INVALID_REQUEST",
+      "message": "sessionKey must be 1..256 printable ASCII bytes"
+    }
+  }
+}

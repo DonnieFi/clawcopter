@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clawcopter.example/contract/v1/schemas/diagnostics.schema.json",
+  "title": "ClawCopter diagnostics v1 payload",
+  "type": "object",
+  "required": ["schema", "simulated", "motorOutputs", "device", "real", "simulation"],
+  "properties": {
+    "schema": { "const": "clawcopter.diagnostics.v1" },
+    "simulated": { "const": true },
+    "motorOutputs": { "const": false },
+    "device": {
+      "type": "object",
+      "required": ["deviceId", "modelIdentifier", "displayName"],
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1 },
+        "modelIdentifier": { "type": "string", "minLength": 1 },
+        "displayName": { "type": "string", "minLength": 1 }
+      }
+    },
+    "real": {
+      "type": "object",
+      "required": [
+        "wifi",
+        "gateway",
+        "uptimeMs",
+        "freeHeapBytes",
+        "minFreeHeapBytes",
+        "rssiDbm",
+        "gatewayAuth"
+      ],
+      "properties": {
+        "wifi": { "type": "boolean" },
+        "gateway": { "type": "boolean" },
+        "uptimeMs": { "type": "number", "minimum": 0 },
+        "freeHeapBytes": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "minFreeHeapBytes": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "rssiDbm": { "type": ["integer", "null"] },
+        "gatewayAuth": {
+          "enum": [
+            "no-auth",
+            "setup-code",
+            "device-token",
+            "shared-token",
+            "gateway-password",
+            "invalid"
+          ]
+        }
+      }
+    },
+    "simulation": {
+      "type": "object",
+      "required": [
+        "estimator",
+        "estimatorReady",
+        "commanderReady",
+        "yawDeg",
+        "rollDeg",
+        "pitchDeg",
+        "altitudeM",
+        "phase",
+        "samples",
+        "missedDeadlines",
+        "syntheticInput"
+      ],
+      "properties": {
+        "estimator": { "const": "esp-drone-sensfusion6" },
+        "estimatorReady": { "type": "boolean" },
+        "commanderReady": { "type": "boolean" },
+        "yawDeg": { "type": "number" },
+        "rollDeg": { "type": "number" },
+        "pitchDeg": { "type": "number" },
+        "altitudeM": { "type": "number", "minimum": 0, "maximum": 1.2 },
+        "phase": { "enum": ["ground", "takeoff", "hover", "land"] },
+        "samples": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "missedDeadlines": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "syntheticInput": {
+          "type": "object",
+          "required": ["gyroZDps", "accZG"],
+          "properties": {
+            "gyroZDps": { "type": "number", "minimum": -25, "maximum": 25 },
+            "accZG": { "const": 1 }
+          }
+        }
+      }
+    }
+  }
+}

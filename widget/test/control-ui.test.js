@@ -1,0 +1,335 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import widgetPlugin, { WIDGET_ID, mountWidget } from "../src/control-ui.js";
+import { allText, createFakeDocument, FakeElement, findByClass, textOf } from "./fake-dom.js";
+
+const INFO = {
+  deviceName: "ClawCopter Sim",
+  modelIdentifier: "esp32",
+  systemName: "ESP-IDF",
+  systemVersion: "v5.5.7",
+  appVersion: "1.0.0",
+  appBuild: "Dec 16 2026 12:00:00",
+  locale: "en-US",
+};
+const STATUS = {
+  battery: { level: null, state: "unknown", lowPowerModeEnabled: false },
+  thermal: { state: "nominal" },
+  storage: { totalBytes: 0, freeBytes: 0, usedBytes: 0 },
+  network: { status: "satisfied", isExpensive: false, isConstrained: false, interfaces: ["wifi"] },
+  uptimeSeconds: 100,
+};
+const WIFI = { connected: true, rssi: -58, ip: "192.168.4.2", netmask: "255.255.255.0", gateway: "192.168.4.1", authMode: "unknown" };
+const ESTIMATOR = {
+  schema: "clawcopter.estimator.v1",
+  simulated: true,
+  motorOutputs: false,
+  estimator: "esp-drone-sensfusion6",
+  estimatorReady: true,
+  commanderReady: true,
+  yawDeg: 38.472,
+  rollDeg: 0.031,
+  pitchDeg: -0.009,
+  altitudeM: 1.2,
+  phase: "hover",
+  samples: 64750000,
+  missedDeadlines: 17,
+};
+const DIAGNOSTICS = {
+  schema: "clawcopter.diagnostics.v1",
+  simulated: true,
+  motorOutputs: false,
+  device: { deviceId: "clawcopter-sim-001", modelIdentifier: "esp32", displayName: "ClawCopter Sim" },
+  real: {
+    wifi: true,
+    gateway: true,
+    uptimeMs: 130000,
+    freeHeapBytes: 197856,
+    minFreeHeapBytes: 191520,
+    rssiDbm: null,
+    gatewayAuth: "shared-token",
+  },
+  simulation: {
+    estimator: "esp-drone-sensfusion6",
+    estimatorReady: true,
+    commanderReady: true,
+    yawDeg: 38.472,
+    rollDeg: 0.031,
+    pitchDeg: -0.009,
+    altitudeM: 1.2,
+    phase: "hover",
+    samples: 64750000,
+    missedDeadlines: 17,
+    syntheticInput: { gyroZDps: 13.89, accZG: 1 },
+  },
+};
+const FULL_RESPONSE = { online: true, info: INFO, status: STATUS, wifi: WIFI, estimator: ESTIMATOR, diagnostics: DIAGNOSTICS };
+
+async function flush() {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function createHost(handler) {
+  const calls = [];
+  const listeners = new Set();
+  let connection = { connected: true, canRead: true, canWrite: false };
+  const host = {
+    connection,
+    calls,
+    request(method, params) {
+      calls.push([method, params]);
+      return handler(method, params, calls.length);
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    notifyConnection(next) {
+      connection = { ...connection, ...next };
+      host.connection = connection;
+      for (const listener of listeners) listener();
+    },
+    listenerCount: () => listeners.size,
+  };
+  return host;
+}
+
+function mountWidgetWithContext(context, host) {
+  const doc = createFakeDocument();
+  const container = new FakeElement(doc, "div");
+  const fullContext = {
+    props: { widget: { name: "telemetry", props: context.props ?? {} } },
+    host,
+    signal: context.signal ?? new AbortController().signal,
+  };
+  const mounted = mountWidget(container, fullContext);
+  return { doc, container, context: fullContext, mounted };
+}
+
+function statusLabel(container) {
+  const node = findByClass(container, "cc-telemetry__state-label")[0];
+  assert.ok(node, "status label should exist");
+  return textOf(node);
+}
+
+function root(container) {
+  const node = findByClass(container, "cc-telemetry")[0];
+  assert.ok(node, "widget root should exist");
+  return node;
+}
+
+function graphic(container) {
+  const node = findByClass(container, "cc-telemetry__graphic")[0];
+  assert.ok(node, "graphic panel should exist");
+  return node;
+}
+
+test("plugin id is clawcopter and registers one native dashboard widget", () => {
+  const registrations = [];
+  assert.equal(widgetPlugin.id, "clawcopter");
+  const dispose = widgetPlugin.activate({
+    ui: {
+      registerWidget(definition) {
+        registrations.push(definition);
+        return () => registrations.pop();
+      },
+    },
+  });
+  assert.equal(registrations.length, 1);
+  assert.equal(registrations[0].id, WIDGET_ID);
+  assert.equal(registrations[0].label, "ClawCopter telemetry");
+  assert.equal(typeof registrations[0].mount, "function");
+  assert.equal(typeof dispose, "function");
+  dispose();
+  assert.equal(registrations.length, 0);
+});
+
+test("fixture path is explicit and makes zero live requests", async () => {
+  const host = createHost(() => {
+    throw new Error("fixture mode must not request live telemetry");
+  });
+  const { container, mounted } = mountWidgetWithContext({ props: { fixture: "fresh-hover" } }, host);
+  try {
+    assert.equal(host.calls.length, 0);
+    assert.equal(root(container).getAttribute("data-mode"), "fixture");
+    assert.equal(root(container).getAttribute("data-fixture"), "true");
+    assert.equal(statusLabel(container), "FRESH FIXTURE");
+    const banner = findByClass(container, "cc-telemetry__banner")[0];
+    assert.match(textOf(banner), /FIXTURE DATA/);
+    assert.match(allText(findByClass(container, "cc-telemetry__graphic")[0]), /FIXTURE QUADCOPTER/);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(host.calls.length, 0);
+  } finally {
+    mounted.dispose();
+  }
+});
+
+test("fixture selector transitions stale/offline and freezes graphic animation", () => {
+  const { container, mounted } = mountWidgetWithContext({ props: { fixture: "fresh-hover" } }, createHost(() => {
+    throw new Error("no live request");
+  }));
+  try {
+    assert.equal(graphic(container).getAttribute("data-animating"), "true");
+    const select = findByClass(container, "cc-telemetry__select")[0];
+    select.value = "stale-hover";
+    select.dispatch("change");
+    assert.equal(statusLabel(container), "STALE FIXTURE — FROZEN");
+    assert.equal(graphic(container).getAttribute("data-state"), "stale");
+    assert.equal(graphic(container).getAttribute("data-animating"), "false");
+
+    select.value = "offline-disconnected";
+    select.dispatch("change");
+    assert.equal(statusLabel(container), "OFFLINE — LAST KNOWN");
+    assert.equal(graphic(container).getAttribute("data-state"), "offline");
+    assert.equal(graphic(container).getAttribute("data-animating"), "false");
+  } finally {
+    mounted.dispose();
+  }
+});
+
+test("live is the default: polls exact method/params with {} and renders labeled sections", async () => {
+  const host = createHost(() => Promise.resolve(FULL_RESPONSE));
+  const { container, mounted } = mountWidgetWithContext({}, host);
+  try {
+    await flush();
+    assert.equal(host.calls.length, 1);
+    assert.deepEqual(host.calls[0], ["clawcopter.telemetry", {}]);
+    assert.equal(root(container).getAttribute("data-mode"), "live");
+    assert.equal(root(container).getAttribute("data-fixture"), "false");
+    assert.equal(statusLabel(container), "LIVE · FRESH");
+
+    const banner = findByClass(container, "cc-telemetry__banner")[0];
+    assert.match(textOf(banner), /LIVE TELEMETRY/);
+    const groups = findByClass(container, "cc-telemetry__group");
+    assert.equal(groups.length, 2);
+    assert.match(textOf(groups[0].children[0]), /BOARD DIAGNOSTICS — REAL/);
+    assert.match(textOf(groups[1].children[0]), /SIMULATED FLIGHT — SYNTHETIC/);
+    assert.match(allText(groups[0]), /ClawCopter Sim/);
+    assert.match(allText(groups[0]), /193.2 KiB/);
+    assert.match(allText(groups[1]), /1\.20 m/);
+    assert.match(allText(groups[1]), /Not reported by v1/);
+
+    assert.equal(graphic(container).getAttribute("data-available"), "true");
+    assert.equal(graphic(container).getAttribute("data-animating"), "true");
+    const craft = findByClass(container, "cc-drone__craft")[0];
+    assert.match(craft.getAttribute("transform"), /translate\(/);
+    assert.match(craft.getAttribute("transform"), /rotate\(38\.5\)/);
+    const svg = findByClass(container, "cc-drone")[0];
+    assert.match(svg.getAttribute("aria-label"), /Simulated quadcopter/);
+  } finally {
+    mounted.dispose();
+  }
+});
+
+test("request failure shows offline and never substitutes fixture values", async () => {
+  const host = createHost(() => Promise.reject(new Error("gateway unavailable")));
+  const { container, mounted } = mountWidgetWithContext({}, host);
+  try {
+    await flush();
+    assert.equal(statusLabel(container), "OFFLINE — LAST KNOWN");
+    assert.equal(root(container).getAttribute("data-state"), "offline");
+    const banner = findByClass(container, "cc-telemetry__banner")[0];
+    assert.match(textOf(banner), /OFFLINE/);
+    assert.doesNotMatch(allText(container), /FIXTURE DATA/);
+    assert.doesNotMatch(allText(container), /1\.24 m/);
+    assert.equal(graphic(container).getAttribute("data-available"), "false");
+    assert.equal(graphic(container).getAttribute("data-animating"), "false");
+  } finally {
+    mounted.dispose();
+  }
+});
+
+test("a later failure after valid data freezes values as offline last-known", async () => {
+  let fail = false;
+  const host = createHost(() => {
+    if (fail) return Promise.reject(new Error("REQUEST_TIMEOUT"));
+    return Promise.resolve(FULL_RESPONSE);
+  });
+  const { container, mounted } = mountWidgetWithContext({}, host);
+  try {
+    await flush();
+    assert.equal(statusLabel(container), "LIVE · FRESH");
+    fail = true;
+    host.notifyConnection({ connected: true, canRead: true });
+    await flush();
+    assert.equal(statusLabel(container), "OFFLINE — LAST KNOWN");
+    assert.match(textOf(findByClass(container, "cc-telemetry__caption")[0]), /offline/);
+    assert.match(allText(findByClass(container, "cc-telemetry__group")[1]), /1\.20 m/);
+    assert.equal(graphic(container).getAttribute("data-animating"), "false");
+  } finally {
+    mounted.dispose();
+  }
+});
+
+test("connection loss marks offline immediately; reconnect does not mark old data fresh", async () => {
+  const host = createHost(() => Promise.resolve(FULL_RESPONSE));
+  const { container, mounted } = mountWidgetWithContext({}, host);
+  try {
+    await flush();
+    assert.equal(statusLabel(container), "LIVE · FRESH");
+    host.notifyConnection({ connected: false });
+    assert.equal(statusLabel(container), "OFFLINE — LAST KNOWN");
+    const callsBeforeReconnect = host.calls.length;
+
+    host.notifyConnection({ connected: true });
+    // A reconnect triggers a fresh request, but before it completes old data
+    // stays frozen and non-current.
+    assert.equal(statusLabel(container), "OFFLINE — LAST KNOWN");
+    await flush();
+    assert.ok(host.calls.length > callsBeforeReconnect);
+    assert.equal(statusLabel(container), "LIVE · FRESH", "only new valid data refreshes");
+  } finally {
+    mounted.dispose();
+  }
+});
+
+test("poll interval never overlaps an in-flight request", async () => {
+  let resolveRequest;
+  const host = createHost(() => new Promise((resolve) => { resolveRequest = resolve; }));
+  const { container, mounted } = mountWidgetWithContext({}, host);
+  try {
+    await flush();
+    assert.equal(host.calls.length, 1);
+    await new Promise((resolve) => setTimeout(resolve, 1_150));
+    assert.equal(host.calls.length, 1, "pending request blocks the next 1000 ms poll");
+    resolveRequest(FULL_RESPONSE);
+    await flush();
+    assert.equal(statusLabel(container), "LIVE · FRESH");
+  } finally {
+    mounted.dispose();
+  }
+});
+
+test("dispose stops timers/subscription and ignores late completions", async () => {
+  let resolveRequest;
+  const host = createHost(() => new Promise((resolve) => { resolveRequest = resolve; }));
+  const controller = new AbortController();
+  const { container, mounted } = mountWidgetWithContext({ signal: controller.signal }, host);
+  await flush();
+  assert.equal(host.calls.length, 1);
+  assert.equal(host.listenerCount(), 1);
+
+  controller.abort();
+  assert.equal(host.listenerCount(), 0);
+  assert.equal(findByClass(container, "cc-telemetry").length, 0);
+  resolveRequest(FULL_RESPONSE);
+  await flush();
+  assert.equal(findByClass(container, "cc-telemetry").length, 0);
+  mounted.dispose();
+  assert.equal(host.calls.length, 1);
+});
+
+test("host read access denial marks offline without issuing a request", async () => {
+  const host = createHost(() => Promise.resolve(FULL_RESPONSE));
+  host.connection = { connected: true, canRead: false, canWrite: false };
+  const { container, mounted } = mountWidgetWithContext({}, host);
+  try {
+    await flush();
+    assert.equal(host.calls.length, 0);
+    assert.equal(statusLabel(container), "OFFLINE — LAST KNOWN");
+  } finally {
+    mounted.dispose();
+  }
+});

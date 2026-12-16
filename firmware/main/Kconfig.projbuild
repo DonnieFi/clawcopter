@@ -1,0 +1,31 @@
+menu "ClawCopter"
+
+    config CLAWCOPTER_SCREEN
+        bool "Enable local screen integration"
+        default y
+        help
+            Compile screen.c and call screen_start() / screen_update(
+            wifi, gateway, yaw). The screen implementation lives outside the
+            combined firmware worker's scope (screen.c and screen.h).
+
+    config CLAWCOPTER_SIM_TASK_STACK_SIZE
+        int "Simulator task stack size"
+        range 3072 16384
+        default 4096
+        help
+            Stack size in bytes for the synthetic estimator task.
+
+    config CLAWCOPTER_SIM_TASK_PRIORITY
+        int "Simulator task priority"
+        range 1 20
+        default 6
+
+    config CLAWCOPTER_SCREEN_UPDATE_MS
+        int "Screen update period in milliseconds"
+        range 50 2000
+        default 250
+
+endmenu
+
+# Reuse the pinned ESP-Drone portable-safe profile and module options.
+rsource "../../../esp-drone/main/Kconfig.projbuild"

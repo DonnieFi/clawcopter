@@ -1,0 +1,11 @@
+{
+  "type": "req",
+  "id": "esp32-1000002000",
+  "method": "node.invoke.result",
+  "params": {
+    "id": "req-3b18",
+    "nodeId": "clawcopter-sim-001",
+    "ok": true,
+    "payloadJSON": "{\"deviceName\":\"ClawCopter Sim\",\"modelIdentifier\":\"esp32\",\"systemName\":\"ESP-IDF\",\"systemVersion\":\"v5.5.7\",\"appVersion\":\"1.0.0\",\"appBuild\":\"Dec 16 2026 12:00:00\",\"locale\":\"en-US\"}"
+  }
+}

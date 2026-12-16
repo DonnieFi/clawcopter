@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clawcopter.example/contract/v1/schemas/device-info.schema.json",
+  "title": "ClawCopter device.info v1 payload",
+  "type": "object",
+  "required": [
+    "deviceName",
+    "modelIdentifier",
+    "systemName",
+    "systemVersion",
+    "appVersion",
+    "appBuild",
+    "locale"
+  ],
+  "properties": {
+    "deviceName": { "type": "string", "minLength": 1 },
+    "modelIdentifier": { "type": "string", "minLength": 1 },
+    "systemName": { "const": "ESP-IDF" },
+    "systemVersion": { "type": "string", "minLength": 1 },
+    "appVersion": { "type": "string" },
+    "appBuild": { "type": "string" },
+    "locale": { "const": "en-US" }
+  }
+}

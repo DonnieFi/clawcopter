@@ -1,0 +1,15 @@
+{
+  "schema": "clawcopter.estimator.v2",
+  "simulated": true,
+  "motorOutputs": false,
+  "estimator": "esp-drone-sensfusion6",
+  "estimatorReady": true,
+  "commanderReady": true,
+  "yawDeg": 38.472,
+  "rollDeg": 0.031,
+  "pitchDeg": -0.009,
+  "altitudeM": 1.2,
+  "phase": "hover",
+  "samples": 64750000,
+  "missedDeadlines": 17
+}

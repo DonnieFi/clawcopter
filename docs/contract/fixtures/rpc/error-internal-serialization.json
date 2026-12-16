@@ -1,0 +1,14 @@
+{
+  "type": "req",
+  "id": "esp32-1000005000",
+  "method": "node.invoke.result",
+  "params": {
+    "id": "req-8e11",
+    "nodeId": "clawcopter-sim-001",
+    "ok": false,
+    "error": {
+      "code": "INTERNAL",
+      "message": "failed to serialize JSON payload"
+    }
+  }
+}

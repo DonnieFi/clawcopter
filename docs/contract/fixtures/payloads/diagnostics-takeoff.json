@@ -1,0 +1,35 @@
+{
+  "schema": "clawcopter.diagnostics.v1",
+  "simulated": true,
+  "motorOutputs": false,
+  "device": {
+    "deviceId": "clawcopter-sim-001",
+    "modelIdentifier": "esp32",
+    "displayName": "ClawCopter Sim"
+  },
+  "real": {
+    "wifi": true,
+    "gateway": true,
+    "uptimeMs": 100000,
+    "freeHeapBytes": 198432,
+    "minFreeHeapBytes": 191520,
+    "rssiDbm": -58,
+    "gatewayAuth": "device-token"
+  },
+  "simulation": {
+    "estimator": "esp-drone-sensfusion6",
+    "estimatorReady": true,
+    "commanderReady": true,
+    "yawDeg": 18.37,
+    "rollDeg": 0.02,
+    "pitchDeg": -0.01,
+    "altitudeM": 0.6,
+    "phase": "takeoff",
+    "samples": 49900000,
+    "missedDeadlines": 12,
+    "syntheticInput": {
+      "gyroZDps": 24.52,
+      "accZG": 1
+    }
+  }
+}

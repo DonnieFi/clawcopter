@@ -1,0 +1,14 @@
+{
+  "type": "req",
+  "id": "esp32-1000004000",
+  "method": "node.invoke.result",
+  "params": {
+    "id": "req-6d09",
+    "nodeId": "clawcopter-sim-001",
+    "ok": false,
+    "error": {
+      "code": "UNSUPPORTED_COMMAND",
+      "message": "unsupported command"
+    }
+  }
+}

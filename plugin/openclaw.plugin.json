@@ -1,0 +1,38 @@
+{
+  "id": "clawcopter",
+  "name": "ClawCopter Bridge",
+  "version": "0.1.0-dev.1",
+  "description": "Read-only bridge from OpenClaw to a paired ClawCopter node. Exposes firmware read commands only.",
+  "categories": [
+    "other"
+  ],
+  "enabledByDefault": false,
+  "uiCapabilities": [
+    "widget"
+  ],
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "clawcopter"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "deviceId": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Explicit id of the paired ClawCopter node. There is no fallback node."
+      }
+    },
+    "required": [
+      "deviceId"
+    ]
+  },
+  "controlUi": {
+    "entry": "dist/control-ui/72267535b5859d740e2ed260e35591dc148318d2e9db39f4b3cf441b0f9758b8/index.js"
+  }
+}

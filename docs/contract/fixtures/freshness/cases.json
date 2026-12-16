@@ -1,0 +1,118 @@
+{
+  "schema": "clawcopter.freshness-vectors.v1",
+  "freshnessTtlMs": 2000,
+  "cases": [
+    {
+      "name": "no-snapshot-is-unknown",
+      "evaluatedAtMs": 100000,
+      "linkReady": true,
+      "lastSnapshot": null,
+      "expected": {
+        "state": "unknown",
+        "ageMs": null,
+        "rebootDetected": false
+      }
+    },
+    {
+      "name": "fresh-at-receipt",
+      "evaluatedAtMs": 100000,
+      "linkReady": true,
+      "lastSnapshot": {
+        "receivedAtMs": 100000,
+        "deviceUptimeMs": 50000,
+        "previousDeviceUptimeMs": 49500
+      },
+      "expected": {
+        "state": "fresh",
+        "ageMs": 0,
+        "rebootDetected": false
+      }
+    },
+    {
+      "name": "fresh-at-ttl-boundary",
+      "evaluatedAtMs": 102000,
+      "linkReady": true,
+      "lastSnapshot": {
+        "receivedAtMs": 100000,
+        "deviceUptimeMs": 50000,
+        "previousDeviceUptimeMs": 49500
+      },
+      "expected": {
+        "state": "fresh",
+        "ageMs": 2000,
+        "rebootDetected": false
+      }
+    },
+    {
+      "name": "stale-one-millisecond-past-boundary",
+      "evaluatedAtMs": 102001,
+      "linkReady": true,
+      "lastSnapshot": {
+        "receivedAtMs": 100000,
+        "deviceUptimeMs": 50000,
+        "previousDeviceUptimeMs": 49500
+      },
+      "expected": {
+        "state": "stale",
+        "ageMs": 2001,
+        "rebootDetected": false
+      }
+    },
+    {
+      "name": "link-loss-freezes-fresh-snapshot-as-stale",
+      "evaluatedAtMs": 100100,
+      "linkReady": false,
+      "lastSnapshot": {
+        "receivedAtMs": 100000,
+        "deviceUptimeMs": 50000,
+        "previousDeviceUptimeMs": 49500
+      },
+      "expected": {
+        "state": "stale",
+        "ageMs": 100,
+        "rebootDetected": false
+      }
+    },
+    {
+      "name": "reconnect-without-new-snapshot-stays-stale",
+      "evaluatedAtMs": 107000,
+      "linkReady": true,
+      "lastSnapshot": {
+        "receivedAtMs": 100000,
+        "deviceUptimeMs": 50000,
+        "previousDeviceUptimeMs": 49500
+      },
+      "expected": {
+        "state": "stale",
+        "ageMs": 7000,
+        "rebootDetected": false
+      }
+    },
+    {
+      "name": "reboot-detected-by-uptime-regression",
+      "evaluatedAtMs": 120100,
+      "linkReady": true,
+      "lastSnapshot": {
+        "receivedAtMs": 120000,
+        "deviceUptimeMs": 3200,
+        "previousDeviceUptimeMs": 50000
+      },
+      "expected": {
+        "state": "fresh",
+        "ageMs": 100,
+        "rebootDetected": true
+      }
+    },
+    {
+      "name": "no-snapshot-while-offline-is-unknown",
+      "evaluatedAtMs": 100000,
+      "linkReady": false,
+      "lastSnapshot": null,
+      "expected": {
+        "state": "unknown",
+        "ageMs": null,
+        "rebootDetected": false
+      }
+    }
+  ]
+}

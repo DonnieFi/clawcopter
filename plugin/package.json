@@ -1,0 +1,17 @@
+{
+  "name": "clawcopter-bridge",
+  "version": "0.1.0-dev.1",
+  "private": true,
+  "type": "module",
+  "description": "Read-only OpenClaw bridge plugin and native dashboard widget for ClawCopter.",
+  "openclaw": {
+    "extensions": [
+      "./index.cjs"
+    ],
+    "controlUi": "./browser/index.mjs"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.cjs"
+  },
+  "license": "GPL-3.0-or-later"
+}

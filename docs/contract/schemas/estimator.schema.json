@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clawcopter.example/contract/v1/schemas/estimator.schema.json",
+  "title": "ClawCopter estimator v1 payload",
+  "type": "object",
+  "required": [
+    "schema",
+    "simulated",
+    "motorOutputs",
+    "estimator",
+    "estimatorReady",
+    "commanderReady",
+    "yawDeg",
+    "rollDeg",
+    "pitchDeg",
+    "altitudeM",
+    "phase",
+    "samples",
+    "missedDeadlines"
+  ],
+  "properties": {
+    "schema": { "const": "clawcopter.estimator.v1" },
+    "simulated": { "const": true },
+    "motorOutputs": { "const": false },
+    "estimator": { "const": "esp-drone-sensfusion6" },
+    "estimatorReady": { "type": "boolean" },
+    "commanderReady": { "type": "boolean" },
+    "yawDeg": { "type": "number" },
+    "rollDeg": { "type": "number" },
+    "pitchDeg": { "type": "number" },
+    "altitudeM": { "type": "number", "minimum": 0, "maximum": 1.2 },
+    "phase": { "enum": ["ground", "takeoff", "hover", "land"] },
+    "samples": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "missedDeadlines": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+  }
+}

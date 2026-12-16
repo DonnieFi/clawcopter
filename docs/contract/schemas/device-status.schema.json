@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clawcopter.example/contract/v1/schemas/device-status.schema.json",
+  "title": "ClawCopter device.status v1 payload",
+  "type": "object",
+  "required": ["battery", "thermal", "storage", "network", "uptimeSeconds"],
+  "properties": {
+    "battery": {
+      "type": "object",
+      "required": ["level", "state", "lowPowerModeEnabled"],
+      "properties": {
+        "level": { "const": null },
+        "state": { "const": "unknown" },
+        "lowPowerModeEnabled": { "const": false }
+      }
+    },
+    "thermal": {
+      "type": "object",
+      "required": ["state"],
+      "properties": {
+        "state": { "const": "nominal" }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "required": ["totalBytes", "freeBytes", "usedBytes"],
+      "properties": {
+        "totalBytes": { "const": 0 },
+        "freeBytes": { "const": 0 },
+        "usedBytes": { "const": 0 }
+      }
+    },
+    "network": {
+      "type": "object",
+      "required": ["status", "isExpensive", "isConstrained", "interfaces"],
+      "properties": {
+        "status": { "enum": ["satisfied", "unsatisfied"] },
+        "isExpensive": { "const": false },
+        "isConstrained": { "const": false },
+        "interfaces": {
+          "type": "array",
+          "maxItems": 1,
+          "uniqueItems": true,
+          "items": { "const": "wifi" }
+        }
+      }
+    },
+    "uptimeSeconds": { "type": "number", "minimum": 0 }
+  }
+}

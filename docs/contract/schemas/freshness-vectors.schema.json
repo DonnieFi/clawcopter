@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clawcopter.example/contract/v1/schemas/freshness-vectors.schema.json",
+  "title": "ClawCopter bridge freshness vectors v1",
+  "type": "object",
+  "required": ["schema", "freshnessTtlMs", "cases"],
+  "properties": {
+    "schema": { "const": "clawcopter.freshness-vectors.v1" },
+    "freshnessTtlMs": { "const": 2000 },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "evaluatedAtMs", "linkReady", "lastSnapshot", "expected"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "evaluatedAtMs": { "type": "number", "minimum": 0 },
+          "linkReady": { "type": "boolean" },
+          "lastSnapshot": {
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "required": ["receivedAtMs", "deviceUptimeMs"],
+                "properties": {
+                  "receivedAtMs": { "type": "number", "minimum": 0 },
+                  "deviceUptimeMs": { "type": "number", "minimum": 0 },
+                  "previousDeviceUptimeMs": {
+                    "type": ["number", "null"],
+                    "minimum": 0
+                  }
+                }
+              }
+            ]
+          },
+          "expected": {
+            "type": "object",
+            "required": ["state", "ageMs", "rebootDetected"],
+            "properties": {
+              "state": { "enum": ["fresh", "stale", "unknown"] },
+              "ageMs": { "type": ["number", "null"], "minimum": 0 },
+              "rebootDetected": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

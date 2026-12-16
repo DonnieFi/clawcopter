@@ -1,0 +1,6 @@
+/build/
+/managed_components/
+/private/
+/sdkconfig
+/sdkconfig.old
+sdkconfig.ci

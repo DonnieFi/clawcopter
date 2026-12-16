@@ -1,0 +1,13 @@
+{
+  "name": "clawcopter-widget",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Native OpenClaw dashboard gallery widget source for read-only ClawCopter telemetry",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "openclaw": {
+    "controlUi": "./src/control-ui.js"
+  }
+}
