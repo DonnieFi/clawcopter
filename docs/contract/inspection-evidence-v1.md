@@ -52,10 +52,19 @@ progress.
 
 | `executionMode` | Meaning | `trustedExecution` |
 | --- | --- | --- |
-| `offline-synthetic` | Host Rust authority and synthetic comparison. OpenShell was not invoked. | false |
+| `offline-synthetic` | Host Rust authority and synthetic comparison; may include the labelled offline simulated-enforcement prototype. OpenShell was not invoked. | false |
 | `openshell-captured` | Host captured an OpenShell run and recomputed the artifacts. | true only when the verifier says so |
-| `recorded-photograph` | Reserved. The photographic provider is not available. | false |
+| `recorded-photograph` | Reserved for authorized real photographic comparison. | false |
 | `imported-replay` | A file presented without a matching host run. | false |
+
+The offline prototype handoff uses `evidenceScope: "simulated-enforcement-synthetic"`
+and a separate `clawcopter.inspection-verification.v1` envelope with
+`simulated: true`, `evidenceKind: "fixture"`, `executionMode:
+"offline-synthetic"`, `inspector: "offline-synthetic-harness"` and
+`dedicatedOpenClaw: false`. The widget must display `SIMULATION VERIFIED · NOT
+LIVE ENFORCEMENT`, never authentic `HOST VERIFIED`, and `passed` remains false.
+A simulated EACCES is not OpenShell enforcement. A synthetic finding from a
+real local photographic inference adapter is not photographic acceptance.
 
 Modes must not silently downgrade. A failed OpenShell launch does not become
 `offline-synthetic`. Synthetic observations must not become
@@ -82,12 +91,53 @@ The host verifier may trust only what it recomputes:
 - The ESP32 did not capture the observations. The mission engine does not
   command motors.
 
+## Canonical ordered-observation and finding binding
+
+The host verifier, trusted plugin delivery and browser widget all compute the
+same ordered observation digest over UTF-8 bytes (one `\n` after every line,
+including the last):
+
+```text
+clawcopter.ordered-observations.v1
+<inspectionId>
+<observationClass>
+before
+<before item id>
+<before item sha256>
+after
+<after item id>
+<after item sha256>
+```
+
+Both the handoff's `approvedObservationsSha256` and the verification envelope's
+`observationsSha256` carry this digest. The widget recomputes it from the ordered
+items, so swapping item payloads, IDs, roles, hashes or the aggregate fails.
+
+`clawcopter.inspection-verification.v1`
+([schema](schemas/inspection-verification.schema.json)) is a separate object with
+`schema`, `ok`, `runId`, `evidenceKind`, `executionMode`, `simulated`,
+`inspector`, `dedicatedOpenClaw`, `photographicRecognition`, `manifestSha256`,
+`routeDigest`, `observationsSha256`, `finding` (`status`, `summary`,
+`inferenceProvider`, `observationClass`), `denialErrno`, `verifier` and
+`verifiedAt`. Editing the finding or any bound hash without the envelope must
+fail the widget verification check.
+
+The read-only Gateway method `clawcopter.inspection` delivers the handoff and
+envelope together from a host-configured `inspectionDeliveryDir` (fixed files
+`inspection-widget.json` and `inspection-verification.json`). It accepts only
+`{}` params, has no caller-selected path and no fallback discovery. Imported
+JSON remains `IMPORTED / REPLAY`; a fixture record cannot be promoted to
+`HOST VERIFIED` by an envelope.
+
 ## Ground Station handoff
 
 `widgetHandoff` uses the current widget vocabulary:
 
 - offline and representative samples use `evidenceScope: synthetic-fixture`
   so the current widget cannot show a pass
+- the labelled offline prototype uses
+  `simulated-enforcement-synthetic` with a complete handoff and a separate
+  simulated verification envelope
 - a verified OpenShell run with synthetic observations uses
   `openshell-enforced-synthetic`, `photographicRecognition: false`, and
   `observationClass: synthetic-fixture` (the widget’s word for “not a
