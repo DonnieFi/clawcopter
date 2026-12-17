@@ -149,3 +149,11 @@ Verified against docs.openclaw.ai first, then the installed SDK/source:
   `{ ok, nodeId, command, payload, payloadJSON }`).
 - No `scopes` are requested, no raw Gateway permission bypass is used, and the
   app relies on the host's normal pairing/command policy checks.
+
+## Native inspection presentation
+
+The same widget also presents a correlated inspection record
+(`clawcopter.inspection.v1`). See `INSPECTION.md` for the additive field
+contract, the separate host-verification envelope, trust/provenance rules and
+the observation-resource limits. Imported JSON and synthetic fixtures never
+establish trusted execution or photographic recognition.

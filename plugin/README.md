@@ -19,10 +19,12 @@ queued, and no motion or motor commands are exposed.
 - `src/invoke-correlator.cjs` — `params.id` correlation, duplicate/late result suppression for raw `node.invoke.result` envelopes.
 - `src/live-telemetry.cjs` — retained snapshots, freshness/reboot rules, non-overlapping 1000ms poller.
 - `src/telemetry.cjs` — `clawcopter.telemetry` gateway method, per-command isolation, redaction.
-- `browser/` — native Control UI dashboard widget source copied from `widget/src/` (read-only source).
+- `browser/` — native Control UI dashboard widget source copied from `widget/src/` (read-only source), including `inspection.mjs` and `inspection-fixtures.mjs`.
 - `dist/control-ui/<hash>/index.js` — generated immutable browser bundle.
 - `tests/package.test.cjs` — manifest, package, descriptor/widget id and endpoint wiring checks.
 - `PACKAGING.md` — offline package layout, verification evidence and gaps.
+- `INSPECTION.md` — native inspection consumer contract, trust/provenance rules and additive field mapping.
+- `DEMO.md` — 90-second recording procedure, synthetic rehearsal, offline/reconnect regression and mounting checklist.
 - `tests/` — offline `node:test` tests with mock transports/runtimes, including `adapter.test.cjs` for the opt-in adapter and worker failure paths.
 - `DASHBOARD.md` — dashboard-facing result/error contract.
 
