@@ -138,3 +138,5 @@ The OpenShell script deletes only the sandbox and gateway process it started.
 Evidence directories are left in place. Code rollback is `git switch main` in
 the shared checkout, or deleting this competition worktree. Do not erase NVS
 or flash the buoy from this procedure.
+
+Live capture requires Python PyYAML to compare the effective and requested policies. Keep per-run .openshell/proof.* state private (contains keys). Saved files are replay only; only the trusted host runner may issue a fresh result.

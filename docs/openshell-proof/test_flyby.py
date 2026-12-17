@@ -549,6 +549,9 @@ class DenialArtifactTest(unittest.TestCase):
         for values in (
             self.base(policy_text="no policy here"),
             self.base(identity_text=""),
+            self.base(identity_text='{"WorkloadIdentity":"2000:1000"}'),
+            self.base(pre_state="uid=1000 gid=1000\nmode=644 uid=2000 gid=1000\n"),
+            self.base(pre_state="uid=2000 gid=1000\nmode=644 uid=1000 gid=1000\n"),
             self.base(pre_state="mode=644 uid=2000 gid=2000\n"),
             self.base(pre_state="mode=444 uid=1000 gid=1000\n"),
             self.base(probe_text="No such file\n"),

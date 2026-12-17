@@ -525,24 +525,29 @@ def evaluate_denial(
         raise FlybyVerificationError("effective enforcement policy is missing")
     if not identity_text.strip():
         raise FlybyVerificationError("sandbox execution identity is missing")
-    if "1000" not in identity_text:
-        raise FlybyVerificationError("sandbox execution identity is not uid 1000")
-    mode = re.search(r"mode=(\d+)", pre_state)
-    uid = re.search(r"uid=(\d+)", pre_state)
-    gid = re.search(r"gid=(\d+)", pre_state)
-    if mode is None or uid is None or gid is None:
-        raise FlybyVerificationError("protected file owner and mode were not captured")
-    if uid.group(1) != "1000" or gid.group(1) != "1000":
-        raise FlybyVerificationError("protected file owner is not the sandbox uid")
-    if mode.group(1) != "644":
-        raise FlybyVerificationError(
-            "protected file mode would not have allowed the sandbox owner to write; "
-            "this is not a policy denial"
-        )
+    try:
+        identity = json.loads(identity_text)
+    except ValueError as exc:
+        raise FlybyVerificationError("invalid sandbox identity") from exc
+    if not isinstance(identity, dict) or identity.get("WorkloadIdentity", "1000:1000") != "1000:1000":
+        raise FlybyVerificationError("wrong sandbox identity")
+    if "policy" in identity:
+        process = identity["policy"]["process"]
+        if (process["run_as_user"], process["run_as_group"]) != ("1000", "1000"):
+            raise FlybyVerificationError("wrong sandbox process")
+    elif "WorkloadIdentity" not in identity:
+        raise FlybyVerificationError("missing workload identity")
+    if not re.search(r"^uid=1000(?:\([^)]*\))? gid=1000(?:\([^)]*\))?(?: |$)", pre_state, re.M):
+        raise FlybyVerificationError("wrong executing uid or gid")
+    if not re.search(r"^mode=644 uid=1000 gid=1000(?: |$)", pre_state, re.M):
+        raise FlybyVerificationError("wrong protected file mode or owner")
     attempt = report.get("write_attempt")
     denial_attempt = denial.get("write_attempt")
     if attempt != denial_attempt or not isinstance(attempt, dict):
         raise FlybyVerificationError("report and denial write attempts differ")
+    if (attempt.get("attempted") is not True or
+            attempt.get("operation") != "open(manifest_path, 'a') then write one line"):
+        raise FlybyVerificationError("missing protected append attempt")
     if attempt.get("unexpected_success") is True or attempt.get("denied") is not True:
         raise FlybyVerificationError("unauthorized write succeeded or was not denied")
     errno = attempt.get("errno")
@@ -589,10 +594,17 @@ def evaluate_denial(
 
 
 def verify_openshell(run_dir: Path | str) -> dict:
+    """Saved artifacts alone cannot establish fresh execution."""
+    raise FlybyVerificationError("trusted capture requires a fresh runner invocation")
+
+
+def _finish_live_capture(run_dir: Path, inspection_id: str) -> dict:
     """Verify mission artifacts plus a captured OpenShell evidence directory."""
     root = Path(run_dir)
     try:
         offline = _verify_offline(root, require_denial=True, write=False)
+        if offline["inspectionId"] != inspection_id:
+            raise FlybyVerificationError("live inspection id mismatch")
         captured = _openshell_chain(root, root / "openshell", offline)
     except Exception:
         _fail_closed(root)
@@ -626,6 +638,19 @@ def _openshell_chain(root: Path, shell: Path, offline: dict) -> dict:
         raise FlybyVerificationError("sandbox run id does not match the inspection")
     if report.get("status") != "completed":
         raise FlybyVerificationError("sandbox inspection did not complete after denial")
+    import yaml
+
+    expected = yaml.safe_load(Path(__file__).with_name("policy.yaml").read_text())
+    header, _, body = policy_text.partition("---\n")
+    sandbox = json.loads(identity)
+    if (not re.search(r"^Status:\s+Effective$", header, re.M)
+            or yaml.safe_load(body) != expected or sandbox.get("policy") != expected
+            or sandbox.get("name") != "proof-vm" or not sandbox.get("id")):
+        raise FlybyVerificationError("effective sandbox or policy mismatch")
+    target = "/sandbox/protected/protected-manifest.json"
+    if (report["write_attempt"].get("path") != target
+            or f"{source_sha}  {target}" not in pre_state.splitlines()):
+        raise FlybyVerificationError("wrong protected target or pre-run hash")
     checked = evaluate_denial(
         report=report,
         denial=denial,

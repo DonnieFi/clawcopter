@@ -21,7 +21,7 @@ import time
 import uuid
 from pathlib import Path
 
-from flyby_verify import FlybyVerificationError, verify_offline, verify_openshell
+from flyby_verify import FlybyVerificationError, verify_offline, _finish_live_capture
 from mission_bridge import (
     DEMO_ROUTE,
     KITCHEN_ROUTE,
@@ -428,7 +428,7 @@ def execute(
     events.add("comparison-completed")
 
     if mode == "openshell":
-        return verify_openshell(out)
+        return _finish_live_capture(out, inspection_id)
     return verify_offline(out)
 
 

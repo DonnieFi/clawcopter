@@ -17,7 +17,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PROOF_DIR="$ROOT/docs/openshell-proof"
 TOOLCHAIN_DIR="$ROOT/.openshell/v0.1.12"
 BIN_DIR="$TOOLCHAIN_DIR/bin"
-RUN_DIR="$ROOT/.openshell/proof-run"
+umask 077
 
 GATEWAY_NAME="clawcopter-proof"
 GATEWAY_PORT="${OPENSHELL_PROOF_PORT:-17671}"
@@ -76,7 +76,8 @@ run_capture() {
   return "$rc"
 }
 
-mkdir -p "$EVIDENCE_DIR/artifacts"
+mkdir -p "$(dirname "$EVIDENCE_DIR")"
+mkdir "$EVIDENCE_DIR" "$EVIDENCE_DIR/artifacts"
 : > "$EVIDENCE_DIR/commands.txt"
 
 "$PROOF_DIR/setup-toolchain.sh" > "$EVIDENCE_DIR/setup-toolchain.txt" 2>&1
@@ -94,7 +95,7 @@ fi
 docker build -t "$WORKLOAD_IMAGE" "$WORKLOAD_DIR" > "$EVIDENCE_DIR/docker-build.txt" 2>&1
 log_cmd docker build -t "$WORKLOAD_IMAGE" "$WORKLOAD_DIR"
 
-rm -rf "$RUN_DIR"
+RUN_DIR="$(mktemp -d "$ROOT/.openshell/proof.XXXXXXXX")"
 mkdir -p "$RUN_DIR/config" "$RUN_DIR/state" "$RUN_DIR/data" "$RUN_DIR/vm"
 
 export XDG_CONFIG_HOME="$RUN_DIR/config"
