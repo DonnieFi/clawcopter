@@ -20,6 +20,7 @@ idf_component_register(
         esp-openclaw-node
         esp_app_format
         esp_driver_gpio
+        esp_driver_ledc
         esp_driver_spi
         esp_event
         esp_lcd

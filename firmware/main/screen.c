@@ -6,6 +6,10 @@
 #include <string.h>
 
 #include "driver/gpio.h"
+#include "driver/ledc.h"
+#include "esp_check.h"
+
+static const char *TAG = "lcd";
 #include "driver/spi_master.h"
 #include "esp_heap_caps.h"
 #include "esp_lcd_panel_io.h"
@@ -16,12 +20,13 @@
 /*
  * Claw-Buoy / Freenove WROOM display wiring (same board pack as the trap
  * firmware reference).  These outputs avoid boot strapping pins, flash
- * GPIO6-11, UART0, and the board's I2C pins.  The backlight is tied to 3V3;
+ * GPIO6-11, UART0, and the board's I2C pins.  GPIO17 drives the LED;
  * the XPT2046 touch controller is not used.
  */
 #define SCREEN_TFT_SCK   18
 #define SCREEN_TFT_MOSI  23
-#define SCREEN_TFT_MISO  19
+#define SCREEN_TOUCH_CS  33
+#define SCREEN_LED       17
 #define SCREEN_TFT_CS    27
 #define SCREEN_TFT_DC    26
 #define SCREEN_TFT_RESET 25
@@ -32,7 +37,7 @@
 #define SCREEN_STRIP_BYTES (SCREEN_WIDTH * SCREEN_STRIP_HEIGHT * 2)
 
 #define SCREEN_SPI_HOST SPI2_HOST
-#define SCREEN_SPI_HZ   20000000
+#define SCREEN_SPI_HZ   10000000
 
 static portMUX_TYPE s_state_lock = portMUX_INITIALIZER_UNLOCKED;
 static bool s_wifi;
@@ -449,20 +454,20 @@ static esp_err_t panel_init_sequence(void)
     };
     static const uint8_t entry_mode[] = {0x07};
     static const uint8_t display_function[] = {0x08, 0x82, 0x27};
+    static const uint8_t bgr[] = {0x08};
     static const uint8_t memory_access_control[] = {0x28}; /* landscape, BGR */
     static const uint8_t pixel_format[] = {0x55};          /* 16-bit RGB565 */
 
     esp_err_t err;
 
-    gpio_set_level(SCREEN_TFT_RESET, 0);
+    ESP_RETURN_ON_ERROR(gpio_set_level(SCREEN_TFT_RESET, 0), TAG, "reset");
     vTaskDelay(pdMS_TO_TICKS(10));
-    gpio_set_level(SCREEN_TFT_RESET, 1);
+    ESP_RETURN_ON_ERROR(gpio_set_level(SCREEN_TFT_RESET, 1), TAG, "reset");
     vTaskDelay(pdMS_TO_TICKS(10));
 
     if ((err = panel_command(0x11)) != ESP_OK) return err; /* sleep out */
     vTaskDelay(pdMS_TO_TICKS(100));
-    if ((err = panel_command_data(0x36, memory_access_control,
-                                  sizeof(memory_access_control))) != ESP_OK) return err;
+    if ((err = panel_command_data(0x36, bgr, sizeof(bgr))) != ESP_OK) return err;
     if ((err = panel_command_data(0x3A, pixel_format, sizeof(pixel_format))) != ESP_OK) return err;
     if ((err = panel_command_data(0xCF, power_b, sizeof(power_b))) != ESP_OK) return err;
     if ((err = panel_command_data(0xED, power_on_sequence,
@@ -470,6 +475,8 @@ static esp_err_t panel_init_sequence(void)
     if ((err = panel_command_data(0xE8, driver_timing_a,
                                   sizeof(driver_timing_a))) != ESP_OK) return err;
     if ((err = panel_command_data(0xCB, power_a, sizeof(power_a))) != ESP_OK) return err;
+    /* Match the Buoy ILI9341 driver’s repeated pump setting. */
+    if ((err = panel_command_data(0xF7, pump_ratio, sizeof(pump_ratio))) != ESP_OK) return err;
     if ((err = panel_command_data(0xF7, pump_ratio, sizeof(pump_ratio))) != ESP_OK) return err;
     if ((err = panel_command_data(0xEA, driver_timing_b,
                                   sizeof(driver_timing_b))) != ESP_OK) return err;
@@ -490,6 +497,9 @@ static esp_err_t panel_init_sequence(void)
     if ((err = panel_command_data(0xB6, display_function,
                                   sizeof(display_function))) != ESP_OK) return err;
 
+    /* swap_xy(true), mirror(false, false): MV and BGR only. */
+    if ((err = panel_command_data(0x36, memory_access_control,
+                                  sizeof(memory_access_control))) != ESP_OK) return err;
     if ((err = panel_command(0x29)) != ESP_OK) return err; /* display on */
     vTaskDelay(pdMS_TO_TICKS(20));
     return ESP_OK;
@@ -497,6 +507,7 @@ static esp_err_t panel_init_sequence(void)
 
 static void panel_release(void)
 {
+    ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
     if (s_io) {
         esp_lcd_panel_io_del(s_io);
         s_io = NULL;
@@ -513,10 +524,22 @@ static void panel_release(void)
     s_flush_pending = false;
 }
 
-static bool panel_start(void)
+static esp_err_t configure_outputs(void)
 {
+    const ledc_timer_config_t timer = {
+        .speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = LEDC_TIMER_10_BIT,
+        .timer_num = LEDC_TIMER_0, .freq_hz = 5000, .clk_cfg = LEDC_AUTO_CLK,
+    };
+    ESP_RETURN_ON_ERROR(ledc_timer_config(&timer), TAG, "PWM timer");
+    const ledc_channel_config_t channel = {
+        .gpio_num = SCREEN_LED, .speed_mode = LEDC_LOW_SPEED_MODE,
+        .channel = LEDC_CHANNEL_0, .timer_sel = LEDC_TIMER_0, .duty = 1023,
+    };
+    ESP_RETURN_ON_ERROR(ledc_channel_config(&channel), TAG, "PWM channel");
+    ESP_LOGI(TAG, "backlight GPIO17 configured 5 kHz duty 1023");
     gpio_config_t outputs = {
-        .pin_bit_mask = (1ULL << SCREEN_TFT_CS) |
+        .pin_bit_mask = (1ULL << SCREEN_TOUCH_CS) |
+                        (1ULL << SCREEN_TFT_CS) |
                         (1ULL << SCREEN_TFT_DC) |
                         (1ULL << SCREEN_TFT_RESET),
         .mode = GPIO_MODE_OUTPUT,
@@ -524,17 +547,23 @@ static bool panel_start(void)
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
-    if (gpio_config(&outputs) != ESP_OK) {
+    ESP_RETURN_ON_ERROR(gpio_config(&outputs), TAG, "outputs");
+    ESP_RETURN_ON_ERROR(gpio_set_level(SCREEN_TOUCH_CS, 1), TAG, "touch CS");
+    ESP_RETURN_ON_ERROR(gpio_set_level(SCREEN_TFT_CS, 1), TAG, "TFT CS");
+    ESP_RETURN_ON_ERROR(gpio_set_level(SCREEN_TFT_DC, 1), TAG, "DC");
+    return gpio_set_level(SCREEN_TFT_RESET, 1);
+}
+
+static bool panel_start(void)
+{
+    if (configure_outputs() != ESP_OK) {
+        ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
         return false;
     }
-    gpio_set_level(SCREEN_TFT_CS, 1);
-    gpio_set_level(SCREEN_TFT_DC, 1);
-    gpio_set_level(SCREEN_TFT_RESET, 1);
-
     spi_bus_config_t bus = {
         .sclk_io_num = SCREEN_TFT_SCK,
         .mosi_io_num = SCREEN_TFT_MOSI,
-        .miso_io_num = SCREEN_TFT_MISO,
+        .miso_io_num = -1, /* Buoy leaves GPIO19 disconnected from SPI2. */
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
         .max_transfer_sz = SCREEN_STRIP_BYTES,
