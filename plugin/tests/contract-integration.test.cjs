@@ -302,7 +302,8 @@ test('gateway integration freezes on disconnect, rejects malformed payloads and 
       methods.push({ name, handler, options });
     },
   });
-  assert.equal(methods.length, 1);
+  assert.equal(methods.length, 2);
+  assert.equal(methods[1].name, 'clawcopter.inspection');
 
   function invoke() {
     return new Promise((resolve) => {

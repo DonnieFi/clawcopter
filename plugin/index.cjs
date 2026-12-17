@@ -5,6 +5,7 @@ const { createBridge } = require('./src/bridge.cjs');
 const { DEFAULT_TIMEOUT_MS, createNodeRuntimeTransport } = require('./src/runtime-transport.cjs');
 const { createTelemetryHandler } = require('./src/telemetry.cjs');
 const { createTelemetryPoller, createTelemetryStore } = require('./src/live-telemetry.cjs');
+const { createInspectionDeliveryHandler } = require('./src/inspection-delivery.cjs');
 
 function textResult(value) {
   const isError = Boolean(value && value.ok === false);
@@ -58,6 +59,12 @@ function createPlugin({
       }
       const configuredValue = pluginConfig.deviceId;
       const configured = typeof configuredValue === 'string' ? configuredValue : deviceId;
+      const deliveryNow =
+        typeof now === 'function'
+          ? now
+          : typeof now === 'number' && Number.isFinite(now)
+            ? () => now
+            : () => Date.now();
       const runtimeTransport = transport || createNodeRuntimeTransport({
         runtime: api && api.runtime,
         timeoutMs,
@@ -84,6 +91,14 @@ function createPlugin({
             getDeviceId: () => configured,
             store: telemetryStore,
             poller: telemetryPoller,
+          }),
+          { scope: 'operator.read', profileAccess: 'required' },
+        );
+        api.registerGatewayMethod(
+          'clawcopter.inspection',
+          createInspectionDeliveryHandler({
+            getDeliveryDir: () => pluginConfig.inspectionDeliveryDir,
+            now: deliveryNow,
           }),
           { scope: 'operator.read', profileAccess: 'required' },
         );

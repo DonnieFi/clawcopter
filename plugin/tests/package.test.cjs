@@ -16,6 +16,9 @@ test('installable manifest declares one bridge tool, widget capability and gener
   assert.deepEqual(manifest.contracts.tools, ['clawcopter']);
   assert.deepEqual(manifest.uiCapabilities, ['widget']);
   assert.equal(manifest.configSchema.required[0], 'deviceId');
+  assert.equal(manifest.configSchema.additionalProperties, false);
+  assert.equal(manifest.configSchema.properties.inspectionDeliveryDir.type, 'string');
+  assert.equal(manifest.configSchema.properties.inspectionDeliveryDir.minLength, 1);
 
   const entry = manifest.controlUi.entry;
   assert.match(entry, /^dist\/control-ui\/[a-f0-9]{64}\/index\.js$/);
@@ -62,9 +65,11 @@ test('backend registers matching widget descriptor, telemetry endpoint, tool and
 
   assert.equal(tools.length, 1);
   assert.equal(tools[0].name, 'clawcopter');
-  assert.equal(methods.length, 1);
+  assert.equal(methods.length, 2);
   assert.equal(methods[0].name, 'clawcopter.telemetry');
   assert.deepEqual(methods[0].options, { scope: 'operator.read', profileAccess: 'required' });
+  assert.equal(methods[1].name, 'clawcopter.inspection');
+  assert.deepEqual(methods[1].options, { scope: 'operator.read', profileAccess: 'required' });
   assert.equal(descriptors.length, 1);
   assert.deepEqual(descriptors[0], {
     surface: 'widget',

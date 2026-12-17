@@ -47,6 +47,11 @@
         "maximum": 30000,
         "default": 1000,
         "description": "Finite local wall-clock deadline for each telemetry-worker stdio request when adapter is typescript."
+      },
+      "inspectionDeliveryDir": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Optional explicit host directory containing fixed inspection-widget.json and inspection-verification.json files for read-only clawcopter.inspection delivery. There is no fallback directory or bundled fixture."
       }
     },
     "required": [

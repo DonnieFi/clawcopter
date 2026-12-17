@@ -186,9 +186,11 @@ test('opt-in TypeScript adapter preserves explicit node binding, read-only allow
       'info', 'status', 'wifi', 'diagnostics', 'estimator',
     ]);
     assert.equal(captured.tools[0].parameters.additionalProperties, false);
-    assert.equal(captured.methods.length, 1);
+    assert.equal(captured.methods.length, 2);
     assert.equal(captured.methods[0].name, 'clawcopter.telemetry');
     assert.deepEqual(captured.methods[0].options, { scope: 'operator.read', profileAccess: 'required' });
+    assert.equal(captured.methods[1].name, 'clawcopter.inspection');
+    assert.deepEqual(captured.methods[1].options, { scope: 'operator.read', profileAccess: 'required' });
     assert.deepEqual(captured.descriptors[0], {
       surface: 'widget',
       id: 'clawcopter-telemetry',
@@ -252,6 +254,84 @@ test('worker absence fails visibly before any node invoke', async () => {
     assert.equal(result.details.error.code, 'WORKER_UNAVAILABLE');
     assert.equal(runtime.calls.length, 0, 'worker absence must not invoke the node');
     await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(runtime.calls.length, 0);
+  } finally {
+    stopServices(captured);
+  }
+});
+
+test('opt-in TypeScript adapter delivers the read-only inspection method without node or worker calls', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clawcopter-delivery-'));
+  tempDirs.push(dir);
+  const manifestSha = 'a'.repeat(64);
+  const runId = 'insp-ts-captured-standalone-0001';
+  const record = {
+    schema: 'clawcopter.inspection.v1',
+    runId,
+    evidenceScope: 'openshell-enforced-synthetic',
+    evidenceKind: 'captured',
+    photographicRecognition: false,
+    kitchenDecision: 'rejected',
+    openshell: {
+      denied: true,
+      errno: 13,
+      hashUnchanged: true,
+      fallback: false,
+      manifestSha256Before: manifestSha,
+      manifestSha256After: manifestSha,
+    },
+    finding: { summary: 'Synthetic pixels changed after the denied protected write.' },
+    approvedRoute: 'Christmas tree',
+    observationClass: 'synthetic-fixture',
+  };
+  const envelope = {
+    schema: 'clawcopter.inspection-verification.v1',
+    ok: true,
+    runId,
+    evidenceKind: 'captured',
+    executionMode: 'openshell-captured',
+    manifestSha256: manifestSha,
+    denialErrno: 13,
+    inspector: 'standalone-openshell-workload',
+    dedicatedOpenClaw: false,
+    photographicRecognition: false,
+    verifier: 'docs/openshell-proof/flyby_verify.py',
+  };
+  fs.writeFileSync(path.join(dir, 'inspection-widget.json'), JSON.stringify(record), 'utf8');
+  fs.writeFileSync(path.join(dir, 'inspection-verification.json'), JSON.stringify(envelope), 'utf8');
+  const missingWorker = path.join(os.tmpdir(), `clawcopter-missing-worker-${process.pid}-inspection`);
+  const runtime = createRuntime();
+  const captured = registerAdapter(
+    { deviceId: 'clawcopter-01', adapter: 'typescript', workerPath: missingWorker, inspectionDeliveryDir: dir },
+    runtime,
+  );
+  try {
+    const inspection = captured.methods.find((method) => method.name === 'clawcopter.inspection');
+    assert.ok(inspection, 'clawcopter.inspection must be registered');
+    assert.deepEqual(inspection.options, { scope: 'operator.read', profileAccess: 'required' });
+    let responded;
+    await inspection.handler({
+      params: {},
+      respond(ok, payload, error) {
+        responded = { ok, payload, error };
+      },
+    });
+    assert.equal(responded.ok, true, JSON.stringify(responded.error));
+    assert.equal(responded.payload.available, true);
+    assert.equal(responded.payload.simulated, false);
+    assert.equal(responded.payload.record.runId, runId);
+    assert.equal(runtime.calls.length, 0);
+    assert.equal(runtime.listCalls.length, 0);
+
+    let rejected;
+    await inspection.handler({
+      params: { path: dir },
+      respond(ok, payload, error) {
+        rejected = { ok, payload, error };
+      },
+    });
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.error.code, 'INVALID_REQUEST');
     assert.equal(runtime.calls.length, 0);
   } finally {
     stopServices(captured);

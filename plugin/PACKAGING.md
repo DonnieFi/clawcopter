@@ -19,7 +19,9 @@ the read-only bridge backend and the native dashboard gallery widget.
   - `contracts.tools: ["clawcopter"]`
   - `uiCapabilities: ["widget"]`
   - `configSchema.required: ["deviceId"]`; optional opt-in `adapter`
-    (`javascript` default or `typescript`), `workerPath` and `workerTimeoutMs`
+    (`javascript` default or `typescript`), `workerPath`, `workerTimeoutMs` and
+    optional `inspectionDeliveryDir` (explicit host directory for read-only
+    `clawcopter.inspection` delivery; no fallback directory or bundled fixture)
     keep the JavaScript bridge default
   - `controlUi.entry` points at the immutable built asset
     `dist/control-ui/cb207f283ccd9c5f75590f406ae6fad0e20c5c9d162a6b0785deb17dd6e49089/index.js`.
@@ -35,6 +37,10 @@ the read-only bridge backend and the native dashboard gallery widget.
 - Widget id: `clawcopter-telemetry`
 - Backend descriptor: `api.session.controls.registerControlUiDescriptor({ surface: "widget", id: "clawcopter-telemetry", label: "ClawCopter telemetry", requiredScopes: ["operator.read"] })`
 - Live endpoint: `clawcopter.telemetry` registered with `{ scope: "operator.read", profileAccess: "required" }`.
+- Inspection endpoint: `clawcopter.inspection` registered read-only with
+  `{ scope: "operator.read", profileAccess: "required" }`, accepts only `{}`,
+  validates fixed `inspection-widget.json` / `inspection-verification.json`
+  files from `pluginConfig.inspectionDeliveryDir`, and never invokes a node.
 - Browser bundle activates `host.ui.registerWidget({ id: "clawcopter-telemetry", ... })` and polls `host.request("clawcopter.telemetry", {})`.
 
 `tests/package.test.cjs` and `tests/widget-parity.test.cjs` check that the
@@ -60,6 +66,11 @@ Verified in the current tree:
   tool/endpoint/service wiring, bundle strings, FPV instrument presence, source
   parity, and browser bundle import.
 - `node --test tests/*.test.cjs` validates the bridge contract (see README).
+- `tests/inspection-delivery.test.cjs` covers registration/permissions/read-only,
+  not-configured, valid simulated delivery, missing/stale/expired evidence,
+  runId/route/manifest/errno/evidence-kind mismatches, swapped observation
+  digests and resources, finding edits, fixture upgrades, symlink/path/size
+  rejection, no fallback, and captured standalone envelope compatibility.
 - `cd widget && node --test test/*.test.js` validates the widget source model.
 - `python3 -B docs/contract/validate.py` →
   `OK: telemetry, RPC, freshness, invocation and inspection fixtures`.

@@ -37,6 +37,8 @@ declare const Buffer: {
   from(input: string, encoding?: string): Buffer;
 };
 
+declare function require(id: string): unknown;
+
 declare module 'node:child_process' {
   interface ChildWritable {
     write(chunk: string): boolean;

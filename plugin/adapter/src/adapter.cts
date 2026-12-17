@@ -1,5 +1,20 @@
 import { AdapterError, TelemetryWorkerClient } from './worker-client.cjs';
 
+interface InspectionDeliveryHandlerOptions {
+  readonly getDeliveryDir: () => unknown;
+  readonly now?: () => number;
+}
+
+interface InspectionDeliveryModule {
+  readonly createInspectionDeliveryHandler: (
+    options: InspectionDeliveryHandlerOptions,
+  ) => (args: GatewayHandlerArgs) => Promise<void> | void;
+}
+
+// Shared with the default JavaScript path. The relative path resolves from
+// the generated dist/adapter output back to plugin/src.
+const inspectionDelivery = require('../../src/inspection-delivery.cjs') as InspectionDeliveryModule;
+
 export const DEFAULT_NODE_TIMEOUT_MS = 3_000;
 export const DEFAULT_WORKER_TIMEOUT_MS = 1_000;
 export const FRESHNESS_TTL_MS = 2_000;
@@ -722,6 +737,15 @@ export function registerTypeScriptAdapter(api: OpenClawApi, options: AdapterRegi
           });
         }
       },
+      { scope: 'operator.read', profileAccess: 'required' },
+    );
+    const deliveryClock = typeof options.now === 'function' ? options.now : (): number => Date.now();
+    api.registerGatewayMethod(
+      'clawcopter.inspection',
+      inspectionDelivery.createInspectionDeliveryHandler({
+        getDeliveryDir: () => config.inspectionDeliveryDir,
+        now: deliveryClock,
+      }),
       { scope: 'operator.read', profileAccess: 'required' },
     );
   }

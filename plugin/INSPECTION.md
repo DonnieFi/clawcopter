@@ -40,6 +40,86 @@ Synthetic observations (`observationClass: "synthetic-fixture"`, item source
 record must use `observationClass: "recorded-photo"`, `photographicRecognition:
 true`, and item source `recorded-mini-drone`; any mismatch fails closed.
 
+## Trusted host delivery endpoint
+
+The plugin registers read-only Gateway method `clawcopter.inspection` with
+`{ scope: "operator.read", profileAccess: "required" }`. It accepts only `{}`,
+does not accept a caller path or node id, and never invokes a paired node.
+
+Configuration is explicit and optional: `pluginConfig.inspectionDeliveryDir`
+must be an absolute host directory. The method reads only the fixed regular
+files `inspection-widget.json` (`clawcopter.inspection.v1` handoff) and
+`inspection-verification.json` (separate
+`clawcopter.inspection-verification.v1` envelope) inside that directory.
+Symlinks, path escapes, missing/unreadable files, files over 8 MiB and
+observation resources over 2 MiB decoded are rejected. There is no fallback
+directory and no bundled-fixture delivery.
+
+Without a configured directory the method returns:
+
+```json
+{
+  "ok": true,
+  "schema": "clawcopter.inspection-delivery.v1",
+  "available": false,
+  "reason": "not-configured"
+}
+```
+
+With a valid pair it returns `respond(true, payload)`:
+
+```json
+{
+  "ok": true,
+  "schema": "clawcopter.inspection-delivery.v1",
+  "available": true,
+  "trustedHost": true,
+  "deliveredAt": "<ISO-8601 UTC>",
+  "simulated": true,
+  "record": { "...": "complete clawcopter.inspection.v1 handoff" },
+  "verification": { "...": "separate clawcopter.inspection-verification.v1 envelope" }
+}
+```
+
+Delivery validation fails closed with `respond(false, undefined, { code,
+message })` and no partial record. Checks include:
+
+- record/envelope schemas, `ok: true`, `runId`/`inspectionId` binding,
+  `evidenceKind`, `executionMode`, simulated flags and replay flags;
+- freshness and expiry (`issuedAt`, `expiresAt`, `completedAt`, `verifiedAt`),
+  authorization expiry/one-use/route binding;
+- matching protected-manifest SHA-256, approved-route digest, numeric denial
+  errno (`13` or `1`; simulated prototype requires `13`) and finding fields;
+- ordered before/after observations: roles, order values, unique ids, hashes,
+  observation class/source, inline data-URI resource limits and resource-byte
+  SHA-256 binding;
+- canonical ordered-observation SHA-256 recomputed from the ordered items and
+  matched against both `record.approvedObservationsSha256` and
+  `verification.observationsSha256`;
+- fixture evidence cannot claim captured/photographic/trustedExecution/
+  hostVerified states, and synthetic observations cannot be relabelled
+  recorded-photo.
+
+Stable error codes include `INVALID_REQUEST`, `INVALID_DELIVERY_DIRECTORY`,
+`EVIDENCE_MISSING`, `EVIDENCE_UNREADABLE`, `EVIDENCE_TOO_LARGE`,
+`SYMLINK_REJECTED`, `PATH_ESCAPE_REJECTED`, `MALFORMED_EVIDENCE`,
+`UNSUPPORTED_SCHEMA`, `RUN_ID_MISMATCH`, `EVIDENCE_KIND_MISMATCH`,
+`EXECUTION_MODE_MISMATCH`, `SIMULATED_FLAG_MISMATCH`,
+`FIXTURE_UPGRADE_REJECTED`, `CONTRADICTORY_EVIDENCE`, `REPLAYED_EVIDENCE`,
+`MANIFEST_MISMATCH`, `ROUTE_MISMATCH`, `ERRNO_MISMATCH`,
+`FINDING_MISMATCH`, `OBSERVATION_MISMATCH`,
+`OBSERVATION_DIGEST_MISMATCH`, `OBSERVATION_RESOURCE_MISMATCH`,
+`STALE_EVIDENCE`, `INSPECTION_STALE` and `INSPECTION_EXPIRED`.
+
+The offline simulated prototype (`evidenceKind: "fixture"`,
+`evidenceScope: "simulated-enforcement-synthetic"`,
+`executionMode: "offline-synthetic"`, simulated envelope with `ok: true`) is
+delivered with `simulated: true` and its honest record/envelope unchanged. It
+is never authenticated as `HOST VERIFIED`. Genuine captured OpenShell
+standalone handoffs and their
+`inspector: "standalone-openshell-workload"` envelopes remain compatible and
+return `simulated: false`.
+
 ## Verification envelope mapping
 
 The host verifier returns a summary from `verify_evidence_dir` /

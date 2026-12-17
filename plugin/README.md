@@ -7,7 +7,7 @@ queued, and no motion or motor commands are exposed.
 
 ## Files
 
-- `openclaw.plugin.json` — manifest; requires `deviceId` config, optional opt-in `adapter`/`workerPath`/`workerTimeoutMs`, and declares the `clawcopter` tool.
+- `openclaw.plugin.json` — manifest; requires `deviceId` config, optional opt-in `adapter`/`workerPath`/`workerTimeoutMs` and optional `inspectionDeliveryDir`, and declares the `clawcopter` tool.
 - `index.cjs` — default plugin export, `createPlugin()`, and the single `clawcopter` tool. The existing JavaScript bridge is the default and remains selectable.
 - `adapter/src/*.cts` — strict TypeScript source for the opt-in host adapter (loaded only when `pluginConfig.adapter === "typescript"`).
 - `dist/adapter/*.cjs` — generated JS adapter entrypoint built by `npm run build:adapter`.
@@ -19,6 +19,7 @@ queued, and no motion or motor commands are exposed.
 - `src/invoke-correlator.cjs` — `params.id` correlation, duplicate/late result suppression for raw `node.invoke.result` envelopes.
 - `src/live-telemetry.cjs` — retained snapshots, freshness/reboot rules, non-overlapping 1000ms poller.
 - `src/telemetry.cjs` — `clawcopter.telemetry` gateway method, per-command isolation, redaction.
+- `src/inspection-delivery.cjs` — shared read-only `clawcopter.inspection` host delivery validator for the fixed widget record and separate verification envelope (used by both the default JavaScript path and the opt-in TypeScript adapter).
 - `browser/` — native Control UI dashboard widget source copied from `widget/src/` (read-only source), including `inspection.mjs` and `inspection-fixtures.mjs`.
 - `dist/control-ui/<hash>/index.js` — generated immutable browser bundle.
 - `tests/package.test.cjs` — manifest, package, descriptor/widget id and endpoint wiring checks.
@@ -145,6 +146,23 @@ Live telemetry follows `docs/contract/telemetry-v1.md` sections 3 and 5:
 
 See `DASHBOARD.md`. Fixture modules under `widget/` and `docs/contract/` are
 kept separate and were not changed.
+
+## Trusted inspection delivery
+
+Registration also adds read-only `clawcopter.inspection` with
+`{ scope: "operator.read", profileAccess: "required" }`. It accepts only `{}`
+and never invokes a node. When the optional absolute
+`pluginConfig.inspectionDeliveryDir` is omitted or blank it returns
+`{ ok: true, schema: "clawcopter.inspection-delivery.v1", available: false,
+reason: "not-configured" }`. When configured it reads only fixed
+`inspection-widget.json` and `inspection-verification.json` files, rejects
+symlinks/path escapes/oversize/missing/unreadable files and validates
+freshness, record/envelope consistency and the canonical ordered-observation
+digest before returning `simulated`, `record` and `verification`. Fixture
+evidence stays simulated and is never labelled host verified; genuine captured
+OpenShell standalone envelopes remain compatible. See `INSPECTION.md` for the
+response shape, checks and stable error codes, and
+`tests/inspection-delivery.test.cjs` for coverage.
 
 ## Tests
 

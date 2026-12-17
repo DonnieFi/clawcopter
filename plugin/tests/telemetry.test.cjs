@@ -79,7 +79,7 @@ test('registers clawcopter.telemetry with operator.read and required identity ve
     pluginConfig: { deviceId: 'clawcopter-01' },
     runtime,
   });
-  assert.equal(methods.length, 1);
+  assert.equal(methods.length, 2);
   assert.equal(methods[0].name, 'clawcopter.telemetry');
   assert.deepEqual(methods[0].options, { scope: 'operator.read', profileAccess: 'required' });
 });
