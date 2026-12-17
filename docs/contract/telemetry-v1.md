@@ -213,8 +213,11 @@ counters, and no push stream. `real.uptimeMs` in diagnostics is board uptime at
 snapshot time, not a timestamp for the synthetic altitude. `samples` is a
 simulator counter, not a protocol sequence number.
 
-Therefore freshness is **age since the bridge accepted a valid response**, not
-exact sample age. Network and handler delay make it a lower bound on data age.
+Therefore receipt freshness is **age since the bridge accepted a valid
+response**, not exact sample age. Network and handler delay make it a lower
+bound on data age. Simulated-flight freshness is tracked separately from
+simulator counter advancement so a live board link does not make a frozen
+simulator look current.
 
 ### 5.2 Bridge algorithm
 
@@ -222,6 +225,9 @@ The bridge keeps the last valid snapshot per device and command together with:
 
 - `receivedMonotonicMs`: a local monotonic clock reading, unaffected by wall
   clock changes, taken when the matching valid completion is received;
+- `sampleAdvancedMonotonicMs` for estimator and diagnostics snapshots: a local
+  monotonic clock reading taken only when the simulator `samples` counter
+  advances, or when a confirmed reboot resets the device baseline;
 - the snapshot's device identity and, for diagnostics, `real.uptimeMs`;
 - a prior diagnostics uptime baseline for the same device, if any.
 
@@ -236,6 +242,12 @@ fresh. For a retained snapshot:
 
 `ageMs = max(0, nowMonotonicMs - receivedMonotonicMs)`.
 
+Simulation freshness uses the same 2000 ms TTL and link/invalidation rules, but
+`ageMs = max(0, nowMonotonicMs - sampleAdvancedMonotonicMs)`. Receipt freshness
+(board health) and simulation freshness may differ: a repeated equal `samples`
+value refreshes the command receipt window while simulated flight remains
+stale until the counter advances or a confirmed reboot resets the baseline.
+
 Additional rules:
 
 - **Link loss freezes data.** When Wi-Fi or the Gateway session drops, the
@@ -244,7 +256,9 @@ Additional rules:
   fresh.
 - **Reconnect alone does not refresh.** After reconnect, the old snapshot
   remains `stale` until a new matching valid completion arrives. Only that new
-  completion starts a new freshness window.
+  completion starts a new receipt freshness window. For simulated flight, a
+  repeated equal `samples` counter after reconnect stays stale; only counter
+  progress or a confirmed reboot refreshes simulation freshness.
 - **Reboot resets history.** For the same device identity, a diagnostics
   `real.uptimeMs` lower than the previously retained diagnostics uptime means
   the board rebooted. The new response is valid and starts fresh, with
@@ -329,6 +343,9 @@ Capabilities and command names are not versioned separately in v1.
 - `fixtures/rpc/` — synthetic `node.invoke.result` envelopes for success and
   firmware error cases.
 - `fixtures/freshness/cases.json` — bridge freshness evaluation vectors.
+- `fixtures/invocation/cases.json` — bridge invocation lifecycle vectors for
+  duplicate completions, request deadlines, late results, and incompatible
+  schema versions.
 - `fixtures/manifest.json` — the expected fixture-to-schema mapping.
 - `schemas/` — JSON Schema 2020-12 definitions for v1 payloads and envelopes.
 - `validate.py` — dependency-free checker apart from an already installed

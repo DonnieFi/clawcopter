@@ -176,9 +176,83 @@ test("a new valid payload after reconnect refreshes only its own source", () => 
     10_200,
   );
   const snapshot = model.snapshot(10_300);
-  assert.equal(snapshot.simulation.state, "fresh");
+  // Same simulator counter after reconnect does not refresh simulated flight.
+  assert.equal(snapshot.simulation.state, "stale");
   assert.equal(snapshot.board.state, "stale");
   assert.equal(snapshot.state, "stale");
+
+  model.applyResponse(
+    {
+      online: true,
+      info: null,
+      status: null,
+      wifi: null,
+      estimator: { ...ESTIMATOR, samples: ESTIMATOR.samples + 1 },
+      diagnostics: null,
+    },
+    10_400,
+  );
+  const advanced = model.snapshot(10_500);
+  assert.equal(advanced.simulation.state, "fresh");
+  assert.equal(advanced.board.state, "stale");
+  assert.equal(advanced.state, "stale");
+});
+
+test("repeated equal simulator samples keep board fresh but simulation stale past TTL", () => {
+  const model = createTelemetryModel();
+  model.applyResponse(fullResponse(), 10_000);
+  // Board diagnostics receipt refreshes, but simulator samples did not change.
+  model.applyResponse(
+    fullResponse({
+      diagnostics: {
+        ...DIAGNOSTICS,
+        real: { ...DIAGNOSTICS.real, uptimeMs: DIAGNOSTICS.real.uptimeMs + 2_200 },
+      },
+    }),
+    12_200,
+  );
+  const snapshot = model.snapshot(12_300);
+  assert.equal(snapshot.board.state, "fresh");
+  assert.equal(snapshot.simulation.state, "stale");
+  assert.equal(snapshot.state, "stale");
+  const view = buildLiveView(snapshot, 12_300);
+  assert.equal(view.board.current, true);
+  assert.equal(view.simulation.current, false);
+  assert.equal(view.graphic.current, false);
+  assert.equal(view.graphic.animating, false);
+
+  model.applyResponse(
+    fullResponse({
+      estimator: { ...ESTIMATOR, samples: ESTIMATOR.samples + 1 },
+    }),
+    12_400,
+  );
+  const progressed = model.snapshot(12_500);
+  assert.equal(progressed.board.state, "fresh");
+  assert.equal(progressed.simulation.state, "fresh");
+  assert.equal(progressed.state, "fresh");
+});
+
+test("confirmed reboot resets simulation advancement and is fresh", () => {
+  const model = createTelemetryModel();
+  model.applyResponse(fullResponse(), 10_000);
+  model.markFailure("link dropped", 10_100);
+  model.applyResponse(
+    fullResponse({
+      estimator: { ...ESTIMATOR, samples: 5 },
+      diagnostics: {
+        ...DIAGNOSTICS,
+        real: { ...DIAGNOSTICS.real, uptimeMs: 1_000 },
+        simulation: { ...DIAGNOSTICS.simulation, samples: 5 },
+      },
+    }),
+    10_200,
+  );
+  const snapshot = model.snapshot(10_300);
+  assert.equal(snapshot.board.state, "fresh");
+  assert.equal(snapshot.simulation.state, "fresh");
+  assert.equal(snapshot.state, "fresh");
+  assert.equal(snapshot.board.diagnostics.real.uptimeMs, 1_000);
 });
 
 test("malformed payload is rejected, prior valid data retained and ages", () => {

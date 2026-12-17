@@ -25,7 +25,7 @@ The simulated ClawCopter starts on the dining room table, crosses into the livin
        Outside the mission: stairs and kitchen
 ```
 
-The proposed Rust mission validator checks **every segment**, not just the destination. A shortcut through the kitchen fails even if it ends at the tree. A changed route needs fresh operator approval. The map shows virtual position; the ESP32 estimates attitude from synthetic sensor inputs, not location inside a house.
+The Rust mission validator checks **every segment**, not just the destination. A shortcut through the kitchen fails even if it ends at the tree. A changed route needs fresh operator approval. The map shows virtual position; the ESP32 estimates attitude from synthetic sensor inputs, not location inside a house.
 
 ### 2. Detect what changed under the tree
 
@@ -62,7 +62,13 @@ OpenShell controls access to resources. It doesn’t interpret a floor plan. A c
 
 The planned Ground Station brings the camera comparison, virtual route and security records into one native OpenClaw dashboard. Each panel identifies its source: **live device diagnostics**, **simulated motion**, **recorded or synthetic observations**, and **verified enforcement events**. Missing evidence stays unavailable.
 
-The vision pipeline, mission authorization and OpenShell proof are not part of the verified bench below.
+### Verified separately from the ESP32 bench
+
+- [OpenShell proof](docs/openshell-proof/README.md): a dedicated OpenClaw inspector read synthetic input, received a permission denial (errno 13) on a protected dummy file and still wrote its report. A separate probe confirmed the denial and the downloaded report matched the original input and protected-file hashes. The tightened error classifier was also tested directly in the same VM. Raw environment logs stay private.
+- [Rust mission authorization](mission/docs/mission-v1.md): the host checks the exact proposal against an operator grant, the host clock and a persistent one-use record. The fixture checker is not an authority.
+- [Vision comparison](vision/README.md): tested on synthetic images with a generated fixture model, not a trained detector or real camera footage.
+
+These are separate tests, not a claim that one dashboard action runs the whole inspection.
 
 ## What works today
 
@@ -70,7 +76,7 @@ The vision pipeline, mission authorization and OpenShell proof are not part of t
 | --- | --- |
 | ESP32 | The combined image booted on a 4 MB board and reconnected to the Gateway. Synthetic sensor samples produced attitude estimates verified over serial. |
 | Read-only plugin | Standard diagnostics including uptime and Wi-Fi signal were read from one configured board. These are device readings, not flight data. |
-| Ground Station | Native OpenClaw widget with offline tests. Live estimator rendering still needs verification. Repeated samples can look fresh, so check that the sample counter advances. |
+| Ground Station | Native OpenClaw widget with offline tests. Live estimator rendering still needs verification. The source tracks sample advancement separately from receipt time; deployment is a separate step. |
 
 No aircraft, camera or Android logs are needed for the bench. Recorded camera observations would be separate from simulated motion, not evidence of autonomous flight.
 

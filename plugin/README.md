@@ -7,18 +7,57 @@ queued, and no motion or motor commands are exposed.
 
 ## Files
 
-- `openclaw.plugin.json` — manifest; requires `deviceId` config and declares the `clawcopter` tool.
-- `index.cjs` — default plugin export, `createPlugin()`, and the single `clawcopter` tool.
+- `openclaw.plugin.json` — manifest; requires `deviceId` config, optional opt-in `adapter`/`workerPath`/`workerTimeoutMs`, and declares the `clawcopter` tool.
+- `index.cjs` — default plugin export, `createPlugin()`, and the single `clawcopter` tool. The existing JavaScript bridge is the default and remains selectable.
+- `adapter/src/*.cts` — strict TypeScript source for the opt-in host adapter (loaded only when `pluginConfig.adapter === "typescript"`).
+- `dist/adapter/*.cjs` — generated JS adapter entrypoint built by `npm run build:adapter`.
+- `tsconfig.json` — strict TypeScript check/build config for `adapter/src`.
 - `src/allowlist.cjs` — firmware read-command allowlist.
-- `src/bridge.cjs` — single-attempt bridge over an injected transport.
-- `src/runtime-transport.cjs` — real read-only transport over `api.runtime.nodes.invoke`.
+- `src/bridge.cjs` — single-attempt bridge over an injected transport; validates payloads and suppresses reused request ids.
+- `src/runtime-transport.cjs` — real read-only transport over `api.runtime.nodes.invoke`; parses `payloadJSON`, enforces the 3000ms deadline.
+- `src/validation.cjs` — telemetry v1 payload/schema validation.
+- `src/invoke-correlator.cjs` — `params.id` correlation, duplicate/late result suppression for raw `node.invoke.result` envelopes.
+- `src/live-telemetry.cjs` — retained snapshots, freshness/reboot rules, non-overlapping 1000ms poller.
 - `src/telemetry.cjs` — `clawcopter.telemetry` gateway method, per-command isolation, redaction.
 - `browser/` — native Control UI dashboard widget source copied from `widget/src/` (read-only source).
 - `dist/control-ui/<hash>/index.js` — generated immutable browser bundle.
 - `tests/package.test.cjs` — manifest, package, descriptor/widget id and endpoint wiring checks.
 - `PACKAGING.md` — offline package layout, verification evidence and gaps.
-- `tests/` — offline `node:test` tests with mock transports/runtimes.
+- `tests/` — offline `node:test` tests with mock transports/runtimes, including `adapter.test.cjs` for the opt-in adapter and worker failure paths.
 - `DASHBOARD.md` — dashboard-facing result/error contract.
+
+
+## Opt-in TypeScript adapter and Rust telemetry worker
+
+The default plugin path is unchanged: omit `adapter` (or set `adapter: "javascript"`) to use the existing JavaScript bridge, which never loads the built adapter or spawns a worker.
+
+Set `pluginConfig.adapter: "typescript"` to opt in to the thin TypeScript adapter. It preserves explicit node binding (`pluginConfig.deviceId` only), the read-only firmware command allowlist, the widget descriptor, the `operator.read` + `profileAccess: "required"` Gateway method, and the 3000ms read-only `api.runtime.nodes.invoke(...)` transport with one attempt per request and no fallback node selection. Telemetry validation and retained state transitions run in the local Rust `telemetry-worker` binary; Node identity, permissions and Gateway transport stay in the adapter, while Rust only exchanges versioned NDJSON telemetry frames over local stdio.
+
+```js
+pluginConfig: {
+  deviceId: 'clawcopter-01',
+  adapter: 'typescript',
+  workerPath: '/absolute/path/to/telemetry-worker',
+  workerTimeoutMs: 1000, // optional finite local stdio deadline, default 1000ms
+}
+```
+
+Worker boundaries and failure behavior:
+
+- The adapter spawns only the explicitly configured `workerPath` without a shell and with an empty environment (`env: {}`), so no host credentials or tokens are inherited. The worker has no network access, node selection, firmware command path or credentials; no node id or secret is sent in worker IPC.
+- The worker handles one request at a time; the adapter does not queue or retry requests. A concurrent call is rejected as `WORKER_BUSY`.
+- Worker absence (`WORKER_UNAVAILABLE`) fails before any node invoke. A worker crash (`WORKER_CRASHED`), timeout (`WORKER_TIMEOUT`), version mismatch (`WORKER_VERSION_MISMATCH`), or malformed/protocol error (`WORKER_PROTOCOL_ERROR`) fails visibly and never retries or duplicates the node invoke. On timeout the adapter kills the worker and discards late bytes; a restarted worker starts with an empty store, so telemetry freshness becomes `unknown` rather than replaying stale data.
+- Rollback is configuration-only: remove `adapter: "typescript"` (or set `adapter: "javascript"`) and the original JavaScript bridge is used again. No device state, NVS, credentials or Gateway configuration are touched.
+
+Build, typecheck and test from `plugin/`:
+
+```bash
+tsc -p tsconfig.json --noEmit        # strict TypeScript check
+tsc -p tsconfig.json                 # rebuild dist/adapter/*.cjs
+node --test tests/*.test.cjs
+```
+
+`tests/adapter.test.cjs` covers explicit binding, read-only permissions, Gateway transport, worker absence, crash, timeout, version mismatch, rollback and the real Rust worker when a built binary is available (`CLAWCOPTER_TELEMETRY_WORKER` or `mission/target/{debug,release}/telemetry-worker`).
 
 ## Firmware command allowlist
 
@@ -51,7 +90,7 @@ api.runtime.nodes.invoke({
   nodeId,          // explicit pluginConfig.deviceId
   command,         // allowlisted firmware command
   params: {},      // firmware accepts only {}
-  timeoutMs,       // bounded, default 5000ms
+  timeoutMs,       // bounded, default 3000ms
   signal,          // aborts with the tool call or timeout
 });
 ```
@@ -60,7 +99,8 @@ It does not request elevated operator scopes and does not bypass Gateway
 pairing, command allowlists, or plugin node-invoke policies. A response must be
 a decoded object payload (`payload` or `payloadJSON`) with a matching command.
 Requests are attempted once; errors and timeouts are returned, never queued or
-retried.
+retried. `payloadJSON` is parsed and validated against the v1 schema before any
+payload is returned or retained.
 
 An injected transport can still be used for tests or future adapter work:
 
@@ -82,6 +122,13 @@ Registration adds `clawcopter.telemetry` with `scope: "operator.read"` and
 configured `deviceId`, verifies response node identity, returns raw command
 objects (or `null`) for `info`, `status`, `wifi`, `estimator`, and `diagnostics`
 plus `online` and per-field `freshness`, and redacts sensitive fields.
+
+Every payload passes `src/validation.cjs` (schema discriminator, constants,
+field types/ranges, counters, and finite numbers); malformed payloads return
+`MALFORMED_PAYLOAD`, other schema strings return `UNSUPPORTED_SCHEMA`, a
+timed-out request returns `REQUEST_TIMEOUT`, and an unavailable link returns
+`OFFLINE` without queueing. Late completions are ignored and duplicate/late
+request completions return `DUPLICATE_RESULT`.
 
 Live telemetry follows `docs/contract/telemetry-v1.md` sections 3 and 5:
 - per-command request deadline **3000ms**, no retry/queue;
@@ -105,6 +152,10 @@ node --test tests/*.test.cjs
 ```
 
 Tests are offline and need no dependencies, Gateway, hardware, or network.
+`tests/validation.test.cjs` checks every valid and invalid contract fixture;
+`tests/contract-integration.test.cjs` covers RPC fixtures, disconnect,
+reconnect, stale retention, timeouts, late/duplicate results and malformed
+payloads.
 
 ## API verification
 
@@ -112,4 +163,5 @@ Tests are offline and need no dependencies, Gateway, hardware, or network.
   and <https://docs.openclaw.ai/plugins/sdk-overview/tools-and-commands>.
 - Then installed OpenClaw `2026.12.15-beta.1` source:
   `src/plugins/runtime/types.ts` and `src/gateway/server-plugins.ts`.
-- See `DASHBOARD.md` for the full verified interface and error contract.
+- See `DASHBOARD.md` for the interface and error contract, `PACKAGING.md` for
+  packaging evidence/gaps, and `docs/developer-setup.md` for setup steps.

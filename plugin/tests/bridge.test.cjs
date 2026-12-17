@@ -7,6 +7,7 @@ const pluginModule = require('../index.cjs');
 const { createBridge } = require('../src/bridge.cjs');
 const { FIRMWARE_COMMAND_ALLOWLIST, isAllowedCommand } = require('../src/allowlist.cjs');
 const { createMockTransport } = require('./mock-transport.cjs');
+const fixtures = require('./fixtures.cjs');
 
 function registerWith(transport, deviceId = 'drone-1') {
   const tools = [];
@@ -69,11 +70,11 @@ test('allowlist contains only firmware read commands', () => {
 
 test('actions map to allowlisted firmware commands and return read-only data', async () => {
   const responses = {
-    'device.info': { deviceName: 'ClawCopter', modelIdentifier: 'esp32' },
-    'device.status': { uptimeSeconds: 12.5 },
-    'wifi.status': { connected: true, rssi: -55 },
-    'clawcopter.diagnostics': { schema: 'clawcopter.diagnostics.v1', simulated: true, motorOutputs: false },
-    'clawcopter.estimator': { schema: 'clawcopter.estimator.v1', simulated: true, altitudeM: 1.25 },
+    'device.info': fixtures.deviceInfo,
+    'device.status': fixtures.statusWith({ uptimeSeconds: 12.5 }),
+    'wifi.status': fixtures.wifiStatus,
+    'clawcopter.diagnostics': fixtures.diagnostics,
+    'clawcopter.estimator': fixtures.estimator,
   };
   const transport = createMockTransport({ responses });
   const { tool } = registerWith(transport);
@@ -157,14 +158,14 @@ test('offline transport fails once with no queue or retry', async () => {
   assert.equal(transport.calls.length, 2, 'only the new explicit request is attempted');
 });
 
-test('missing transport returns TRANSPORT_UNAVAILABLE and does not queue', async () => {
+test('missing transport returns OFFLINE and does not queue', async () => {
   const { tool } = registerWith(null);
   const result = await tool.execute('1', { action: 'status' });
   assert.equal(result.isError, true);
-  assert.equal(result.details.error.code, 'TRANSPORT_UNAVAILABLE');
+  assert.equal(result.details.error.code, 'OFFLINE');
 });
 
-test('non-object firmware payload is rejected as INVALID_RESPONSE', async () => {
+test('non-object firmware payload is rejected as MALFORMED_PAYLOAD', async () => {
   const transport = {
     calls: [],
     async call(request) {
@@ -175,6 +176,6 @@ test('non-object firmware payload is rejected as INVALID_RESPONSE', async () => 
   const { tool } = registerWith(transport);
   const result = await tool.execute('1', { action: 'info' });
   assert.equal(result.isError, true);
-  assert.equal(result.details.error.code, 'INVALID_RESPONSE');
+  assert.equal(result.details.error.code, 'MALFORMED_PAYLOAD');
   assert.equal(transport.calls.length, 1);
 });

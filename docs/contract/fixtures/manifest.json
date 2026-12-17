@@ -24,6 +24,10 @@
     {
       "path": "payloads/wifi-status.json",
       "schema": "wifi-status.schema.json"
+    },
+    {
+      "path": "payloads/wifi-status-disconnected.json",
+      "schema": "wifi-status.schema.json"
     }
   ],
   "invalidPayloads": [
@@ -51,6 +55,11 @@
       "path": "invalid/estimator-unsupported-schema.json",
       "schema": "estimator.schema.json",
       "reason": "unsupported schema version"
+    },
+    {
+      "path": "invalid/wifi-status-bad-ipv4.json",
+      "schema": "wifi-status.schema.json",
+      "reason": "ip must be a dotted IPv4 address"
     }
   ],
   "rpc": [
@@ -90,5 +99,6 @@
       "expectedErrorCode": "INVALID_REQUEST"
     }
   ],
-  "freshnessVectors": "freshness/cases.json"
+  "freshnessVectors": "freshness/cases.json",
+  "invocationVectors": "invocation/cases.json"
 }

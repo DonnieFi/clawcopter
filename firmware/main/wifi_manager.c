@@ -10,32 +10,13 @@
 
 #include "app_settings.h"
 #include "wifi_manager.h"
+#include "wifi_recovery.h"
 
 static const char *TAG = "wifi_manager";
 
-/* Bounded recovery: exponential backoff between connect attempts and a
- * bounded DHCP wait before dropping an associated-but-unaddressed link. */
-#define WIFI_BACKOFF_BASE_US (1000LL * 1000LL)
-#define WIFI_BACKOFF_MAX_US (30LL * 1000LL * 1000LL)
-#define WIFI_DHCP_TIMEOUT_US (15LL * 1000LL * 1000LL)
-
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
-static volatile bool s_started;
-static volatile bool s_connecting;
-static volatile bool s_associated;
-static volatile bool s_connected;
-static volatile bool s_has_ip;
-static uint32_t s_attempts;
-static int64_t s_next_attempt_us;
-static int64_t s_associated_since_us;
+static wifi_recovery_t s_state;
 static esp_netif_t *s_sta_netif;
-
-static int64_t backoff_us(uint32_t attempts)
-{
-    uint32_t shift = attempts > 5U ? 5U : attempts;
-    int64_t delay = WIFI_BACKOFF_BASE_US << shift;
-    return delay > WIFI_BACKOFF_MAX_US ? WIFI_BACKOFF_MAX_US : delay;
-}
 
 static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -43,7 +24,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
 
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         taskENTER_CRITICAL(&s_lock);
-        s_started = true;
+        wifi_recovery_on_started(&s_state);
         taskEXIT_CRITICAL(&s_lock);
         return;
     }
@@ -51,11 +32,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
         const int64_t now_us = esp_timer_get_time();
         taskENTER_CRITICAL(&s_lock);
-        s_connecting = false;
-        s_associated = true;
-        s_connected = false;
-        s_has_ip = false;
-        s_associated_since_us = now_us;
+        wifi_recovery_on_associated(&s_state, now_us);
         taskEXIT_CRITICAL(&s_lock);
         ESP_LOGI(TAG, "station associated; waiting for IPv4 address");
         return;
@@ -65,12 +42,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         const wifi_event_sta_disconnected_t *event = data;
         const int64_t now_us = esp_timer_get_time();
         taskENTER_CRITICAL(&s_lock);
-        s_connecting = false;
-        s_associated = false;
-        s_connected = false;
-        s_has_ip = false;
-        s_attempts++;
-        s_next_attempt_us = now_us + backoff_us(s_attempts);
+        wifi_recovery_on_disconnected(&s_state, now_us);
         taskEXIT_CRITICAL(&s_lock);
         ESP_LOGW(TAG, "station disconnected (reason=%d); recovery scheduled",
                  event != NULL ? event->reason : -1);
@@ -79,13 +51,9 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
 
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const ip_event_got_ip_t *event = data;
+        const int64_t now_us = esp_timer_get_time();
         taskENTER_CRITICAL(&s_lock);
-        s_connecting = false;
-        s_associated = true;
-        s_connected = true;
-        s_has_ip = true;
-        s_attempts = 0;
-        s_next_attempt_us = 0;
+        wifi_recovery_on_got_ip(&s_state, now_us);
         taskEXIT_CRITICAL(&s_lock);
         if (event != NULL) {
             ESP_LOGI(TAG, "station up with IPv4 address " IPSTR,
@@ -97,9 +65,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
     if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
         const int64_t now_us = esp_timer_get_time();
         taskENTER_CRITICAL(&s_lock);
-        s_connected = false;
-        s_has_ip = false;
-        s_associated_since_us = now_us;
+        wifi_recovery_on_lost_ip(&s_state, now_us);
         taskEXIT_CRITICAL(&s_lock);
         return;
     }
@@ -109,42 +75,25 @@ static void wifi_supervisor_task(void *arg)
 {
     (void)arg;
     for (;;) {
-        enum { SUP_IDLE, SUP_CONNECT, SUP_DISCONNECT } action = SUP_IDLE;
         const int64_t now_us = esp_timer_get_time();
+        wifi_action_t action;
 
         taskENTER_CRITICAL(&s_lock);
-        if (s_started) {
-            if (s_associated && !s_connected && !s_has_ip &&
-                (now_us - s_associated_since_us) >= WIFI_DHCP_TIMEOUT_US) {
-                /* Associated but DHCP did not finish in time: drop the link
-                 * before retrying so esp_wifi_connect() is not called while
-                 * the station is still associated. */
-                s_associated = false;
-                s_attempts++;
-                s_next_attempt_us = now_us + backoff_us(s_attempts);
-                action = SUP_DISCONNECT;
-            } else if (!s_associated && !s_connecting &&
-                       now_us >= s_next_attempt_us) {
-                s_connecting = true;
-                action = SUP_CONNECT;
-            }
-        }
+        action = wifi_recovery_poll(&s_state, now_us);
         taskEXIT_CRITICAL(&s_lock);
 
-        if (action == SUP_DISCONNECT) {
+        if (action == WIFI_ACTION_DISCONNECT) {
             esp_err_t err = esp_wifi_disconnect();
             if (err != ESP_OK && err != ESP_ERR_WIFI_STATE) {
                 ESP_LOGW(TAG, "disconnect request failed: %s",
                          esp_err_to_name(err));
             }
-        } else if (action == SUP_CONNECT) {
+        } else if (action == WIFI_ACTION_CONNECT) {
             esp_err_t err = esp_wifi_connect();
             if (err != ESP_OK) {
                 ESP_LOGW(TAG, "connect request failed: %s", esp_err_to_name(err));
                 taskENTER_CRITICAL(&s_lock);
-                s_connecting = false;
-                s_attempts++;
-                s_next_attempt_us = now_us + backoff_us(s_attempts);
+                wifi_recovery_on_connect_rejected(&s_state, now_us);
                 taskEXIT_CRITICAL(&s_lock);
             }
         }
@@ -154,6 +103,7 @@ static void wifi_supervisor_task(void *arg)
 
 esp_err_t wifi_manager_start(void)
 {
+    wifi_recovery_init(&s_state);
 
     const size_t ssid_len = strlen(CLAWCOPTER_WIFI_SSID);
     const size_t password_len = strlen(CLAWCOPTER_WIFI_PASSWORD);
@@ -206,7 +156,11 @@ esp_err_t wifi_manager_start(void)
 
 bool wifi_manager_is_connected(void)
 {
-    return s_connected && s_has_ip;
+    bool connected;
+    taskENTER_CRITICAL(&s_lock);
+    connected = wifi_recovery_is_connected(&s_state);
+    taskEXIT_CRITICAL(&s_lock);
+    return connected;
 }
 
 esp_err_t wifi_manager_get_ip_info(esp_netif_ip_info_t *out_info)

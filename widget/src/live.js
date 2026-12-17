@@ -163,9 +163,22 @@ const VALIDATORS = {
   diagnostics: isValidDiagnosticsPayload,
 };
 
+function simulationSamplesOf(key, payload) {
+  if (key === "estimator") {
+    return isNonNegativeInteger(payload.samples) ? payload.samples : undefined;
+  }
+  if (key === "diagnostics") {
+    return isNonNegativeInteger(payload.simulation?.samples)
+      ? payload.simulation.samples
+      : undefined;
+  }
+  return undefined;
+}
+
 /**
  * Stateful per-widget model. It retains only valid payloads, computes freshness
- * from local receipt time, and never falls back to fixtures.
+ * from local receipt time and simulation freshness from counter advancement,
+ * and never falls back to fixtures.
  */
 export function createTelemetryModel({ freshnessTtlMs = LIVE_FRESHNESS_TTL_MS } = {}) {
   const sources = {
@@ -189,7 +202,12 @@ export function createTelemetryModel({ freshnessTtlMs = LIVE_FRESHNESS_TTL_MS } 
     // Link loss freezes every retained snapshot. It must stay stale after a
     // reconnect until a new valid completion replaces that exact source.
     for (const key of SOURCE_KEYS) {
-      if (sources[key]) sources[key].forcedStale = true;
+      if (sources[key]) {
+        sources[key].forcedStale = true;
+        if (sources[key].sampleAdvancedAt !== undefined) {
+          sources[key].simulationInvalidated = true;
+        }
+      }
     }
     lastFailureReason =
       typeof reason === "string" && reason.trim() ? reason.trim() : "Telemetry request failed";
@@ -214,6 +232,34 @@ export function createTelemetryModel({ freshnessTtlMs = LIVE_FRESHNESS_TTL_MS } 
     let nulls = 0;
     const rejectedKeys = [];
 
+    // Diagnostics uptime going backwards (or a different device identity)
+    // discards prior snapshots, matching the bridge store. This is the only
+    // way a simulator counter may legitimately reset without being malformed.
+    let confirmedReset = false;
+    const diagnosticsPayload =
+      "diagnostics" in response && response.diagnostics !== null && response.diagnostics !== undefined
+        ? response.diagnostics
+        : null;
+    if (diagnosticsPayload !== null && isValidDiagnosticsPayload(diagnosticsPayload) && sources.diagnostics) {
+      const priorDiagnostics = sources.diagnostics.payload;
+      const priorId = priorDiagnostics?.device?.deviceId;
+      const nextId = diagnosticsPayload.device?.deviceId;
+      const priorUptime = priorDiagnostics?.real?.uptimeMs;
+      const nextUptime = diagnosticsPayload.real?.uptimeMs;
+      if (typeof priorId === "string" && priorId !== nextId) {
+        confirmedReset = true;
+      } else if (
+        isFiniteNumber(priorUptime) &&
+        isFiniteNumber(nextUptime) &&
+        nextUptime < priorUptime
+      ) {
+        confirmedReset = true;
+      }
+    }
+    if (confirmedReset) {
+      for (const key of SOURCE_KEYS) sources[key] = null;
+    }
+
     for (const key of SOURCE_KEYS) {
       if (!(key in response)) {
         nulls += 1;
@@ -232,7 +278,43 @@ export function createTelemetryModel({ freshnessTtlMs = LIVE_FRESHNESS_TTL_MS } 
         rejectedKeys.push(key);
         continue;
       }
-      sources[key] = { payload: raw, receivedAt: at };
+      const nextSamples = simulationSamplesOf(key, raw);
+      const prior = sources[key];
+      let sampleAdvancedAt;
+      let simulationInvalidated = false;
+      if (nextSamples !== undefined) {
+        const repeatedEqualSample =
+          prior &&
+          Number.isInteger(prior.samples) &&
+          Number.isFinite(prior.sampleAdvancedAt) &&
+          nextSamples === prior.samples;
+        if (repeatedEqualSample) {
+          // Repeated equal simulator counters refresh transport receipt for
+          // board health, but simulated-flight freshness keeps aging from the
+          // last real advancement (and stays invalidated across reconnect).
+          sampleAdvancedAt = prior.sampleAdvancedAt;
+          simulationInvalidated = prior.simulationInvalidated === true;
+        } else if (
+          prior &&
+          Number.isInteger(prior.samples) &&
+          nextSamples < prior.samples
+        ) {
+          // Counter regression without a confirmed reboot is inconsistent.
+          rejected += 1;
+          rejectedKeys.push(key);
+          continue;
+        } else {
+          sampleAdvancedAt = at;
+          simulationInvalidated = false;
+        }
+      }
+      sources[key] = {
+        payload: raw,
+        receivedAt: at,
+        samples: nextSamples,
+        sampleAdvancedAt,
+        simulationInvalidated,
+      };
       accepted += 1;
     }
 
@@ -256,11 +338,20 @@ export function createTelemetryModel({ freshnessTtlMs = LIVE_FRESHNESS_TTL_MS } 
     const entry = sources[key];
     if (!entry) return null;
     const ageMs = Math.max(0, now - entry.receivedAt);
+    const sampleAgeMs =
+      Number.isFinite(entry.sampleAdvancedAt)
+        ? Math.max(0, now - entry.sampleAdvancedAt)
+        : ageMs;
     return {
       payload: entry.payload,
       receivedAt: entry.receivedAt,
       ageMs,
       fresh: !entry.forcedStale && ageMs <= freshnessTtlMs,
+      sampleAgeMs,
+      sampleFresh:
+        Number.isFinite(entry.sampleAdvancedAt) &&
+        !entry.simulationInvalidated &&
+        sampleAgeMs <= freshnessTtlMs,
     };
   }
 
@@ -290,7 +381,10 @@ export function createTelemetryModel({ freshnessTtlMs = LIVE_FRESHNESS_TTL_MS } 
       simEntry = diagnostics;
       simSource = "diagnostics.simulation";
     }
-    const simState = groupState([simEntry]);
+    const simFreshEntry = simEntry
+      ? { fresh: simEntry.sampleFresh, sampleAgeMs: simEntry.sampleAgeMs }
+      : null;
+    const simState = groupState([simFreshEntry]);
 
     const hasData = boardEntries.some(Boolean) || Boolean(simEntry);
     let state;
@@ -321,7 +415,7 @@ export function createTelemetryModel({ freshnessTtlMs = LIVE_FRESHNESS_TTL_MS } 
         state: simState,
         source: simSource,
         payload: simEntry?.payload ?? null,
-        ageMs: simEntry?.ageMs ?? null,
+        ageMs: simFreshEntry?.sampleAgeMs ?? null,
       },
       lastValidAt,
       lastFailureReason,
@@ -554,6 +648,65 @@ export function buildLiveView(snapshot, now) {
       "No valid telemetry payload has been received; no fixture data is substituted.";
   }
 
+  const connectionState = snapshot.state;
+  const linkStatus =
+    snapshot.linkState === "online"
+      ? "Online"
+      : snapshot.linkState === "offline"
+        ? "Offline"
+        : "Waiting";
+  const pollHealth =
+    connectionState === "fresh"
+      ? "Healthy — fresh telemetry"
+      : connectionState === "stale"
+        ? "Degraded — no recent completion"
+        : connectionState === "offline"
+          ? "Down — request failed or link lost"
+          : "Waiting for first valid response";
+  const connection = {
+    title: "CONNECTION HEALTH — LIVE LINK",
+    subtitle: "Gateway poll status, board link, and ESP32 network health",
+    caption:
+      connectionState === "fresh"
+        ? "Current live connection health"
+        : connectionState === "stale"
+          ? "Frozen connection health — not current"
+          : connectionState === "offline"
+            ? "Last known connection health — offline"
+            : "Unavailable — no live link telemetry",
+    state: connectionState,
+    current: connectionState === "fresh",
+    items: [
+      { label: "Gateway poll", value: pollHealth },
+      { label: "Board link", value: linkStatus },
+      {
+        label: "Wi-Fi",
+        value:
+          wifiConnected === true
+            ? "Connected"
+            : wifiConnected === false
+              ? "Disconnected"
+              : "Unavailable",
+      },
+      {
+        label: "Signal",
+        value: rssi === null ? "Unavailable" : `${Math.round(rssi)} dBm`,
+      },
+      {
+        label: "Gateway reachable",
+        value: real ? booleanText(real.gateway, "Yes", "No") : "Unavailable",
+      },
+      {
+        label: "Gateway auth",
+        value: typeof real?.gatewayAuth === "string" ? real.gatewayAuth : "Unavailable",
+      },
+      {
+        label: "Last failure",
+        value: snapshot.lastFailureReason ?? "None",
+      },
+    ],
+  };
+
   return {
     mode: "live",
     isFixture: false,
@@ -564,6 +717,7 @@ export function buildLiveView(snapshot, now) {
     banner,
     lastFailureReason: snapshot.lastFailureReason,
     rejectedKeys: snapshot.rejectedKeys ?? [],
+    connection,
     board: {
       title: "BOARD DIAGNOSTICS — REAL",
       subtitle: "Reported by the board; distinct from synthetic flight data",

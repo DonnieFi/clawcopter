@@ -194,6 +194,241 @@ const WIDGET_CSS = `
 .cc-telemetry__note { margin: 0; font-size: 0.78rem; color: var(--cc-muted); }
 .cc-telemetry__meta { margin: 0; color: var(--cc-muted); font-size: 0.76rem; }
 .cc-telemetry__footer { margin: 0; font-size: 0.72rem; color: var(--cc-muted); }
+.cc-telemetry__connection {
+  border: 1px solid var(--cc-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--cc-soft);
+  display: grid;
+  gap: 6px;
+}
+.cc-telemetry__connection[data-state="offline"] { border-color: #b91c1c; }
+.cc-telemetry__connection[data-state="stale"] { border-color: #a16207; }
+.cc-telemetry__connection-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+.cc-telemetry__connection-title {
+  margin: 0;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+.cc-telemetry__connection-caption { margin: 0; font-size: 0.7rem; color: var(--cc-muted); }
+.cc-telemetry__connection-list {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 6px 12px;
+}
+.cc-telemetry__connection-list .cc-telemetry__reading { justify-content: space-between; }
+.cc-telemetry__graphic,
+.cc-telemetry__instruments,
+.cc-telemetry__camera {
+  --cc-hud-bg: #06141b;
+  --cc-hud-line: rgba(56, 189, 248, 0.28);
+  --cc-hud-fg: #d1fae5;
+  --cc-hud-muted: #8ab4c2;
+  --cc-hud-accent: #34d399;
+  color: var(--cc-hud-fg);
+  background:
+    linear-gradient(rgba(56, 189, 248, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.05) 1px, transparent 1px),
+    radial-gradient(circle at 50% 20%, rgba(13, 148, 136, 0.28), transparent 62%),
+    var(--cc-hud-bg);
+  background-size: 18px 18px, 18px 18px, auto, auto;
+  border-color: var(--cc-hud-line);
+}
+.cc-telemetry__graphic-head,
+.cc-telemetry__instruments-head,
+.cc-telemetry__camera-head { color: var(--cc-hud-muted); }
+.cc-telemetry__graphic-badge,
+.cc-telemetry__instruments-badge,
+.cc-telemetry__camera-badge { color: var(--cc-hud-muted); background: rgba(6, 20, 27, 0.72); }
+.cc-telemetry__graphic-chips .cc-telemetry__chip {
+  color: var(--cc-hud-fg);
+  background: rgba(6, 20, 27, 0.72);
+  border-color: var(--cc-hud-line);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.cc-telemetry__graphic-note { color: var(--cc-hud-muted); }
+.cc-telemetry__instruments {
+  border: 1px solid var(--cc-hud-line, var(--cc-border));
+  border-radius: 10px;
+  padding: 10px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.cc-telemetry__instruments-head,
+.cc-telemetry__camera-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.cc-telemetry__instruments-badge,
+.cc-telemetry__camera-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 0.64rem;
+  white-space: nowrap;
+}
+.cc-telemetry__instruments[data-state="fresh"] .cc-telemetry__instruments-badge { color: #34d399; }
+.cc-telemetry__instruments[data-state="stale"] .cc-telemetry__instruments-badge { color: #fbbf24; }
+.cc-telemetry__instruments[data-state="offline"] .cc-telemetry__instruments-badge { color: #f87171; }
+.cc-telemetry__instruments[data-available="false"] { opacity: 0.78; }
+.cc-telemetry__instrument-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 700px) {
+  .cc-telemetry__instrument-grid { grid-template-columns: 1fr; }
+}
+.cc-telemetry__instrument {
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--cc-hud-line, var(--cc-border));
+  border-radius: 8px;
+  background: rgba(6, 20, 27, 0.6);
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.cc-telemetry__instrument figcaption {
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--cc-hud-muted, #8ab4c2);
+}
+.cc-telemetry__instrument-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.05rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--cc-hud-fg, #d1fae5);
+}
+.cc-telemetry__instrument-sub {
+  font-size: 0.68rem;
+  color: var(--cc-hud-muted, #8ab4c2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.cc-altitude-tape {
+  position: relative;
+  height: 46px;
+  border: 1px solid var(--cc-hud-line, var(--cc-border));
+  border-radius: 5px;
+  background:
+    repeating-linear-gradient(
+      to top,
+      transparent 0,
+      transparent 8px,
+      rgba(138, 180, 194, 0.35) 8px,
+      rgba(138, 180, 194, 0.35) 9px
+    ),
+    rgba(6, 20, 27, 0.7);
+  overflow: hidden;
+}
+.cc-altitude-tape__marker {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  bottom: 0;
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.8);
+}
+.cc-heading-strip {
+  position: relative;
+  height: 46px;
+  border: 1px solid var(--cc-hud-line, var(--cc-border));
+  border-radius: 5px;
+  background: rgba(6, 20, 27, 0.7);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  font-size: 0.64rem;
+  color: var(--cc-hud-muted, #8ab4c2);
+}
+.cc-heading-strip__marker {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 50%;
+  width: 2px;
+  background: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.8);
+}
+.cc-attitude-horizon {
+  position: relative;
+  height: 46px;
+  border: 1px solid var(--cc-hud-line, var(--cc-border));
+  border-radius: 5px;
+  background: linear-gradient(
+    to bottom,
+    rgba(56, 189, 248, 0.35) 0 50%,
+    rgba(120, 53, 15, 0.45) 50% 100%
+  );
+  overflow: hidden;
+}
+.cc-attitude-horizon__line {
+  position: absolute;
+  left: -20%;
+  right: -20%;
+  top: 50%;
+  height: 2px;
+  background: #f8fafc;
+  box-shadow: 0 0 6px rgba(248, 250, 252, 0.8);
+}
+.cc-telemetry__camera {
+  border: 1px dashed var(--cc-hud-line, var(--cc-border));
+  border-radius: 10px;
+  padding: 10px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.cc-telemetry__camera-frame {
+  position: relative;
+  min-height: 110px;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--cc-hud-line, var(--cc-border));
+  border-radius: 6px;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(56, 189, 248, 0.06) 0,
+      rgba(56, 189, 248, 0.06) 2px,
+      transparent 2px,
+      transparent 6px
+    ),
+    rgba(2, 8, 12, 0.85);
+  display: grid;
+  place-content: center;
+  text-align: center;
+  gap: 4px;
+  padding: 12px;
+  color: var(--cc-hud-muted, #8ab4c2);
+}
+.cc-telemetry__camera-title {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--cc-hud-fg, #d1fae5);
+}
+.cc-telemetry__camera-sub { font-size: 0.68rem; max-width: 34ch; }
 `;
 
 function element(doc, tag, className, text) {
@@ -256,6 +491,208 @@ function fillGroup(group, data) {
     return row;
   });
   group.list.replaceChildren(...rows);
+}
+
+function createConnection(doc, titleId) {
+  const panel = element(doc, "section", "cc-telemetry__connection");
+  panel.setAttribute("aria-labelledby", titleId);
+  const head = element(doc, "div", "cc-telemetry__connection-head");
+  const title = element(doc, "h4", "cc-telemetry__connection-title");
+  title.id = titleId;
+  const caption = element(doc, "p", "cc-telemetry__connection-caption");
+  head.append(title, caption);
+  const list = element(doc, "dl", "cc-telemetry__connection-list");
+  panel.append(head, list);
+  return { panel, title, caption, list };
+}
+
+function updateConnection(connection, data) {
+  connection.panel.setAttribute("data-state", data.state);
+  connection.panel.setAttribute("data-current", String(Boolean(data.current)));
+  connection.title.textContent = data.title;
+  connection.caption.textContent = data.caption;
+  const doc = connection.list.ownerDocument;
+  const rows = data.items.map((item) => {
+    const row = element(doc, "div", "cc-telemetry__reading");
+    const term = element(doc, "dt", null, item.label);
+    const description = element(doc, "dd", null, item.value);
+    row.append(term, description);
+    return row;
+  });
+  connection.list.replaceChildren(...rows);
+}
+
+function createInstruments(doc) {
+  const panel = element(doc, "section", "cc-telemetry__instruments");
+  panel.setAttribute("role", "group");
+  panel.setAttribute("aria-label", "Simulated flight instruments");
+  const head = element(doc, "div", "cc-telemetry__instruments-head");
+  const headTitle = element(doc, "span", null, "FLIGHT INSTRUMENTS — SIMULATED");
+  const badge = element(doc, "span", "cc-telemetry__instruments-badge", "SYNTHETIC");
+  head.append(headTitle, badge);
+
+  const grid = element(doc, "div", "cc-telemetry__instrument-grid");
+
+  const altitude = element(doc, "figure", "cc-telemetry__instrument");
+  altitude.setAttribute("data-instrument", "altitude");
+  const altitudeCaption = element(doc, "figcaption", null, "ALTITUDE");
+  const altitudeValue = element(doc, "div", "cc-telemetry__instrument-value", "—");
+  const altitudeSub = element(doc, "div", "cc-telemetry__instrument-sub", "Aircraft altitude, metres");
+  const altitudeTape = element(doc, "div", "cc-altitude-tape");
+  const altitudeMarker = element(doc, "div", "cc-altitude-tape__marker");
+  altitudeTape.append(altitudeMarker);
+  altitude.append(altitudeCaption, altitudeValue, altitudeSub, altitudeTape);
+
+  const heading = element(doc, "figure", "cc-telemetry__instrument");
+  heading.setAttribute("data-instrument", "heading");
+  const headingCaption = element(doc, "figcaption", null, "HEADING");
+  const headingValue = element(doc, "div", "cc-telemetry__instrument-value", "—");
+  const headingSub = element(doc, "div", "cc-telemetry__instrument-sub", "Yaw, magnetic north 000°");
+  const headingStrip = element(doc, "div", "cc-heading-strip");
+  for (const cardinal of ["N", "E", "S", "W"]) {
+    headingStrip.append(element(doc, "span", null, cardinal));
+  }
+  const headingMarker = element(doc, "div", "cc-heading-strip__marker");
+  headingStrip.append(headingMarker);
+  heading.append(headingCaption, headingValue, headingSub, headingStrip);
+
+  const attitude = element(doc, "figure", "cc-telemetry__instrument");
+  attitude.setAttribute("data-instrument", "attitude");
+  const attitudeCaption = element(doc, "figcaption", null, "ATTITUDE");
+  const attitudeValue = element(doc, "div", "cc-telemetry__instrument-value", "—");
+  const attitudeSub = element(doc, "div", "cc-telemetry__instrument-sub", "Roll and pitch, degrees");
+  const attitudeHorizon = element(doc, "div", "cc-attitude-horizon");
+  const attitudeLine = element(doc, "div", "cc-attitude-horizon__line");
+  attitudeHorizon.append(attitudeLine);
+  attitude.append(attitudeCaption, attitudeValue, attitudeSub, attitudeHorizon);
+
+  grid.append(altitude, heading, attitude);
+  panel.append(head, grid);
+  return {
+    panel,
+    headTitle,
+    badge,
+    altitude,
+    altitudeValue,
+    altitudeSub,
+    altitudeMarker,
+    heading,
+    headingValue,
+    headingSub,
+    headingMarker,
+    attitude,
+    attitudeValue,
+    attitudeSub,
+    attitudeLine,
+  };
+}
+
+function normalizeHeading(deg) {
+  const wrapped = ((deg % 360) + 360) % 360;
+  return wrapped === 360 ? 0 : wrapped;
+}
+
+function formatSignedDegrees(value) {
+  if (!Number.isFinite(value)) return "Unavailable";
+  const sign = value >= 0 ? "+" : "-";
+  return `${sign}${Math.abs(value).toFixed(1)}°`;
+}
+
+function updateInstruments(instruments, data) {
+  const available = Boolean(data.available);
+  const panel = instruments.panel;
+  panel.setAttribute("data-available", String(available));
+  panel.setAttribute("data-state", data.state);
+  panel.setAttribute("data-current", String(Boolean(data.current)));
+  instruments.badge.textContent = data.fixture
+    ? "FIXTURE · SYNTHETIC"
+    : data.state === "fresh"
+      ? "SYNTHETIC · CURRENT"
+      : data.state === "stale"
+        ? "SYNTHETIC · FROZEN"
+        : data.state === "offline"
+          ? "SYNTHETIC · OFFLINE"
+          : "SYNTHETIC · UNAVAILABLE";
+  instruments.headTitle.textContent = data.fixture
+    ? "FLIGHT INSTRUMENTS — FIXTURE (SYNTHETIC)"
+    : "FLIGHT INSTRUMENTS — SIMULATED";
+
+  if (available) {
+    const altitude = clamp(data.altitudeM ?? 0, 0, 1.2);
+    const roll = data.rollDeg ?? 0;
+    const pitch = clamp(data.pitchDeg ?? -45, 45, 45);
+    const heading = normalizeHeading(data.yawDeg ?? 0);
+    const altitudePct = (altitude / 1.2) * 100;
+    const headingPct = (heading / 360) * 100;
+
+    instruments.altitudeValue.textContent = `${data.altitudeM.toFixed(2)} m`;
+    instruments.altitudeSub.textContent = `Aircraft altitude · ${altitudePct.toFixed(0)}% of 1.2 m range`;
+    instruments.altitudeMarker.setAttribute("style", `bottom: ${altitudePct.toFixed(1)}%`);
+    instruments.altitude.setAttribute("data-altitude-m", data.altitudeM.toFixed(2));
+
+    instruments.headingValue.textContent = `${String(Math.round(heading) % 360).padStart(3, "0")}°`;
+    instruments.headingSub.textContent = `Yaw ${formatSignedDegrees(data.yawDeg ?? 0)} normalized to compass heading`;
+    instruments.headingMarker.setAttribute("style", `left: ${clamp(headingPct, 4, 96).toFixed(1)}%`);
+    instruments.heading.setAttribute("data-heading-deg", heading.toFixed(1));
+
+    instruments.attitudeValue.textContent = `Roll ${formatSignedDegrees(roll)} · Pitch ${formatSignedDegrees(data.pitchDeg ?? 0)}`;
+    instruments.attitudeSub.textContent = `Assumed horizon · ${Math.abs(roll) <= 10 ? "within ±10° roll" : "steep roll"}`;
+    instruments.attitudeLine.setAttribute(
+      "style",
+      `transform: rotate(${clamp(roll, -45, 45).toFixed(1)}deg) translateY(${(clamp(pitch, -45, 45) * 0.35).toFixed(1)}px)`,
+    );
+    instruments.attitude.setAttribute("data-roll-deg", roll.toFixed(1));
+    instruments.attitude.setAttribute("data-pitch-deg", pitch.toFixed(1));
+    panel.setAttribute(
+      "aria-label",
+      `Simulated flight instruments: altitude ${data.altitudeM.toFixed(2)} metres, heading ${String(Math.round(heading) % 360).padStart(3, "0")} degrees, roll ${roll.toFixed(1)} degrees, pitch ${pitch.toFixed(1)} degrees. Synthetic estimator data, not measured airframe flight.`,
+    );
+  } else {
+    instruments.altitudeValue.textContent = "—";
+    instruments.altitudeSub.textContent = "No valid simulated altitude";
+    instruments.altitudeMarker.setAttribute("style", "bottom: 0%");
+    instruments.altitude.setAttribute("data-altitude-m", "unavailable");
+    instruments.headingValue.textContent = "—";
+    instruments.headingSub.textContent = "No valid simulated heading";
+    instruments.headingMarker.setAttribute("style", "left: 50%");
+    instruments.heading.setAttribute("data-heading-deg", "unavailable");
+    instruments.attitudeValue.textContent = "—";
+    instruments.attitudeSub.textContent = "No valid simulated attitude";
+    instruments.attitudeLine.setAttribute("style", "transform: none");
+    instruments.attitude.setAttribute("data-roll-deg", "unavailable");
+    instruments.attitude.setAttribute("data-pitch-deg", "unavailable");
+    panel.setAttribute(
+      "aria-label",
+      "Simulated flight instruments unavailable because no valid estimator readings are present.",
+    );
+  }
+}
+
+function createCamera(doc, titleId) {
+  const panel = element(doc, "section", "cc-telemetry__camera");
+  panel.setAttribute("aria-labelledby", titleId);
+  panel.setAttribute("data-reserved", "true");
+  const head = element(doc, "div", "cc-telemetry__camera-head");
+  const headTitle = element(doc, "span", null, "CAMERA VIEWPORT — RESERVED");
+  headTitle.id = titleId;
+  const badge = element(doc, "span", "cc-telemetry__camera-badge", "NO FEED");
+  head.append(headTitle, badge);
+  const frame = element(doc, "div", "cc-telemetry__camera-frame");
+  frame.setAttribute("role", "img");
+  frame.setAttribute(
+    "aria-label",
+    "Reserved camera viewport. No camera footage is available.",
+  );
+  const title = element(doc, "div", "cc-telemetry__camera-title", "RESERVED FOR FUTURE CAMERA FOOTAGE");
+  const sub = element(
+    doc,
+    "div",
+    "cc-telemetry__camera-sub",
+    "No video is available, replayed, or synthesized here. This space is reserved for future footage.",
+  );
+  frame.append(title, sub);
+  panel.append(head, frame);
+  return { panel, headTitle, badge, frame, title, sub };
 }
 
 function createGraphic(doc) {
@@ -502,6 +939,7 @@ function buildCommonLayout(doc, rootTitleId) {
   const banner = element(doc, "div", "cc-telemetry__banner");
   banner.setAttribute("role", "note");
   const status = createStatus(doc);
+  const connection = createConnection(doc, `${rootTitleId}-connection`);
   const hero = element(doc, "div", "cc-telemetry__hero");
   const graphic = createGraphic(doc);
   const groups = element(doc, "div", "cc-telemetry__groups");
@@ -509,13 +947,39 @@ function buildCommonLayout(doc, rootTitleId) {
   const simulation = createGroup(doc, `${rootTitleId}-sim`, "cc-telemetry__group--sim");
   groups.append(board.group, simulation.group);
   hero.append(graphic.panel, groups);
+  const instruments = createInstruments(doc);
+  const camera = createCamera(doc, `${rootTitleId}-camera`);
   const note = element(doc, "p", "cc-telemetry__note");
   const meta = element(doc, "p", "cc-telemetry__meta");
   const footer = element(doc, "p", "cc-telemetry__footer");
   const root = element(doc, "section", "cc-telemetry");
   root.setAttribute("aria-labelledby", rootTitleId);
-  root.append(heading, banner, status.status, hero, note, meta, footer);
-  return { root, banner, status, graphic, board, simulation, note, meta, footer };
+  root.append(
+    heading,
+    banner,
+    status.status,
+    connection.panel,
+    hero,
+    instruments.panel,
+    camera.panel,
+    note,
+    meta,
+    footer,
+  );
+  return {
+    root,
+    banner,
+    status,
+    connection,
+    graphic,
+    board,
+    simulation,
+    instruments,
+    camera,
+    note,
+    meta,
+    footer,
+  };
 }
 
 function mountFixtureWidget(container, context, doc, layout, requestedFixture) {
@@ -559,6 +1023,7 @@ function mountFixtureWidget(container, context, doc, layout, requestedFixture) {
     const view = buildFixtureView(telemetry, now);
     layout.banner.textContent = view.sourceBanner;
     updateStatus(layout.status, view);
+    updateConnection(layout.connection, view.connection);
     fillGroup(layout.board, view.diagnostics);
     fillGroup(layout.simulation, view.simulation);
     const scenario = getFixtureScenario(fixtureId);
@@ -575,6 +1040,22 @@ function mountFixtureWidget(container, context, doc, layout, requestedFixture) {
       yawDeg: sample.yawDeg,
       animating: view.current && (scenario?.id === "fresh-hover" || scenario?.id === "recovered-hover"),
       note: `${FIXTURE_SOURCE_LABEL}. Graphic reacts only to synthetic fixture values.`,
+    });
+    updateInstruments(layout.instruments, {
+      available: true,
+      fixture: true,
+      state: view.state,
+      current: view.current,
+      phase:
+        scenario?.id === "fresh-hover" ||
+        scenario?.id === "stale-hover" ||
+        scenario?.id === "recovered-hover"
+          ? "hover"
+          : "ground",
+      altitudeM: sample.altitudeM,
+      rollDeg: sample.rollDeg,
+      pitchDeg: sample.pitchDeg,
+      yawDeg: sample.yawDeg,
     });
     layout.note.textContent = `${view.scenarioLabel}. ${view.note}`;
     layout.meta.textContent = `Fixture sample age: ${view.ageLabel} · Sample timestamp: ${view.sampleTimestampLabel} · No live telemetry requested`;
@@ -627,6 +1108,7 @@ function mountLiveWidget(container, context, doc, layout) {
     const view = buildLiveView(snapshot, now);
     layout.banner.textContent = view.banner;
     updateStatus(layout.status, view);
+    updateConnection(layout.connection, view.connection);
     fillGroup(layout.board, view.board);
     fillGroup(layout.simulation, view.simulation);
     updateGraphic(layout.graphic, {
@@ -644,6 +1126,17 @@ function mountLiveWidget(container, context, doc, layout) {
         view.graphic.state === "fresh"
           ? "Graphic follows available estimator readings; it never drives motors."
           : "Graphic frozen. No estimator extrapolation or fixture substitution.",
+    });
+    updateInstruments(layout.instruments, {
+      available: view.graphic.available,
+      fixture: false,
+      state: view.graphic.state,
+      current: view.graphic.current,
+      phase: view.graphic.phase,
+      altitudeM: view.graphic.altitudeM,
+      rollDeg: view.graphic.rollDeg,
+      pitchDeg: view.graphic.pitchDeg,
+      yawDeg: view.graphic.yawDeg,
     });
     const rejected = snapshot.rejectedKeys ?? [];
     layout.note.textContent =

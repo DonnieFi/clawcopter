@@ -68,12 +68,17 @@ function createTelemetryHandler({
     const linkReady = store.isLinkReady();
     const payload = { online: linkReady };
     const freshness = {};
+    const simulationFreshness = {};
     for (const [field, command] of TELEMETRY_FIELDS) {
       const snapshot = store.getPayload(command);
       payload[field] = snapshot === null ? null : redactSensitive(snapshot);
       freshness[field] = store.freshness(command, { linkIsReady: linkReady });
+      if (command === 'clawcopter.estimator' || command === 'clawcopter.diagnostics') {
+        simulationFreshness[field] = store.simulationFreshness(command, { linkIsReady: linkReady });
+      }
     }
     payload.freshness = freshness;
+    payload.simulationFreshness = simulationFreshness;
     respond(true, payload);
   };
 }

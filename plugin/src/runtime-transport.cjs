@@ -1,6 +1,8 @@
 'use strict';
 
-const DEFAULT_TIMEOUT_MS = 5000;
+const { parseCommandPayloadJSON, validateCommandPayload } = require('./validation.cjs');
+
+const DEFAULT_TIMEOUT_MS = 3000;
 
 class NodeTransportError extends Error {
   constructor(code, message) {
@@ -15,7 +17,16 @@ function isPlainObject(value) {
 }
 
 function timeoutError(timeoutMs) {
-  return new NodeTransportError('NODE_TIMEOUT', `node command timed out after ${timeoutMs}ms`);
+  return new NodeTransportError('REQUEST_TIMEOUT', `node command timed out after ${timeoutMs}ms`);
+}
+
+function firmwareErrorCode(error) {
+  if (isPlainObject(error) && typeof error.code === 'string') {
+    if (['INVALID_PARAMS', 'UNSUPPORTED_COMMAND', 'INTERNAL', 'INVALID_REQUEST'].includes(error.code)) {
+      return error.code;
+    }
+  }
+  return 'NODE_ERROR';
 }
 
 function decodeInvokeResult(result, expectedCommand, nodeId) {
@@ -24,7 +35,8 @@ function decodeInvokeResult(result, expectedCommand, nodeId) {
   }
   if (result.ok === false) {
     const detail = result.error && result.error.message ? result.error.message : 'node command failed';
-    throw new NodeTransportError('NODE_ERROR', `${expectedCommand} failed: ${detail}`);
+    const code = firmwareErrorCode(result.error);
+    throw new NodeTransportError(code === 'NODE_ERROR' ? 'NODE_ERROR' : code, `${expectedCommand} failed: ${detail}`);
   }
   if (result.nodeId !== nodeId) {
     throw new NodeTransportError(
@@ -39,26 +51,51 @@ function decodeInvokeResult(result, expectedCommand, nodeId) {
     );
   }
 
-  let payload = result.payload;
-  if ((payload === undefined || payload === null) && typeof result.payloadJSON === 'string') {
-    try {
-      payload = JSON.parse(result.payloadJSON);
-    } catch {
-      throw new NodeTransportError('INVALID_RESPONSE', `${expectedCommand} returned invalid payloadJSON`);
+  let payload;
+  if (typeof result.payloadJSON === 'string') {
+    // Firmware sends payloadJSON as a JSON-encoded string; parse and verify it
+    // before using any decoded runtime convenience field.
+    const parsed = parseCommandPayloadJSON(expectedCommand, result.payloadJSON);
+    if (!parsed.ok) {
+      throw new NodeTransportError(parsed.error.code, `${expectedCommand} rejected: ${parsed.error.message}`);
     }
+    payload = parsed.payload;
+  } else if (result.payloadJSON !== undefined && result.payloadJSON !== null) {
+    throw new NodeTransportError(
+      'MALFORMED_PAYLOAD',
+      `${expectedCommand} returned a non-string payloadJSON`,
+    );
+  } else {
+    if (result.payload === undefined || result.payload === null) {
+      throw new NodeTransportError('INVALID_RESPONSE', `${expectedCommand} returned no payload`);
+    }
+    const validation = validateCommandPayload(expectedCommand, result.payload);
+    if (!validation.ok) {
+      throw new NodeTransportError(
+        validation.error.code,
+        `${expectedCommand} rejected: ${validation.error.message}`,
+      );
+    }
+    payload = validation.payload;
   }
-  if (!isPlainObject(payload)) {
-    throw new NodeTransportError('INVALID_RESPONSE', `${expectedCommand} returned a non-object payload`);
-  }
-  // Prefer the decoded payload field when both fields are present.
   return payload;
+}
+
+function isOfflineError(error) {
+  if (!error) return false;
+  const code = typeof error.code === 'string' ? error.code : '';
+  if (['UNAVAILABLE', 'OFFLINE', 'NOT_CONNECTED', 'DISCONNECTED'].includes(code)) return true;
+  const message = typeof error.message === 'string' ? error.message : '';
+  return /offline|not connected|unavailable|disconnected/i.test(message);
 }
 
 /**
  * Real read-only transport backed by the OpenClaw plugin runtime nodes API.
  * Requires an explicit node id; it never lists nodes or selects a fallback.
+ * Every request is attempted once with a finite local deadline; a late
+ * completion after the deadline is ignored and never replayed.
  */
-function createNodeRuntimeTransport({ runtime = null, timeoutMs = DEFAULT_TIMEOUT_MS, signal = undefined } = {}) {
+function createNodeRuntimeTransport({ runtime = null, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const boundedTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
 
   return {
@@ -74,18 +111,17 @@ function createNodeRuntimeTransport({ runtime = null, timeoutMs = DEFAULT_TIMEOU
       }
       if (!runtime || !runtime.nodes || typeof runtime.nodes.invoke !== 'function') {
         throw new NodeTransportError(
-          'TRANSPORT_UNAVAILABLE',
+          'OFFLINE',
           'OpenClaw plugin runtime nodes.invoke is unavailable; command was not queued',
         );
       }
 
       const controller = new AbortController();
-      const parentSignal = callSignal || signal;
-      if (parentSignal) {
-        if (parentSignal.aborted) {
-          controller.abort(parentSignal.reason);
+      if (callSignal) {
+        if (callSignal.aborted) {
+          controller.abort(callSignal.reason);
         } else {
-          parentSignal.addEventListener('abort', () => controller.abort(parentSignal.reason), { once: true });
+          callSignal.addEventListener('abort', () => controller.abort(callSignal.reason), { once: true });
         }
       }
 
@@ -117,6 +153,9 @@ function createNodeRuntimeTransport({ runtime = null, timeoutMs = DEFAULT_TIMEOU
           throw controller.signal.reason;
         }
         const message = error && error.message ? error.message : String(error);
+        if (isOfflineError(error)) {
+          throw new NodeTransportError('OFFLINE', `${command} failed: ${message}`);
+        }
         throw new NodeTransportError('NODE_ERROR', `${command} failed: ${message}`);
       } finally {
         clearTimeout(timer);
@@ -129,4 +168,5 @@ module.exports = {
   DEFAULT_TIMEOUT_MS,
   NodeTransportError,
   createNodeRuntimeTransport,
+  decodeInvokeResult,
 };

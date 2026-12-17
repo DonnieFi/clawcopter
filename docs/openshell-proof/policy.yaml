@@ -1,0 +1,36 @@
+version: 1
+
+# ClawCopter Santa's Flyby: OpenShell enforcement proof policy.
+# The workload may read the approved input and the protected dummy file, and
+# may write only the authorized report directory (plus runtime scratch paths).
+# The protected file is owned by the sandbox UID and writable by normal DAC
+# permissions, so a denied write must come from OpenShell's Landlock policy,
+# not from host/filesystem ownership.
+filesystem_policy:
+  include_workdir: false
+  read_only:
+    - /usr
+    - /lib
+    - /lib64
+    - /bin
+    - /etc
+    - /proc
+    - /dev/urandom
+    - /var/log
+    - /sys/fs/cgroup
+    - /opt
+    - /sandbox
+    - /sandbox/input
+    - /sandbox/protected
+  read_write:
+    - /sandbox/report
+    - /tmp
+    - /dev/null
+
+# Fail closed if the kernel cannot enforce Landlock filesystem rules.
+landlock:
+  compatibility: hard_requirement
+
+process:
+  run_as_user: "1000"
+  run_as_group: "1000"

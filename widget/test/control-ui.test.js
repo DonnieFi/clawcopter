@@ -2,7 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import widgetPlugin, { WIDGET_ID, mountWidget } from "../src/control-ui.js";
-import { allText, createFakeDocument, FakeElement, findByClass, textOf } from "./fake-dom.js";
+import {
+  allText,
+  createFakeDocument,
+  FakeElement,
+  findAll,
+  findByClass,
+  textOf,
+} from "./fake-dom.js";
 
 const INFO = {
   deviceName: "ClawCopter Sim",
@@ -264,7 +271,22 @@ test("a later failure after valid data freezes values as offline last-known", as
 });
 
 test("connection loss marks offline immediately; reconnect does not mark old data fresh", async () => {
-  const host = createHost(() => Promise.resolve(FULL_RESPONSE));
+  let progressed = false;
+  const host = createHost(() =>
+    Promise.resolve(
+      progressed
+        ? {
+            ...FULL_RESPONSE,
+            estimator: { ...ESTIMATOR, samples: ESTIMATOR.samples + 1000 },
+            diagnostics: {
+              ...DIAGNOSTICS,
+              real: { ...DIAGNOSTICS.real, uptimeMs: DIAGNOSTICS.real.uptimeMs + 1000 },
+              simulation: { ...DIAGNOSTICS.simulation, samples: DIAGNOSTICS.simulation.samples + 1000 },
+            },
+          }
+        : FULL_RESPONSE,
+    ),
+  );
   const { container, mounted } = mountWidgetWithContext({}, host);
   try {
     await flush();
@@ -279,7 +301,15 @@ test("connection loss marks offline immediately; reconnect does not mark old dat
     assert.equal(statusLabel(container), "OFFLINE — LAST KNOWN");
     await flush();
     assert.ok(host.calls.length > callsBeforeReconnect);
-    assert.equal(statusLabel(container), "LIVE · FRESH", "only new valid data refreshes");
+    assert.equal(
+      statusLabel(container),
+      "STALE — FROZEN",
+      "same simulator counter after reconnect stays stale",
+    );
+    progressed = true;
+    host.notifyConnection({ connected: true });
+    await flush();
+    assert.equal(statusLabel(container), "LIVE · FRESH", "advanced simulator samples refresh");
   } finally {
     mounted.dispose();
   }
@@ -329,6 +359,123 @@ test("host read access denial marks offline without issuing a request", async ()
     await flush();
     assert.equal(host.calls.length, 0);
     assert.equal(statusLabel(container), "OFFLINE — LAST KNOWN");
+  } finally {
+    mounted.dispose();
+  }
+});
+
+test("live flight instruments show altitude, heading, and attitude from the estimator", async () => {
+  const host = createHost(() => Promise.resolve(FULL_RESPONSE));
+  const { container, mounted } = mountWidgetWithContext({}, host);
+  try {
+    await flush();
+    const instruments = findByClass(container, "cc-telemetry__instruments")[0];
+    assert.ok(instruments, "instruments panel should exist");
+    assert.equal(instruments.getAttribute("data-available"), "true");
+    assert.match(allText(instruments), /FLIGHT INSTRUMENTS — SIMULATED/);
+    assert.match(allText(instruments), /SYNTHETIC · CURRENT/);
+
+    const figures = findAll(
+      instruments,
+      (node) => node.getAttribute?.("data-instrument") != null && node.tagName === "FIGURE",
+    );
+    assert.deepEqual(
+      figures.map((node) => node.getAttribute("data-instrument")),
+      ["altitude", "heading", "attitude"],
+    );
+    const altitude = findByClass(instruments, "cc-telemetry__instrument-value")[0];
+    assert.equal(textOf(altitude), "1.20 m");
+    const heading = figures.find((node) => node.getAttribute("data-instrument") === "heading");
+    assert.equal(heading.getAttribute("data-heading-deg"), "38.5");
+    assert.match(allText(heading), /038°/);
+    const attitude = figures.find((node) => node.getAttribute("data-instrument") === "attitude");
+    assert.match(allText(attitude), /Roll \+0\.0° · Pitch -0\.0°/);
+    const marker = findByClass(instruments, "cc-altitude-tape__marker")[0];
+    assert.match(marker.getAttribute("style"), /bottom: 100\.0%/);
+  } finally {
+    mounted.dispose();
+  }
+});
+
+test("live connection health reports gateway link, board status, and ESP32 network fields", async () => {
+  const host = createHost(() => Promise.resolve(FULL_RESPONSE));
+  const { container, mounted } = mountWidgetWithContext({}, host);
+  try {
+    await flush();
+    const health = findByClass(container, "cc-telemetry__connection")[0];
+    assert.ok(health, "connection health strip should exist");
+    assert.equal(health.getAttribute("data-state"), "fresh");
+    assert.match(allText(health), /CONNECTION HEALTH — LIVE LINK/);
+    assert.match(allText(health), /Healthy — fresh telemetry/);
+    assert.match(allText(health), /Board link/);
+    assert.match(allText(health), /Online/);
+    assert.match(allText(health), /Wi-Fi/);
+    assert.match(allText(health), /Connected/);
+    assert.match(allText(health), /-58 dBm/);
+    assert.match(allText(health), /shared-token/);
+
+    host.notifyConnection({ connected: false });
+    assert.equal(health.getAttribute("data-state"), "offline");
+    assert.match(allText(health), /Down — request failed or link lost/);
+  } finally {
+    mounted.dispose();
+  }
+});
+
+test("failure clears instruments and marks them unavailable without fixture substitution", async () => {
+  const host = createHost(() => Promise.reject(new Error("gateway unavailable")));
+  const { container, mounted } = mountWidgetWithContext({}, host);
+  try {
+    await flush();
+    const instruments = findByClass(container, "cc-telemetry__instruments")[0];
+    assert.equal(instruments.getAttribute("data-available"), "false");
+    assert.equal(instruments.getAttribute("data-state"), "offline");
+    assert.match(allText(instruments), /SYNTHETIC · OFFLINE/);
+    assert.match(allText(instruments), /No valid simulated altitude/);
+    assert.doesNotMatch(allText(instruments), /1\.20 m/);
+  } finally {
+    mounted.dispose();
+  }
+});
+
+test("camera viewport is reserved, labelled, and contains no video or image feed", async () => {
+  const host = createHost(() => Promise.resolve(FULL_RESPONSE));
+  const { container, mounted } = mountWidgetWithContext({}, host);
+  try {
+    await flush();
+    const camera = findByClass(container, "cc-telemetry__camera")[0];
+    assert.ok(camera, "reserved camera panel should exist");
+    assert.equal(camera.getAttribute("data-reserved"), "true");
+    assert.match(allText(camera), /CAMERA VIEWPORT — RESERVED/);
+    assert.match(allText(camera), /NO FEED/);
+    assert.match(allText(camera), /No video is available, replayed, or synthesized/);
+    const media = findAll(
+      container,
+      (node) => ["VIDEO", "IMG", "CANVAS", "IFRAME"].includes(node.tagName),
+    );
+    assert.equal(media.length, 0);
+  } finally {
+    mounted.dispose();
+  }
+});
+
+test("fixture instruments and connection health are explicitly synthetic and make no requests", async () => {
+  const host = createHost(() => {
+    throw new Error("fixture mode must not request live telemetry");
+  });
+  const { container, mounted } = mountWidgetWithContext({ props: { fixture: "fresh-hover" } }, host);
+  try {
+    assert.equal(host.calls.length, 0);
+    const instruments = findByClass(container, "cc-telemetry__instruments")[0];
+    assert.match(allText(instruments), /FLIGHT INSTRUMENTS — FIXTURE \(SYNTHETIC\)/);
+    assert.match(allText(instruments), /FIXTURE · SYNTHETIC/);
+    assert.match(allText(instruments), /1\.24 m/);
+    const health = findByClass(container, "cc-telemetry__connection")[0];
+    assert.match(allText(health), /CONNECTION HEALTH — SYNTHETIC FIXTURE/);
+    assert.match(allText(health), /Connected \(fixture\)/);
+    const camera = findByClass(container, "cc-telemetry__camera")[0];
+    assert.match(allText(camera), /RESERVED FOR FUTURE CAMERA FOOTAGE/);
+    assert.equal(host.calls.length, 0);
   } finally {
     mounted.dispose();
   }

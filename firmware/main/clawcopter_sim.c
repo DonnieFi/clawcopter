@@ -5,12 +5,18 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_system.h"
+#include "esp_heap_caps.h"
 
 #include "commander.h"
 #include "sensfusion6.h"
 #include "clawcopter_sim.h"
+#include "sim_deadline.h"
 
 static const char *TAG = "clawcopter_sim";
+
+#define SIM_LOG_PERIOD_MS 5000
+#define SIM_LOG_TASK_STACK_SIZE 3072
 
 #define SIM_RATE_HZ 500
 #define SIM_PERIOD_MS (1000 / SIM_RATE_HZ)
@@ -20,6 +26,7 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static clawcopter_sim_state_t s_state = {
     .flight_phase = "ground",
 };
+static TaskHandle_t s_sim_task_handle;
 
 static const char *altitude_phase(float t, float *altitude_m)
 {
@@ -115,15 +122,35 @@ static void sim_task(void *arg)
          * the delay call (which is normally just one period). Subtract the
          * pre-call deadline so vTaskDelayUntil's overrun clamping does not
          * hide a missed period. */
-        if ((after - expected_wake) > pdMS_TO_TICKS(4)) {
+        if (sim_deadline_missed((uint32_t)after, (uint32_t)expected_wake,
+                                (uint32_t)pdMS_TO_TICKS(4))) {
             missed++;
         }
+    }
+}
 
-        if ((sample % (SIM_RATE_HZ * 5U)) == 0U) {
-            ESP_LOGI(TAG, "sim t=%lums phase=%s alt=%.3fm yaw=%.3fdeg samples=%lu missed=%lu",
-                     (unsigned long)sim_time_ms, phase, altitude_m, yaw,
-                     (unsigned long)sample, (unsigned long)missed);
-        }
+static void sim_log_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(SIM_LOG_PERIOD_MS));
+        clawcopter_sim_state_t state;
+        clawcopter_sim_get_state(&state);
+        /* Logging is deliberately kept out of sim_task: the console UART
+         * write blocks long enough to skew the 500 Hz deadline. */
+        ESP_LOGI(TAG,
+                 "sim t=%lums phase=%s alt=%.3fm yaw=%.3fdeg samples=%lu missed=%lu "
+                 "heap_free=%lu heap_min=%lu heap_largest=%lu sim_stack_min=%lu",
+                 (unsigned long)state.sim_time_ms,
+                 state.flight_phase != NULL ? state.flight_phase : "unknown",
+                 state.altitude_m, state.yaw_deg,
+                 (unsigned long)state.samples,
+                 (unsigned long)state.missed_deadlines,
+                 (unsigned long)esp_get_free_heap_size(),
+                 (unsigned long)esp_get_minimum_free_heap_size(),
+                 (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT),
+                 (unsigned long)(s_sim_task_handle != NULL
+                     ? uxTaskGetStackHighWaterMark(s_sim_task_handle) : 0U));
     }
 }
 
@@ -132,9 +159,16 @@ void clawcopter_sim_start(void)
     BaseType_t created = xTaskCreate(
         sim_task, "clawcopter_sim",
         CONFIG_CLAWCOPTER_SIM_TASK_STACK_SIZE, NULL,
-        CONFIG_CLAWCOPTER_SIM_TASK_PRIORITY, NULL);
+        CONFIG_CLAWCOPTER_SIM_TASK_PRIORITY, &s_sim_task_handle);
     if (created != pdPASS) {
         ESP_LOGE(TAG, "failed to create simulator task");
+        return;
+    }
+    created = xTaskCreate(
+        sim_log_task, "clawcopter_sim_log",
+        SIM_LOG_TASK_STACK_SIZE, NULL, 1, NULL);
+    if (created != pdPASS) {
+        ESP_LOGW(TAG, "failed to create simulator log task");
     }
 }
 

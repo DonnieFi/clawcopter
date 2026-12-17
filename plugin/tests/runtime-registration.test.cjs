@@ -5,6 +5,18 @@ const assert = require('node:assert/strict');
 
 const pluginModule = require('../index.cjs');
 const { DEFAULT_TIMEOUT_MS } = require('../src/runtime-transport.cjs');
+const fixtures = require('./fixtures.cjs');
+
+function defaultPayload(command) {
+  switch (command) {
+    case 'device.info': return fixtures.deviceInfo;
+    case 'device.status': return fixtures.deviceStatus;
+    case 'wifi.status': return fixtures.wifiStatus;
+    case 'clawcopter.diagnostics': return fixtures.diagnostics;
+    case 'clawcopter.estimator': return fixtures.estimator;
+    default: return fixtures.deviceStatus;
+  }
+}
 
 function createRealisticRuntime({ responses = {}, error = null, delayMs = 0, hangs = false } = {}) {
   const calls = [];
@@ -28,7 +40,7 @@ function createRealisticRuntime({ responses = {}, error = null, delayMs = 0, han
         }
         if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
         if (error) throw error;
-        const payload = responses[command] === undefined ? { schema: 'mock.v1' } : responses[command];
+        const payload = responses[command] === undefined ? defaultPayload(command) : responses[command];
         return {
           ok: true,
           nodeId,
@@ -56,8 +68,8 @@ function registerDefault(api) {
 
 test('default export uses api.runtime.nodes.invoke with configured node id only', async () => {
   const responses = {
-    'device.status': { uptimeSeconds: 42 },
-    'clawcopter.estimator': { schema: 'clawcopter.estimator.v1', simulated: true, altitudeM: 1.5 },
+    'device.status': fixtures.statusWith({ uptimeSeconds: 42 }),
+    'clawcopter.estimator': fixtures.estimator,
   };
   const runtime = createRealisticRuntime({ responses });
   const tool = registerDefault({
@@ -125,7 +137,7 @@ test('default registration rejects unknown and motion actions before runtime', a
   assert.equal(runtime.calls.length, 0);
 });
 
-test('runtime invoke rejection surfaces NODE_ERROR once with no retry or queue', async () => {
+test('runtime invoke rejection surfaces OFFLINE once with no retry or queue', async () => {
   const error = new Error('node not connected');
   error.code = 'UNAVAILABLE';
   const runtime = createRealisticRuntime({ error });
@@ -137,7 +149,7 @@ test('runtime invoke rejection surfaces NODE_ERROR once with no retry or queue',
 
   const result = await tool.execute('1', { action: 'diagnostics' });
   assert.equal(result.isError, true);
-  assert.equal(result.details.error.code, 'NODE_ERROR');
+  assert.equal(result.details.error.code, 'OFFLINE');
   assert.match(result.details.error.message, /node not connected/);
   assert.equal(runtime.calls.length, 1);
 
@@ -145,7 +157,7 @@ test('runtime invoke rejection surfaces NODE_ERROR once with no retry or queue',
   assert.equal(runtime.calls.length, 1, 'failed call must not be retried or queued');
 });
 
-test('bounded timeout aborts a hanging invoke and returns NODE_TIMEOUT without retry', async () => {
+test('bounded timeout aborts a hanging invoke and returns REQUEST_TIMEOUT without retry', async () => {
   const runtime = createRealisticRuntime({ hangs: true });
   const tools = [];
   const plugin = pluginModule.createPlugin({ timeoutMs: 20 });
@@ -165,7 +177,7 @@ test('bounded timeout aborts a hanging invoke and returns NODE_TIMEOUT without r
   const elapsedMs = Date.now() - startedAt;
 
   assert.equal(result.isError, true);
-  assert.equal(result.details.error.code, 'NODE_TIMEOUT');
+  assert.equal(result.details.error.code, 'REQUEST_TIMEOUT');
   assert.match(result.details.error.message, /timed out after 20ms/);
   assert.ok(elapsedMs >= 15 && elapsedMs < 1000, `expected bounded wait, got ${elapsedMs}ms`);
   assert.equal(runtime.calls.length, 1);
@@ -176,10 +188,11 @@ test('bounded timeout aborts a hanging invoke and returns NODE_TIMEOUT without r
 test('malformed runtime responses are rejected as INVALID_RESPONSE', async () => {
   const cases = [
     [{ ok: true, nodeId: 'clawcopter-01', command: 'device.status', payload: null, payloadJSON: null }, 'INVALID_RESPONSE'],
-    [{ ok: true, nodeId: 'clawcopter-01', command: 'device.status', payload: 'text' }, 'INVALID_RESPONSE'],
-    [{ ok: true, nodeId: 'clawcopter-01', command: 'device.status', payloadJSON: '{not-json' }, 'INVALID_RESPONSE'],
+    [{ ok: true, nodeId: 'clawcopter-01', command: 'device.status', payload: 'text' }, 'MALFORMED_PAYLOAD'],
+    [{ ok: true, nodeId: 'clawcopter-01', command: 'device.status', payloadJSON: '{not-json' }, 'MALFORMED_PAYLOAD'],
     [{ ok: true, nodeId: 'clawcopter-01', command: 'device.info', payload: { ok: 1 } }, 'INVALID_RESPONSE'],
     [{ ok: false, nodeId: 'clawcopter-01', command: 'device.status', error: { message: 'denied' } }, 'NODE_ERROR'],
+    [{ ok: false, nodeId: 'clawcopter-01', command: 'device.status', error: { code: 'INVALID_PARAMS', message: 'device.status accepts only {}' } }, 'INVALID_PARAMS'],
   ];
 
   for (const [raw, expectedCode] of cases) {
@@ -201,7 +214,7 @@ test('malformed runtime responses are rejected as INVALID_RESPONSE', async () =>
   }
 });
 
-test('missing runtime nodes API returns TRANSPORT_UNAVAILABLE', async () => {
+test('missing runtime nodes API returns OFFLINE', async () => {
   const tool = registerDefault({
     registrationMode: 'discovery',
     pluginConfig: { deviceId: 'clawcopter-01' },
@@ -209,5 +222,5 @@ test('missing runtime nodes API returns TRANSPORT_UNAVAILABLE', async () => {
   });
   const result = await tool.execute('1', { action: 'status' });
   assert.equal(result.isError, true);
-  assert.equal(result.details.error.code, 'TRANSPORT_UNAVAILABLE');
+  assert.equal(result.details.error.code, 'OFFLINE');
 });

@@ -26,6 +26,27 @@
         "type": "string",
         "minLength": 1,
         "description": "Explicit id of the paired ClawCopter node. There is no fallback node."
+      },
+      "adapter": {
+        "type": "string",
+        "enum": [
+          "javascript",
+          "typescript"
+        ],
+        "default": "javascript",
+        "description": "Opt-in host adapter. Default is the existing JavaScript bridge; typescript selects the built adapter using the local Rust telemetry worker."
+      },
+      "workerPath": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Explicit local path to the telemetry-worker binary when adapter is typescript."
+      },
+      "workerTimeoutMs": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 30000,
+        "default": 1000,
+        "description": "Finite local wall-clock deadline for each telemetry-worker stdio request when adapter is typescript."
       }
     },
     "required": [
@@ -33,6 +54,6 @@
     ]
   },
   "controlUi": {
-    "entry": "dist/control-ui/72267535b5859d740e2ed260e35591dc148318d2e9db39f4b3cf441b0f9758b8/index.js"
+    "entry": "dist/control-ui/6f66b0dfda15547fe9b2db1f72477cf351d1f39a3b3ba139b02af2913451235f/index.js"
   }
 }

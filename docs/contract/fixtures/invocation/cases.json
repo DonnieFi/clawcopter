@@ -1,0 +1,108 @@
+{
+  "schema": "clawcopter.invocation-vectors.v1",
+  "requestTimeoutMs": 3000,
+  "supportedSchemas": [
+    "clawcopter.diagnostics.v1",
+    "clawcopter.estimator.v1"
+  ],
+  "cases": [
+    {
+      "name": "single-result-applies",
+      "submittedAtMs": 100000,
+      "evaluatedAtMs": 100100,
+      "results": [
+        { "atMs": 100050, "schema": "clawcopter.diagnostics.v1" }
+      ],
+      "expected": {
+        "outcome": "OK",
+        "appliedResults": 1,
+        "duplicateResultsIgnored": 0,
+        "lateResultsIgnored": 0
+      }
+    },
+    {
+      "name": "duplicate-result-is-ignored",
+      "submittedAtMs": 100000,
+      "evaluatedAtMs": 100200,
+      "results": [
+        { "atMs": 100050, "schema": "clawcopter.diagnostics.v1" },
+        { "atMs": 100060, "schema": "clawcopter.diagnostics.v1" }
+      ],
+      "expected": {
+        "outcome": "OK",
+        "appliedResults": 1,
+        "duplicateResultsIgnored": 1,
+        "lateResultsIgnored": 0
+      }
+    },
+    {
+      "name": "result-at-deadline-completes",
+      "submittedAtMs": 100000,
+      "evaluatedAtMs": 103001,
+      "results": [
+        { "atMs": 103000, "schema": "clawcopter.estimator.v1" }
+      ],
+      "expected": {
+        "outcome": "OK",
+        "appliedResults": 1,
+        "duplicateResultsIgnored": 0,
+        "lateResultsIgnored": 0
+      }
+    },
+    {
+      "name": "no-result-by-deadline-times-out",
+      "submittedAtMs": 100000,
+      "evaluatedAtMs": 103000,
+      "results": [],
+      "expected": {
+        "outcome": "REQUEST_TIMEOUT",
+        "appliedResults": 0,
+        "duplicateResultsIgnored": 0,
+        "lateResultsIgnored": 0
+      }
+    },
+    {
+      "name": "late-result-after-deadline-is-ignored",
+      "submittedAtMs": 100000,
+      "evaluatedAtMs": 103001,
+      "results": [
+        { "atMs": 103001, "schema": "clawcopter.diagnostics.v1" }
+      ],
+      "expected": {
+        "outcome": "REQUEST_TIMEOUT",
+        "appliedResults": 0,
+        "duplicateResultsIgnored": 0,
+        "lateResultsIgnored": 1
+      }
+    },
+    {
+      "name": "incompatible-schema-version-rejected",
+      "submittedAtMs": 100000,
+      "evaluatedAtMs": 100100,
+      "results": [
+        { "atMs": 100050, "schema": "clawcopter.diagnostics.v2" }
+      ],
+      "expected": {
+        "outcome": "UNSUPPORTED_SCHEMA",
+        "appliedResults": 0,
+        "duplicateResultsIgnored": 0,
+        "lateResultsIgnored": 0
+      }
+    },
+    {
+      "name": "later-result-after-unsupported-schema-is-duplicate",
+      "submittedAtMs": 100000,
+      "evaluatedAtMs": 100200,
+      "results": [
+        { "atMs": 100050, "schema": "clawcopter.estimator.v2" },
+        { "atMs": 100060, "schema": "clawcopter.estimator.v1" }
+      ],
+      "expected": {
+        "outcome": "UNSUPPORTED_SCHEMA",
+        "appliedResults": 0,
+        "duplicateResultsIgnored": 1,
+        "lateResultsIgnored": 0
+      }
+    }
+  ]
+}

@@ -1,5 +1,7 @@
 'use strict';
 
+const { validateCommandPayload } = require('./validation.cjs');
+
 const REQUEST_TIMEOUT_MS = 3000;
 const FRESHNESS_TTL_MS = 2000;
 const POLL_INTERVAL_MS = 1000;
@@ -28,13 +30,29 @@ function uptimeOf(payload) {
     : undefined;
 }
 
-function samplesOf(payload) {
-  return payload && Number.isFinite(payload.samples) ? payload.samples : undefined;
+function samplesOf(command, payload) {
+  if (!payload) return undefined;
+  if (command === 'clawcopter.estimator') {
+    return Number.isFinite(payload.samples) ? payload.samples : undefined;
+  }
+  if (command === 'clawcopter.diagnostics') {
+    return payload.simulation && Number.isFinite(payload.simulation.samples)
+      ? payload.simulation.samples
+      : undefined;
+  }
+  return undefined;
+}
+
+function deviceIdOf(payload) {
+  return payload && payload.device && typeof payload.device.deviceId === 'string'
+    ? payload.device.deviceId
+    : undefined;
 }
 
 /**
  * Retained v1 telemetry snapshots keyed by firmware command.
- * Stores only valid object payloads; failures never overwrite retained data.
+ * Stores only validated object payloads; failures never overwrite retained
+ * data. Freshness is age since bridge receipt, not device sample age.
  */
 function createTelemetryStore({
   now = defaultMonotonicNow,
@@ -47,6 +65,9 @@ function createTelemetryStore({
   function invalidateAll() {
     for (const snapshot of snapshots.values()) {
       snapshot.invalidated = true;
+      if (Number.isFinite(snapshot.sampleAdvancedMonotonicMs)) {
+        snapshot.simulationInvalidated = true;
+      }
     }
   }
 
@@ -57,16 +78,49 @@ function createTelemetryStore({
   }
 
   function record(command, payload) {
-    if (!isPlainObject(payload)) {
-      lastErrors.set(command, 'MALFORMED_PAYLOAD');
+    const validation = validateCommandPayload(command, payload);
+    if (!validation.ok) {
+      lastErrors.set(command, validation.error.code);
       return false;
     }
+    const validPayload = validation.payload;
+    const receivedMonotonicMs = now();
 
     const existing = snapshots.get(command);
-    const nextUptime = command === 'clawcopter.diagnostics' ? uptimeOf(payload) : undefined;
-    const nextSamples = command === 'clawcopter.estimator' ? samplesOf(payload) : undefined;
+    const nextUptime = command === 'clawcopter.diagnostics' ? uptimeOf(validPayload) : undefined;
+    const nextSamples = samplesOf(command, validPayload);
+    const nextDeviceId = command === 'clawcopter.diagnostics' ? deviceIdOf(validPayload) : undefined;
 
-    if (
+    let previousDeviceUptimeMs;
+    let rebootDetected = false;
+
+    if (command === 'clawcopter.diagnostics' && existing) {
+      const oldUptime = existing.deviceUptimeMs;
+      const oldSamples = existing.samples;
+      const oldDeviceId = existing.deviceId;
+
+      if (
+        nextDeviceId !== undefined &&
+        oldDeviceId !== undefined &&
+        nextDeviceId !== oldDeviceId
+      ) {
+        // A different deviceId is a different device record, not a reboot.
+        snapshots.clear();
+      } else if (Number.isFinite(nextUptime) && Number.isFinite(oldUptime) && nextUptime < oldUptime) {
+        rebootDetected = true;
+        previousDeviceUptimeMs = oldUptime;
+        // A reboot discards prior snapshots and derived history.
+        snapshots.clear();
+      } else if (
+        Number.isFinite(nextSamples) &&
+        Number.isFinite(oldSamples) &&
+        nextSamples < oldSamples
+      ) {
+        // Samples cannot regress without a reboot (uptime non-decreasing).
+        lastErrors.set(command, 'MALFORMED_PAYLOAD');
+        return false;
+      }
+    } else if (
       command === 'clawcopter.estimator' &&
       existing &&
       Number.isFinite(existing.samples) &&
@@ -79,26 +133,37 @@ function createTelemetryStore({
       return false;
     }
 
-    let previousDeviceUptimeMs;
-    let rebootDetected = false;
-    if (command === 'clawcopter.diagnostics' && Number.isFinite(nextUptime) && existing) {
-      const oldUptime = existing.deviceUptimeMs;
-      if (Number.isFinite(oldUptime)) {
-        previousDeviceUptimeMs = oldUptime;
-        if (nextUptime < oldUptime) {
-          rebootDetected = true;
-          // A reboot discards prior snapshots and derived history.
-          snapshots.clear();
-        }
+    // Sample advancement is tracked separately from transport receipt. A
+    // repeated equal sample refreshes board receipt freshness, but must not
+    // refresh simulated-flight freshness; only a higher simulator counter or a
+    // confirmed reboot (which clears prior snapshots above) advances it.
+    const prior = snapshots.get(command);
+    let sampleAdvancedMonotonicMs;
+    let simulationInvalidated = false;
+    if (Number.isFinite(nextSamples)) {
+      const repeatedEqualSample =
+        prior &&
+        Number.isFinite(prior.samples) &&
+        Number.isFinite(prior.sampleAdvancedMonotonicMs) &&
+        nextSamples === prior.samples;
+      if (repeatedEqualSample) {
+        sampleAdvancedMonotonicMs = prior.sampleAdvancedMonotonicMs;
+        simulationInvalidated = prior.simulationInvalidated === true;
+      } else {
+        sampleAdvancedMonotonicMs = receivedMonotonicMs;
+        simulationInvalidated = false;
       }
     }
 
     snapshots.set(command, {
-      payload,
-      receivedMonotonicMs: now(),
+      payload: validPayload,
+      receivedMonotonicMs,
       deviceUptimeMs: nextUptime,
       previousDeviceUptimeMs,
+      deviceId: nextDeviceId,
       samples: nextSamples,
+      sampleAdvancedMonotonicMs,
+      simulationInvalidated,
       rebootDetected,
       invalidated: false,
     });
@@ -125,10 +190,6 @@ function createTelemetryStore({
       return { state: 'unknown', ageMs: null, rebootDetected: false };
     }
     const ageMs = Math.max(0, nowMonotonicMs - snapshot.receivedMonotonicMs);
-    const rebootDetected =
-      Number.isFinite(snapshot.deviceUptimeMs) &&
-      Number.isFinite(snapshot.previousDeviceUptimeMs) &&
-      snapshot.deviceUptimeMs < snapshot.previousDeviceUptimeMs;
     const fresh =
       linkIsReady === true &&
       snapshot.invalidated !== true &&
@@ -137,7 +198,32 @@ function createTelemetryStore({
       state: fresh ? 'fresh' : 'stale',
       ageMs,
       receivedMonotonicMs: snapshot.receivedMonotonicMs,
-      rebootDetected,
+      rebootDetected: snapshot.rebootDetected === true,
+    };
+  }
+
+  /**
+   * Simulated-flight freshness is age since the simulator sample counter last
+   * advanced (or a confirmed reboot reset the device). It is independent of
+   * command receipt freshness so board health can remain live while a frozen
+   * simulator snapshot is stale.
+   */
+  function simulationFreshness(command, { linkIsReady = linkReady, nowMonotonicMs = now() } = {}) {
+    const snapshot = snapshots.get(command);
+    if (!snapshot || !Number.isFinite(snapshot.sampleAdvancedMonotonicMs)) {
+      return { state: 'unknown', ageMs: null, rebootDetected: false };
+    }
+    const ageMs = Math.max(0, nowMonotonicMs - snapshot.sampleAdvancedMonotonicMs);
+    const fresh =
+      linkIsReady === true &&
+      snapshot.simulationInvalidated !== true &&
+      ageMs <= freshnessTtlMs;
+    return {
+      state: fresh ? 'fresh' : 'stale',
+      ageMs,
+      sampleAdvancedMonotonicMs: snapshot.sampleAdvancedMonotonicMs,
+      samples: Number.isFinite(snapshot.samples) ? snapshot.samples : null,
+      rebootDetected: snapshot.rebootDetected === true,
     };
   }
 
@@ -152,6 +238,7 @@ function createTelemetryStore({
     getSnapshot,
     getPayload,
     freshness,
+    simulationFreshness,
     lastError,
     setLinkReady,
     isLinkReady: () => linkReady,
@@ -181,19 +268,31 @@ function createTelemetryPoller({
 
   async function runCycle() {
     const cycle = await Promise.all(
-      commands.map(async (command) => {
-        const result = await bridge.executeCommand(command, {}, { timeoutMs: requestTimeoutMs });
-        if (result.ok) {
-          store.record(command, result.data);
-        } else {
-          store.recordError(command, result.error && result.error.code);
-        }
-        return result;
-      }),
+      commands.map(async (command) => ({
+        command,
+        result: await bridge.executeCommand(command, {}, { timeoutMs: requestTimeoutMs }),
+      })),
     );
-    const online = cycle.some((result) => result.ok);
+    // Apply diagnostics first so a detected reboot discards prior snapshots
+    // before same-cycle completions for other commands are retained.
+    const applyOrder = [...cycle].sort((a, b) => {
+      const aDiag = a.command === 'clawcopter.diagnostics' ? 0 : 1;
+      const bDiag = b.command === 'clawcopter.diagnostics' ? 0 : 1;
+      return aDiag - bDiag;
+    });
+    for (const { command, result } of applyOrder) {
+      if (result.ok) {
+        if (!store.record(command, result.data)) {
+          store.recordError(command, store.lastError(command) || 'MALFORMED_PAYLOAD');
+        }
+      } else {
+        store.recordError(command, result.error && result.error.code);
+      }
+    }
+    const results = cycle.map((entry) => entry.result);
+    const online = results.some((result) => result.ok);
     store.setLinkReady(online);
-    return { online, results: cycle };
+    return { online, results };
   }
 
   function pollOnce() {

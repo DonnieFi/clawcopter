@@ -1,9 +1,13 @@
 idf_component_register(
     SRCS
         "app_main.c"
+        "app_nvs.c"
         "app_settings.c"
+        "gateway_recovery.c"
         "wifi_manager.c"
+        "wifi_recovery.c"
         "clawcopter_sim.c"
+        "sim_deadline.c"
         "openclaw_adapter.c"
     INCLUDE_DIRS "."
     PRIV_INCLUDE_DIRS

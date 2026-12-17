@@ -21,3 +21,7 @@
 
 # Local issue tracker
 .beads/
+
+# Local OpenShell proof toolchain, state and credentials
+.openshell/
+/docs/openshell-proof/evidence/

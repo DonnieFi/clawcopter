@@ -313,6 +313,32 @@ export function buildWidgetView(
       ];
 
   const caption = groupCaption(effectiveState);
+  const connectionItems = [
+    {
+      label: "Telemetry link",
+      value:
+        telemetry?.link === "connected"
+          ? "Connected (fixture)"
+          : "Offline (fixture)",
+    },
+    {
+      label: "Sample age",
+      value: effectiveFreshness.ageLabel,
+    },
+    {
+      label: "Wi-Fi signal",
+      value:
+        readableSample && Number.isFinite(readableSample.rssiDbm)
+          ? `${Math.round(readableSample.rssiDbm)} dBm (fixture)`
+          : "Unavailable",
+    },
+    {
+      label: "Board uptime",
+      value: readableSample
+        ? `${formatDuration(readableSample.uptimeMs)} (fixture)`
+        : "Unavailable",
+    },
+  ];
 
   return {
     isFixture,
@@ -324,6 +350,14 @@ export function buildWidgetView(
     stateLabel: stateLabels[effectiveState],
     stateDetail: effectiveFreshness.reason,
     ageLabel: effectiveFreshness.ageLabel,
+    connection: {
+      title: "CONNECTION HEALTH — SYNTHETIC FIXTURE",
+      subtitle: "Fixture link status only; not a measured gateway or board link",
+      caption,
+      state: effectiveState,
+      current: effectiveState === "fresh",
+      items: connectionItems,
+    },
     sampleTimestampLabel:
       readableSample && Number.isFinite(readableSample.sampledAt)
         ? new Date(readableSample.sampledAt).toISOString()

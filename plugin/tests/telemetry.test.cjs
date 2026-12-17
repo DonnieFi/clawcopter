@@ -5,6 +5,18 @@ const assert = require('node:assert/strict');
 
 const pluginModule = require('../index.cjs');
 const { REDACTED, redactSensitive } = require('../src/telemetry.cjs');
+const fixtures = require('./fixtures.cjs');
+
+function defaultPayload(command) {
+  switch (command) {
+    case 'device.info': return fixtures.deviceInfo;
+    case 'device.status': return fixtures.deviceStatus;
+    case 'wifi.status': return fixtures.wifiStatus;
+    case 'clawcopter.diagnostics': return fixtures.diagnostics;
+    case 'clawcopter.estimator': return fixtures.estimator;
+    default: return fixtures.deviceStatus;
+  }
+}
 
 function createGatewayRuntime({ responses = {}, missingCommands = [], errors = {} } = {}) {
   const calls = [];
@@ -24,7 +36,7 @@ function createGatewayRuntime({ responses = {}, missingCommands = [], errors = {
       }
       const payload = Object.prototype.hasOwnProperty.call(responses, command)
         ? responses[command]
-        : { schema: 'mock.v1' };
+        : defaultPayload(command);
       return { ok: true, nodeId, command, payload, payloadJSON: JSON.stringify(payload) };
     },
   };
@@ -74,17 +86,11 @@ test('registers clawcopter.telemetry with operator.read and required identity ve
 
 test('returns raw configured-node objects and redacts sensitive fields', async () => {
   const responses = {
-    'device.info': { deviceName: 'ClawCopter', modelIdentifier: 'esp32', serialNumber: 'SN-123' },
-    'device.status': { uptimeSeconds: 99, battery: { level: 0.8, state: 'ok' } },
-    'wifi.status': { connected: true, rssi: -52, ip: '10.0.0.50', netmask: '255.255.255.0', gateway: '10.0.0.1', authMode: 'wpa2' },
-    'clawcopter.estimator': { schema: 'clawcopter.estimator.v1', simulated: true, altitudeM: 2.5 },
-    'clawcopter.diagnostics': {
-      schema: 'clawcopter.diagnostics.v1',
-      simulated: true,
-      motorOutputs: false,
-      real: { gatewayAuth: 'device-token', rssiDbm: -52, freeHeapBytes: 123456 },
-      device: { deviceId: 'clawcopter-01', displayName: 'ClawCopter' },
-    },
+    'device.info': { ...fixtures.deviceInfo, serialNumber: 'SN-123' },
+    'device.status': fixtures.statusWith({ uptimeSeconds: 99 }),
+    'wifi.status': { ...fixtures.wifiStatus, rssi: -52 },
+    'clawcopter.estimator': fixtures.estimator,
+    'clawcopter.diagnostics': fixtures.diagnostics,
   };
   const { runtime, calls, listCalls } = createGatewayRuntime({ responses });
   const { methods } = registerPlugin({
@@ -105,9 +111,9 @@ test('returns raw configured-node objects and redacts sensitive fields', async (
   assert.equal(result.payload.wifi.ip, REDACTED);
   assert.equal(result.payload.wifi.netmask, REDACTED);
   assert.equal(result.payload.wifi.gateway, REDACTED);
-  assert.equal(result.payload.estimator.altitudeM, 2.5);
+  assert.equal(result.payload.estimator.altitudeM, 1.2);
   assert.equal(result.payload.diagnostics.real.gatewayAuth, REDACTED);
-  assert.equal(result.payload.diagnostics.real.freeHeapBytes, 123456);
+  assert.equal(result.payload.diagnostics.real.freeHeapBytes, 198432);
   assert.equal(result.payload.diagnostics.motorOutputs, false);
 
   assert.equal(calls.length, 5);
@@ -125,9 +131,9 @@ test('returns raw configured-node objects and redacts sensitive fields', async (
 
 test('missing custom commands return null without losing standard diagnostics', async () => {
   const responses = {
-    'device.info': { deviceName: 'ClawCopter' },
-    'device.status': { uptimeSeconds: 5 },
-    'wifi.status': { connected: true, rssi: -60 },
+    'device.info': fixtures.deviceInfo,
+    'device.status': fixtures.statusWith({ uptimeSeconds: 5 }),
+    'wifi.status': fixtures.wifiStatus,
   };
   const { runtime, calls } = createGatewayRuntime({
     responses,
@@ -144,7 +150,12 @@ test('missing custom commands return null without losing standard diagnostics', 
   assert.equal(result.payload.online, true);
   assert.deepEqual(result.payload.info, responses['device.info']);
   assert.deepEqual(result.payload.status, responses['device.status']);
-  assert.deepEqual(result.payload.wifi, responses['wifi.status']);
+  assert.deepEqual(result.payload.wifi, {
+    ...fixtures.wifiStatus,
+    ip: REDACTED,
+    netmask: REDACTED,
+    gateway: REDACTED,
+  });
   assert.equal(result.payload.estimator, null);
   assert.equal(result.payload.diagnostics, null);
   assert.equal(calls.length, 5, 'one attempt per command, no retries');
@@ -242,7 +253,8 @@ test('gateway retains last valid data as stale after link loss without treating 
     nodes: {
       async invoke({ nodeId, command }) {
         if (fail) throw new Error('node not connected');
-        const payload = command === 'device.status' ? { uptimeSeconds: 7 } : {};
+        const payload = defaultPayload(command);
+        if (command === 'device.status') payload.uptimeSeconds = 7;
         return { ok: true, nodeId, command, payload };
       },
     },
@@ -253,16 +265,21 @@ test('gateway retains last valid data as stale after link loss without treating 
     runtime,
   });
 
+  const expectedStatus = fixtures.statusWith({ uptimeSeconds: 7 });
   const first = await invokeTelemetry(methods[0].handler);
   assert.equal(first.payload.online, true);
-  assert.deepEqual(first.payload.status, { uptimeSeconds: 7 });
+  assert.deepEqual(first.payload.status, expectedStatus);
   assert.equal(first.payload.freshness.status.state, 'fresh');
+  assert.equal(first.payload.simulationFreshness.estimator.state, 'fresh');
+  assert.equal(first.payload.simulationFreshness.diagnostics.state, 'fresh');
 
   fail = true;
   const second = await invokeTelemetry(methods[0].handler);
   assert.equal(second.payload.online, false);
-  assert.deepEqual(second.payload.status, { uptimeSeconds: 7 }, 'retained value is frozen, not discarded');
+  assert.deepEqual(second.payload.status, expectedStatus, 'retained value is frozen, not discarded');
   assert.equal(second.payload.freshness.status.state, 'stale');
+  assert.equal(second.payload.simulationFreshness.estimator.state, 'stale');
+  assert.equal(second.payload.simulationFreshness.diagnostics.state, 'stale');
 
   // Reconnect with no valid completion keeps the old snapshot stale.
   const offlineStore = second.payload.freshness.status;

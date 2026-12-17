@@ -11,6 +11,7 @@
 
 #include "app_settings.h"
 #include "clawcopter_sim.h"
+#include "gateway_recovery.h"
 #include "openclaw_adapter.h"
 #include "wifi_manager.h"
 
@@ -18,19 +19,28 @@
 
 static const char *TAG = "openclaw_adapter";
 
-typedef enum {
-    GW_IDLE = 0,
-    GW_CONNECTING,
-    GW_CONNECTED,
-} gateway_state_t;
-
 static esp_openclaw_node_handle_t s_node;
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
-static gateway_state_t s_gateway_state = GW_IDLE;
-static bool s_prefer_saved = true;
-static bool s_attempt_used_saved;
-static uint32_t s_backoff_ms = 1000;
-static int64_t s_retry_at_ms;
+static gateway_recovery_t s_recovery;
+
+static gateway_private_auth_t private_auth_kind(void)
+{
+    switch (app_settings_gateway_auth_kind()) {
+    case CLAWCOPTER_AUTH_SETUP_CODE:
+        return GATEWAY_AUTH_SETUP_CODE;
+    case CLAWCOPTER_AUTH_DEVICE_TOKEN:
+        return GATEWAY_AUTH_DEVICE_TOKEN;
+    case CLAWCOPTER_AUTH_SHARED_TOKEN:
+        return GATEWAY_AUTH_SHARED_TOKEN;
+    case CLAWCOPTER_AUTH_PASSWORD:
+        return GATEWAY_AUTH_PASSWORD;
+    case CLAWCOPTER_AUTH_NONE:
+        return GATEWAY_AUTH_NONE;
+    case CLAWCOPTER_AUTH_INVALID:
+    default:
+        return GATEWAY_AUTH_INVALID;
+    }
+}
 
 static const char *auth_kind_name(clawcopter_auth_kind_t kind)
 {
@@ -319,26 +329,19 @@ static void handle_node_event(
 
     if (event == ESP_OPENCLAW_NODE_EVENT_CONNECTED) {
         taskENTER_CRITICAL(&s_lock);
-        s_gateway_state = GW_CONNECTED;
-        s_prefer_saved = true;
-        s_attempt_used_saved = false;
-        s_backoff_ms = 1000;
+        gateway_recovery_on_connected(&s_recovery);
         taskEXIT_CRITICAL(&s_lock);
         ESP_LOGI(TAG, "OpenClaw session connected");
         return;
     }
 
+    const bool private_auth_valid =
+        app_settings_gateway_auth_kind() != CLAWCOPTER_AUTH_INVALID;
     taskENTER_CRITICAL(&s_lock);
-    s_gateway_state = GW_IDLE;
-    if (event == ESP_OPENCLAW_NODE_EVENT_CONNECT_FAILED && s_attempt_used_saved) {
-        /* Saved session is stale or rejected; retry with private settings. */
-        s_prefer_saved = app_settings_gateway_auth_kind() == CLAWCOPTER_AUTH_INVALID;
-    }
-    if (s_backoff_ms < 30000) {
-        s_backoff_ms = (s_backoff_ms * 2U > 30000U) ? 30000U : s_backoff_ms * 2U;
-    }
-    s_retry_at_ms = now_ms + s_backoff_ms;
-    const uint32_t backoff = s_backoff_ms;
+    gateway_recovery_on_failed(&s_recovery,
+                               event == ESP_OPENCLAW_NODE_EVENT_CONNECT_FAILED,
+                               private_auth_valid, now_ms);
+    const uint32_t backoff = s_recovery.backoff_ms;
     taskEXIT_CRITICAL(&s_lock);
 
     if (event == ESP_OPENCLAW_NODE_EVENT_CONNECT_FAILED) {
@@ -362,55 +365,58 @@ static esp_err_t submit_connect_request(bool *out_used_saved)
 {
     esp_openclaw_node_connect_request_t request = {0};
     bool use_saved = false;
-    bool prefer_saved;
+    gateway_recovery_t snapshot;
 
     taskENTER_CRITICAL(&s_lock);
-    prefer_saved = s_prefer_saved;
+    snapshot = s_recovery;
     taskEXIT_CRITICAL(&s_lock);
 
-    if (prefer_saved && esp_openclaw_node_has_saved_session(s_node)) {
+    const bool has_saved =
+        snapshot.prefer_saved && esp_openclaw_node_has_saved_session(s_node);
+    const gateway_source_t source = gateway_recovery_choose_source(
+        &snapshot, has_saved, private_auth_kind(), &use_saved);
+    switch (source) {
+    case GATEWAY_SOURCE_SAVED:
         request.source = ESP_OPENCLAW_NODE_CONNECT_SOURCE_SAVED_SESSION;
-        use_saved = true;
-    } else {
-        switch (app_settings_gateway_auth_kind()) {
-        case CLAWCOPTER_AUTH_SETUP_CODE:
-            request.source = ESP_OPENCLAW_NODE_CONNECT_SOURCE_SETUP_CODE;
-            request.value = CLAWCOPTER_GATEWAY_SETUP_CODE;
-            break;
-        case CLAWCOPTER_AUTH_DEVICE_TOKEN:
-            request.source = ESP_OPENCLAW_NODE_CONNECT_SOURCE_DEVICE_TOKEN;
-            request.gateway_uri = CLAWCOPTER_GATEWAY_URI;
-            request.value = CLAWCOPTER_GATEWAY_DEVICE_TOKEN;
-            break;
-        case CLAWCOPTER_AUTH_SHARED_TOKEN:
-            request.source = ESP_OPENCLAW_NODE_CONNECT_SOURCE_GATEWAY_TOKEN;
-            request.gateway_uri = CLAWCOPTER_GATEWAY_URI;
-            request.value = CLAWCOPTER_GATEWAY_SHARED_TOKEN;
-            break;
-        case CLAWCOPTER_AUTH_PASSWORD:
-            request.source = ESP_OPENCLAW_NODE_CONNECT_SOURCE_GATEWAY_PASSWORD;
-            request.gateway_uri = CLAWCOPTER_GATEWAY_URI;
-            request.value = CLAWCOPTER_GATEWAY_PASSWORD;
-            break;
-        case CLAWCOPTER_AUTH_NONE:
-            request.source = ESP_OPENCLAW_NODE_CONNECT_SOURCE_NO_AUTH;
-            request.gateway_uri = CLAWCOPTER_GATEWAY_URI;
-            request.value = NULL;
-            break;
-        default:
-            ESP_LOGE(TAG, "Gateway settings are incomplete; set a setup code or Gateway URI plus credentials");
-            return ESP_ERR_INVALID_STATE;
-        }
+        break;
+    case GATEWAY_SOURCE_SETUP_CODE:
+        request.source = ESP_OPENCLAW_NODE_CONNECT_SOURCE_SETUP_CODE;
+        request.value = CLAWCOPTER_GATEWAY_SETUP_CODE;
+        break;
+    case GATEWAY_SOURCE_DEVICE_TOKEN:
+        request.source = ESP_OPENCLAW_NODE_CONNECT_SOURCE_DEVICE_TOKEN;
+        request.gateway_uri = CLAWCOPTER_GATEWAY_URI;
+        request.value = CLAWCOPTER_GATEWAY_DEVICE_TOKEN;
+        break;
+    case GATEWAY_SOURCE_SHARED_TOKEN:
+        request.source = ESP_OPENCLAW_NODE_CONNECT_SOURCE_GATEWAY_TOKEN;
+        request.gateway_uri = CLAWCOPTER_GATEWAY_URI;
+        request.value = CLAWCOPTER_GATEWAY_SHARED_TOKEN;
+        break;
+    case GATEWAY_SOURCE_PASSWORD:
+        request.source = ESP_OPENCLAW_NODE_CONNECT_SOURCE_GATEWAY_PASSWORD;
+        request.gateway_uri = CLAWCOPTER_GATEWAY_URI;
+        request.value = CLAWCOPTER_GATEWAY_PASSWORD;
+        break;
+    case GATEWAY_SOURCE_NONE:
+        request.source = ESP_OPENCLAW_NODE_CONNECT_SOURCE_NO_AUTH;
+        request.gateway_uri = CLAWCOPTER_GATEWAY_URI;
+        request.value = NULL;
+        break;
+    case GATEWAY_SOURCE_INVALID:
+    default:
+        ESP_LOGE(TAG, "Gateway settings are incomplete; set a setup code or Gateway URI plus credentials");
+        return ESP_ERR_INVALID_STATE;
     }
 
     taskENTER_CRITICAL(&s_lock);
-    s_attempt_used_saved = use_saved;
+    gateway_recovery_set_attempt_used_saved(&s_recovery, use_saved);
     taskEXIT_CRITICAL(&s_lock);
 
     esp_err_t err = esp_openclaw_node_request_connect(s_node, &request);
     if (err != ESP_OK) {
         taskENTER_CRITICAL(&s_lock);
-        s_attempt_used_saved = false;
+        gateway_recovery_on_submit_error(&s_recovery);
         taskEXIT_CRITICAL(&s_lock);
     }
     *out_used_saved = use_saved;
@@ -422,16 +428,15 @@ static void connect_supervisor_task(void *arg)
     (void)arg;
     for (;;) {
         const int64_t now_ms = esp_timer_get_time() / 1000;
-        gateway_state_t state;
-        int64_t retry_at;
+        gateway_recovery_t snapshot;
         taskENTER_CRITICAL(&s_lock);
-        state = s_gateway_state;
-        retry_at = s_retry_at_ms;
+        snapshot = s_recovery;
         taskEXIT_CRITICAL(&s_lock);
 
-        if (wifi_manager_is_connected() && state == GW_IDLE && now_ms >= retry_at) {
+        if (gateway_recovery_should_attempt(
+                &snapshot, wifi_manager_is_connected(), now_ms)) {
             taskENTER_CRITICAL(&s_lock);
-            s_gateway_state = GW_CONNECTING;
+            gateway_recovery_on_connecting(&s_recovery);
             taskEXIT_CRITICAL(&s_lock);
 
             bool used_saved = false;
@@ -441,11 +446,7 @@ static void connect_supervisor_task(void *arg)
                          used_saved ? "saved-session" : auth_kind_name(app_settings_gateway_auth_kind()));
             } else {
                 taskENTER_CRITICAL(&s_lock);
-                s_gateway_state = GW_IDLE;
-                if (s_backoff_ms < 30000) {
-                    s_backoff_ms = (s_backoff_ms * 2U > 30000U) ? 30000U : s_backoff_ms * 2U;
-                }
-                s_retry_at_ms = now_ms + s_backoff_ms;
+                gateway_recovery_on_request_rejected(&s_recovery, now_ms);
                 taskEXIT_CRITICAL(&s_lock);
                 ESP_LOGW(TAG, "connect request rejected: %s", esp_err_to_name(err));
             }
@@ -481,6 +482,7 @@ static esp_err_t register_capability(const char *capability)
 
 esp_err_t openclaw_adapter_start(void)
 {
+    gateway_recovery_init(&s_recovery);
     esp_openclaw_node_config_t config;
     esp_openclaw_node_config_init_default(&config);
     config.display_name = CLAWCOPTER_NODE_DISPLAY_NAME;
@@ -524,7 +526,7 @@ bool openclaw_adapter_is_connected(void)
 {
     bool connected;
     taskENTER_CRITICAL(&s_lock);
-    connected = (s_gateway_state == GW_CONNECTED);
+    connected = gateway_recovery_is_connected(&s_recovery);
     taskEXIT_CRITICAL(&s_lock);
     return connected;
 }

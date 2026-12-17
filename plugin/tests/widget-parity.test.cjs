@@ -54,4 +54,28 @@ test('manifest entry names the current immutable bundle containing the synced wi
   assert.match(bundle, /clawcopter\.telemetry/);
   assert.match(bundle, /Rejected malformed payloads/);
   assert.match(bundle, /rejectedKeys/);
+  assert.match(bundle, /FLIGHT INSTRUMENTS/);
+  assert.match(bundle, /CAMERA VIEWPORT/);
+  assert.match(bundle, /NO FEED/);
+  assert.match(bundle, /sampleAdvancedAt/);
+  assert.match(bundle, /simulationInvalidated/);
+});
+
+test('dist/control-ui contains only the manifest-referenced immutable generation', () => {
+  const manifest = JSON.parse(read(path.join(pluginRoot, 'openclaw.plugin.json')));
+  const referenced = manifest.controlUi.entry.split('/')[2];
+  const generations = fs
+    .readdirSync(path.join(pluginRoot, 'dist', 'control-ui'), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name);
+  assert.deepEqual(generations, [referenced]);
+  const files = fs.readdirSync(path.join(pluginRoot, 'dist', 'control-ui', referenced));
+  assert.deepEqual(files, ['index.js']);
+});
+
+test('packaged widget and source use the same plugin configuration', () => {
+  assert.deepEqual(
+    JSON.parse(read(path.join(pluginRoot, 'dist/openclaw.plugin.json'))),
+    JSON.parse(read(path.join(pluginRoot, 'openclaw.plugin.json'))),
+  );
 });

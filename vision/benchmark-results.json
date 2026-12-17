@@ -1,0 +1,2835 @@
+{
+  "schema": "clawcopter.vision.benchmark.v1",
+  "split": "heldout",
+  "fixtureSet": "fixtures/heldout",
+  "model": "tiny_fixture.onnx",
+  "evidence": {
+    "kind": "synthetic_fixture",
+    "generatedFixtureModel": true,
+    "modelOrigin": "generated locally from fixed colour constants; no external weights downloaded"
+  },
+  "totals": {
+    "pairs": 24,
+    "verdictCorrect": 24,
+    "verdictErrors": 0,
+    "verdictAccuracy": 1.0,
+    "changeSetExactPairs": 24,
+    "changeSetErrors": 0,
+    "observablePairsForCounts": 19,
+    "giftCountExactPairs": 19,
+    "giftCountErrorsTotalAbs": 0,
+    "abstentions": 10,
+    "expectedAbstentions": 10,
+    "falseAbstentions": 0,
+    "missedAbstentions": 0
+  },
+  "byExpectedCategory": {
+    "absent": {
+      "total": 1,
+      "verdictCorrect": 1,
+      "verdicts": {
+        "unchanged": 1
+      }
+    },
+    "added": {
+      "total": 3,
+      "verdictCorrect": 3,
+      "verdicts": {
+        "changed": 3
+      }
+    },
+    "insufficient_evidence": {
+      "total": 5,
+      "verdictCorrect": 5,
+      "verdicts": {
+        "insufficient_evidence": 5
+      }
+    },
+    "multi": {
+      "total": 2,
+      "verdictCorrect": 2,
+      "verdicts": {
+        "changed": 2
+      }
+    },
+    "partially_obscured": {
+      "total": 3,
+      "verdictCorrect": 3,
+      "verdicts": {
+        "uncertain": 3
+      }
+    },
+    "rearranged": {
+      "total": 3,
+      "verdictCorrect": 3,
+      "verdicts": {
+        "changed": 3
+      }
+    },
+    "removed": {
+      "total": 3,
+      "verdictCorrect": 3,
+      "verdicts": {
+        "changed": 3
+      }
+    },
+    "uncertain": {
+      "total": 2,
+      "verdictCorrect": 2,
+      "verdicts": {
+        "uncertain": 2
+      }
+    },
+    "unchanged": {
+      "total": 2,
+      "verdictCorrect": 2,
+      "verdicts": {
+        "unchanged": 2
+      }
+    }
+  },
+  "changeTypes": {
+    "expected": {
+      "added": 5,
+      "partially_obscured": 3,
+      "rearranged": 3,
+      "removed": 5,
+      "uncertain": 2
+    },
+    "predicted": {
+      "added": 5,
+      "partially_obscured": 3,
+      "rearranged": 3,
+      "removed": 5,
+      "uncertain": 2
+    },
+    "exactMatchPairs": 24,
+    "pairErrors": 0
+  },
+  "errors": [],
+  "pairs": [
+    {
+      "id": "heldout_00_unchanged",
+      "category": "unchanged",
+      "expectedVerdict": "unchanged",
+      "predictedVerdict": "unchanged",
+      "verdictCorrect": true,
+      "expectedChanges": {},
+      "predictedChanges": {},
+      "changesExact": true,
+      "expectedGiftCounts": [
+        3,
+        3
+      ],
+      "predictedGiftCounts": [
+        3,
+        3
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": false,
+      "expectedAbstain": false,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "present",
+          "class": "red",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99896175,
+          "beforeBbox": [
+            0.58125,
+            0.75,
+            0.13125,
+            0.11666667
+          ],
+          "afterBbox": [
+            0.5875,
+            0.75,
+            0.13125,
+            0.11666667
+          ],
+          "displacement": 0.005815685
+        },
+        {
+          "status": "present",
+          "class": "blue",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9990212,
+          "beforeBbox": [
+            0.60625,
+            0.525,
+            0.125,
+            0.16666667
+          ],
+          "afterBbox": [
+            0.6125,
+            0.525,
+            0.125,
+            0.16666667
+          ],
+          "displacement": 0.005927917
+        },
+        {
+          "status": "present",
+          "class": "purple",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9984366,
+          "beforeBbox": [
+            0.83125,
+            0.7,
+            0.13125,
+            0.19166666
+          ],
+          "afterBbox": [
+            0.8375,
+            0.7,
+            0.13125,
+            0.19166666
+          ],
+          "displacement": 0.006071796
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.99896175
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9990212
+        },
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.9984366
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.99932396
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9994188
+        },
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.99873567
+        }
+      ]
+    },
+    {
+      "id": "heldout_01_unchanged",
+      "category": "unchanged",
+      "expectedVerdict": "unchanged",
+      "predictedVerdict": "unchanged",
+      "verdictCorrect": true,
+      "expectedChanges": {},
+      "predictedChanges": {},
+      "changesExact": true,
+      "expectedGiftCounts": [
+        3,
+        3
+      ],
+      "predictedGiftCounts": [
+        3,
+        3
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": false,
+      "expectedAbstain": false,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "present",
+          "class": "purple",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9984149,
+          "beforeBbox": [
+            0.125,
+            0.6333333,
+            0.175,
+            0.16666667
+          ],
+          "afterBbox": [
+            0.13125,
+            0.6333333,
+            0.175,
+            0.16666667
+          ],
+          "displacement": 0.0059332065
+        },
+        {
+          "status": "present",
+          "class": "yellow",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9995498,
+          "beforeBbox": [
+            0.4875,
+            0.73333335,
+            0.1125,
+            0.21666667
+          ],
+          "afterBbox": [
+            0.49375,
+            0.73333335,
+            0.1125,
+            0.21666667
+          ],
+          "displacement": 0.006133742
+        },
+        {
+          "status": "present",
+          "class": "purple",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99860686,
+          "beforeBbox": [
+            0.68125,
+            0.53333336,
+            0.1875,
+            0.15833333
+          ],
+          "afterBbox": [
+            0.6875,
+            0.53333336,
+            0.1875,
+            0.15833333
+          ],
+          "displacement": 0.0061366847
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.9984149
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9995498
+        },
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.99860686
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.9987076
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9997399
+        },
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.9988327
+        }
+      ]
+    },
+    {
+      "id": "heldout_02_absent",
+      "category": "absent",
+      "expectedVerdict": "unchanged",
+      "predictedVerdict": "unchanged",
+      "verdictCorrect": true,
+      "expectedChanges": {},
+      "predictedChanges": {},
+      "changesExact": true,
+      "expectedGiftCounts": [
+        0,
+        0
+      ],
+      "predictedGiftCounts": [
+        0,
+        0
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": false,
+      "expectedAbstain": false,
+      "expectedBeforeVisibility": "absent",
+      "predictedBeforeVisibility": "absent",
+      "expectedAfterVisibility": "absent",
+      "predictedAfterVisibility": "absent",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [],
+      "beforeGifts": [],
+      "afterGifts": []
+    },
+    {
+      "id": "heldout_03_added",
+      "category": "added",
+      "expectedVerdict": "changed",
+      "predictedVerdict": "changed",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "added": 1
+      },
+      "predictedChanges": {
+        "added": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        2,
+        3
+      ],
+      "predictedGiftCounts": [
+        2,
+        3
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": false,
+      "expectedAbstain": false,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "present",
+          "class": "blue",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9991407,
+          "beforeBbox": [
+            0.05,
+            0.53333336,
+            0.15625,
+            0.175
+          ],
+          "afterBbox": [
+            0.05,
+            0.53333336,
+            0.15625,
+            0.175
+          ],
+          "displacement": 0.00025184057
+        },
+        {
+          "status": "added",
+          "class": "blue",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9994534,
+          "beforeBbox": null,
+          "afterBbox": [
+            0.375,
+            0.76666665,
+            0.15,
+            0.18333334
+          ],
+          "displacement": null
+        },
+        {
+          "status": "present",
+          "class": "purple",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9986422,
+          "beforeBbox": [
+            0.79375,
+            0.55,
+            0.125,
+            0.16666667
+          ],
+          "afterBbox": [
+            0.79375,
+            0.55,
+            0.125,
+            0.16666667
+          ],
+          "displacement": 0.00049000396
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9993547
+        },
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.9992154
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9991407
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9994534
+        },
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.9986422
+        }
+      ]
+    },
+    {
+      "id": "heldout_04_added",
+      "category": "added",
+      "expectedVerdict": "changed",
+      "predictedVerdict": "changed",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "added": 1
+      },
+      "predictedChanges": {
+        "added": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        3,
+        4
+      ],
+      "predictedGiftCounts": [
+        3,
+        4
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": false,
+      "expectedAbstain": false,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "added",
+          "class": "red",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9989837,
+          "beforeBbox": null,
+          "afterBbox": [
+            0.06875,
+            0.55,
+            0.15625,
+            0.19166666
+          ],
+          "displacement": null
+        },
+        {
+          "status": "present",
+          "class": "yellow",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9996746,
+          "beforeBbox": [
+            0.375,
+            0.75,
+            0.20625,
+            0.15833333
+          ],
+          "afterBbox": [
+            0.375,
+            0.75,
+            0.20625,
+            0.15833333
+          ],
+          "displacement": 0.0001629011
+        },
+        {
+          "status": "present",
+          "class": "blue",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99903136,
+          "beforeBbox": [
+            0.43125,
+            0.5416667,
+            0.11875,
+            0.11666667
+          ],
+          "afterBbox": [
+            0.43125,
+            0.5416667,
+            0.11875,
+            0.11666667
+          ],
+          "displacement": 0.00038735117
+        },
+        {
+          "status": "present",
+          "class": "yellow",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99964803,
+          "beforeBbox": [
+            0.6125,
+            0.775,
+            0.18125,
+            0.19166666
+          ],
+          "afterBbox": [
+            0.6125,
+            0.775,
+            0.18125,
+            0.19166666
+          ],
+          "displacement": 0.00013400365
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9996746
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.99903136
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.99964803
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9989837
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.99975884
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9991294
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9997606
+        }
+      ]
+    },
+    {
+      "id": "heldout_05_added",
+      "category": "added",
+      "expectedVerdict": "changed",
+      "predictedVerdict": "changed",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "added": 1
+      },
+      "predictedChanges": {
+        "added": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        4,
+        5
+      ],
+      "predictedGiftCounts": [
+        4,
+        5
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": false,
+      "expectedAbstain": false,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "present",
+          "class": "purple",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99780595,
+          "beforeBbox": [
+            0.10625,
+            0.8,
+            0.1375,
+            0.14166667
+          ],
+          "afterBbox": [
+            0.10625,
+            0.8,
+            0.1375,
+            0.14166667
+          ],
+          "displacement": 0.00039738356
+        },
+        {
+          "status": "present",
+          "class": "yellow",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9996241,
+          "beforeBbox": [
+            0.125,
+            0.53333336,
+            0.16875,
+            0.20833333
+          ],
+          "afterBbox": [
+            0.125,
+            0.53333336,
+            0.16875,
+            0.20833333
+          ],
+          "displacement": 0.00012298938
+        },
+        {
+          "status": "present",
+          "class": "purple",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99874276,
+          "beforeBbox": [
+            0.39375,
+            0.64166665,
+            0.10625,
+            0.20833333
+          ],
+          "afterBbox": [
+            0.39375,
+            0.64166665,
+            0.10625,
+            0.20833333
+          ],
+          "displacement": 7.728082e-05
+        },
+        {
+          "status": "present",
+          "class": "yellow",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99973464,
+          "beforeBbox": [
+            0.56875,
+            0.7083333,
+            0.11875,
+            0.13333334
+          ],
+          "afterBbox": [
+            0.56875,
+            0.7083333,
+            0.11875,
+            0.13333334
+          ],
+          "displacement": 0.0
+        },
+        {
+          "status": "added",
+          "class": "blue",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9993622,
+          "beforeBbox": null,
+          "afterBbox": [
+            0.78125,
+            0.5083333,
+            0.10625,
+            0.15833333
+          ],
+          "displacement": null
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.9982786
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9996241
+        },
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.99898237
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.99973464
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.99780595
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.99975115
+        },
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.99874276
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9997392
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9993622
+        }
+      ]
+    },
+    {
+      "id": "heldout_06_removed",
+      "category": "removed",
+      "expectedVerdict": "changed",
+      "predictedVerdict": "changed",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "removed": 1
+      },
+      "predictedChanges": {
+        "removed": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        4,
+        3
+      ],
+      "predictedGiftCounts": [
+        4,
+        3
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": false,
+      "expectedAbstain": false,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "present",
+          "class": "red",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99910825,
+          "beforeBbox": [
+            0.0875,
+            0.7083333,
+            0.125,
+            0.15833333
+          ],
+          "afterBbox": [
+            0.0875,
+            0.7083333,
+            0.13125,
+            0.15833333
+          ],
+          "displacement": 0.00035961068
+        },
+        {
+          "status": "present",
+          "class": "yellow",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9995433,
+          "beforeBbox": [
+            0.13125,
+            0.5,
+            0.13125,
+            0.14166667
+          ],
+          "afterBbox": [
+            0.13125,
+            0.5,
+            0.13125,
+            0.14166667
+          ],
+          "displacement": 0.00018215024
+        },
+        {
+          "status": "removed",
+          "class": "red",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99933887,
+          "beforeBbox": [
+            0.375,
+            0.575,
+            0.2,
+            0.16666667
+          ],
+          "afterBbox": null,
+          "displacement": null
+        },
+        {
+          "status": "present",
+          "class": "yellow",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9997303,
+          "beforeBbox": [
+            0.55625,
+            0.8,
+            0.18125,
+            0.15
+          ],
+          "afterBbox": [
+            0.55625,
+            0.8,
+            0.18125,
+            0.15
+          ],
+          "displacement": 0.00017137919
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.99910825
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9997156
+        },
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.99933887
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9997303
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9994204
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9995433
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9997519
+        }
+      ]
+    },
+    {
+      "id": "heldout_07_removed",
+      "category": "removed",
+      "expectedVerdict": "changed",
+      "predictedVerdict": "changed",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "removed": 1
+      },
+      "predictedChanges": {
+        "removed": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        2,
+        1
+      ],
+      "predictedGiftCounts": [
+        2,
+        1
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": false,
+      "expectedAbstain": false,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "present",
+          "class": "blue",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99894714,
+          "beforeBbox": [
+            0.50625,
+            0.49166667,
+            0.10625,
+            0.225
+          ],
+          "afterBbox": [
+            0.50625,
+            0.49166667,
+            0.10625,
+            0.23333333
+          ],
+          "displacement": 0.0005539119
+        },
+        {
+          "status": "removed",
+          "class": "blue",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99899155,
+          "beforeBbox": [
+            0.675,
+            0.65,
+            0.14375,
+            0.11666667
+          ],
+          "afterBbox": null,
+          "displacement": null
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.99894714
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.99899155
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9991564
+        }
+      ]
+    },
+    {
+      "id": "heldout_08_removed",
+      "category": "removed",
+      "expectedVerdict": "changed",
+      "predictedVerdict": "changed",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "removed": 1
+      },
+      "predictedChanges": {
+        "removed": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        2,
+        1
+      ],
+      "predictedGiftCounts": [
+        2,
+        1
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": false,
+      "expectedAbstain": false,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "removed",
+          "class": "blue",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9994293,
+          "beforeBbox": [
+            0.125,
+            0.78333336,
+            0.16875,
+            0.15833333
+          ],
+          "afterBbox": null,
+          "displacement": null
+        },
+        {
+          "status": "present",
+          "class": "red",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9991632,
+          "beforeBbox": [
+            0.59375,
+            0.65833336,
+            0.10625,
+            0.15
+          ],
+          "afterBbox": [
+            0.59375,
+            0.65833336,
+            0.10625,
+            0.15
+          ],
+          "displacement": 0.0
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9994293
+        },
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9991632
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9993719
+        }
+      ]
+    },
+    {
+      "id": "heldout_09_rearranged",
+      "category": "rearranged",
+      "expectedVerdict": "changed",
+      "predictedVerdict": "changed",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "rearranged": 1
+      },
+      "predictedChanges": {
+        "rearranged": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        2,
+        2
+      ],
+      "predictedGiftCounts": [
+        2,
+        2
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": false,
+      "expectedAbstain": false,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "rearranged",
+          "class": "purple",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99852127,
+          "beforeBbox": [
+            0.3,
+            0.5833333,
+            0.16875,
+            0.20833333
+          ],
+          "afterBbox": [
+            0.05625,
+            0.60833335,
+            0.15,
+            0.2
+          ],
+          "displacement": 0.2542682
+        },
+        {
+          "status": "present",
+          "class": "blue",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9990237,
+          "beforeBbox": [
+            0.5375,
+            0.7,
+            0.1875,
+            0.21666667
+          ],
+          "afterBbox": [
+            0.5375,
+            0.7083333,
+            0.1875,
+            0.20833333
+          ],
+          "displacement": 0.00048137014
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.99878865
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9990237
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.99852127
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.99946404
+        }
+      ]
+    },
+    {
+      "id": "heldout_10_rearranged",
+      "category": "rearranged",
+      "expectedVerdict": "changed",
+      "predictedVerdict": "changed",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "rearranged": 1
+      },
+      "predictedChanges": {
+        "rearranged": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        2,
+        2
+      ],
+      "predictedGiftCounts": [
+        2,
+        2
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": false,
+      "expectedAbstain": false,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "present",
+          "class": "blue",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99906546,
+          "beforeBbox": [
+            0.225,
+            0.7083333,
+            0.1375,
+            0.14166667
+          ],
+          "afterBbox": [
+            0.225,
+            0.71666664,
+            0.1375,
+            0.14166667
+          ],
+          "displacement": 0.00025574464
+        },
+        {
+          "status": "rearranged",
+          "class": "yellow",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.999567,
+          "beforeBbox": [
+            0.79375,
+            0.7083333,
+            0.125,
+            0.18333334
+          ],
+          "afterBbox": [
+            0.46875,
+            0.53333336,
+            0.2,
+            0.13333334
+          ],
+          "displacement": 0.35005966
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.99906546
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9997329
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.999545
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.999567
+        }
+      ]
+    },
+    {
+      "id": "heldout_11_rearranged",
+      "category": "rearranged",
+      "expectedVerdict": "changed",
+      "predictedVerdict": "changed",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "rearranged": 1
+      },
+      "predictedChanges": {
+        "rearranged": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        4,
+        4
+      ],
+      "predictedGiftCounts": [
+        4,
+        4
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": false,
+      "expectedAbstain": false,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "present",
+          "class": "red",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9991715,
+          "beforeBbox": [
+            0.20625,
+            0.71666664,
+            0.1625,
+            0.21666667
+          ],
+          "afterBbox": [
+            0.20625,
+            0.71666664,
+            0.1625,
+            0.21666667
+          ],
+          "displacement": 0.00010732198
+        },
+        {
+          "status": "present",
+          "class": "yellow",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9996452,
+          "beforeBbox": [
+            0.2375,
+            0.51666665,
+            0.20625,
+            0.15
+          ],
+          "afterBbox": [
+            0.2375,
+            0.51666665,
+            0.20625,
+            0.15
+          ],
+          "displacement": 0.00017166144
+        },
+        {
+          "status": "rearranged",
+          "class": "blue",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99915093,
+          "beforeBbox": [
+            0.4875,
+            0.78333336,
+            0.125,
+            0.16666667
+          ],
+          "afterBbox": [
+            0.5125,
+            0.56666666,
+            0.10625,
+            0.15
+          ],
+          "displacement": 0.22544815
+        },
+        {
+          "status": "present",
+          "class": "yellow",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9997078,
+          "beforeBbox": [
+            0.6875,
+            0.59166664,
+            0.15625,
+            0.19166666
+          ],
+          "afterBbox": [
+            0.6875,
+            0.59166664,
+            0.15625,
+            0.19166666
+          ],
+          "displacement": 0.0
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9991715
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9996452
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.99915093
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9997666
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.99937516
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9997509
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9992872
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9997078
+        }
+      ]
+    },
+    {
+      "id": "heldout_12_multi",
+      "category": "multi",
+      "expectedVerdict": "changed",
+      "predictedVerdict": "changed",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "removed": 1,
+        "added": 1
+      },
+      "predictedChanges": {
+        "added": 1,
+        "removed": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        3,
+        3
+      ],
+      "predictedGiftCounts": [
+        3,
+        3
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": false,
+      "expectedAbstain": false,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "added",
+          "class": "red",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99917525,
+          "beforeBbox": null,
+          "afterBbox": [
+            0.14375,
+            0.675,
+            0.10625,
+            0.125
+          ],
+          "displacement": null
+        },
+        {
+          "status": "removed",
+          "class": "blue",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99940175,
+          "beforeBbox": [
+            0.28125,
+            0.6166667,
+            0.18125,
+            0.18333334
+          ],
+          "afterBbox": null,
+          "displacement": null
+        },
+        {
+          "status": "present",
+          "class": "yellow",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9997307,
+          "beforeBbox": [
+            0.59375,
+            0.69166666,
+            0.19375,
+            0.14166667
+          ],
+          "afterBbox": [
+            0.59375,
+            0.69166666,
+            0.19375,
+            0.14166667
+          ],
+          "displacement": 0.0
+        },
+        {
+          "status": "present",
+          "class": "red",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99879414,
+          "beforeBbox": [
+            0.79375,
+            0.49166667,
+            0.13125,
+            0.125
+          ],
+          "afterBbox": [
+            0.79375,
+            0.49166667,
+            0.13125,
+            0.125
+          ],
+          "displacement": 4.8453443e-05
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.99940175
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9997307
+        },
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9993737
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.99917525
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.99973166
+        },
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.99879414
+        }
+      ]
+    },
+    {
+      "id": "heldout_13_multi",
+      "category": "multi",
+      "expectedVerdict": "changed",
+      "predictedVerdict": "changed",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "removed": 1,
+        "added": 1
+      },
+      "predictedChanges": {
+        "added": 1,
+        "removed": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        2,
+        2
+      ],
+      "predictedGiftCounts": [
+        2,
+        2
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": false,
+      "expectedAbstain": false,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "added",
+          "class": "purple",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9980655,
+          "beforeBbox": null,
+          "afterBbox": [
+            0.2625,
+            0.59166664,
+            0.15625,
+            0.13333334
+          ],
+          "displacement": null
+        },
+        {
+          "status": "removed",
+          "class": "blue",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.999573,
+          "beforeBbox": [
+            0.3125,
+            0.78333336,
+            0.2,
+            0.15
+          ],
+          "afterBbox": null,
+          "displacement": null
+        },
+        {
+          "status": "present",
+          "class": "blue",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99920887,
+          "beforeBbox": [
+            0.525,
+            0.5416667,
+            0.1875,
+            0.15
+          ],
+          "afterBbox": [
+            0.525,
+            0.5416667,
+            0.1875,
+            0.15833333
+          ],
+          "displacement": 0.00021105379
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.999573
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.99920887
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.9980655
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.99925095
+        }
+      ]
+    },
+    {
+      "id": "heldout_14_partially_obscured",
+      "category": "partially_obscured",
+      "expectedVerdict": "uncertain",
+      "predictedVerdict": "uncertain",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "partially_obscured": 1
+      },
+      "predictedChanges": {
+        "partially_obscured": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        2,
+        2
+      ],
+      "predictedGiftCounts": [
+        2,
+        2
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": true,
+      "expectedAbstain": true,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "present",
+          "class": "yellow",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9996219,
+          "beforeBbox": [
+            0.31875,
+            0.6666667,
+            0.20625,
+            0.15833333
+          ],
+          "afterBbox": [
+            0.31875,
+            0.6666667,
+            0.20625,
+            0.15833333
+          ],
+          "displacement": 0.00016230345
+        },
+        {
+          "status": "partially_obscured",
+          "class": "blue",
+          "uncertain": true,
+          "reason": "gift is partially obscured by an occluder",
+          "confidence": 0.9992706,
+          "beforeBbox": [
+            0.59375,
+            0.65,
+            0.11875,
+            0.20833333
+          ],
+          "afterBbox": [
+            0.59375,
+            0.65,
+            0.125,
+            0.108333334
+          ],
+          "displacement": 0.050924182
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9996219
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9995818
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.99974585
+        },
+        {
+          "class": "blue",
+          "partial": true,
+          "confidence": 0.9992706
+        }
+      ]
+    },
+    {
+      "id": "heldout_15_partially_obscured",
+      "category": "partially_obscured",
+      "expectedVerdict": "uncertain",
+      "predictedVerdict": "uncertain",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "partially_obscured": 1
+      },
+      "predictedChanges": {
+        "partially_obscured": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        3,
+        3
+      ],
+      "predictedGiftCounts": [
+        3,
+        3
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": true,
+      "expectedAbstain": true,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "present",
+          "class": "blue",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9991349,
+          "beforeBbox": [
+            0.34375,
+            0.5416667,
+            0.175,
+            0.14166667
+          ],
+          "afterBbox": [
+            0.34375,
+            0.55,
+            0.16875,
+            0.13333334
+          ],
+          "displacement": 0.00082848564
+        },
+        {
+          "status": "present",
+          "class": "purple",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99824476,
+          "beforeBbox": [
+            0.6375,
+            0.525,
+            0.125,
+            0.15
+          ],
+          "afterBbox": [
+            0.6375,
+            0.525,
+            0.125,
+            0.15
+          ],
+          "displacement": 0.0006337865
+        },
+        {
+          "status": "partially_obscured",
+          "class": "red",
+          "uncertain": true,
+          "reason": "gift is partially obscured by an occluder",
+          "confidence": 0.9979659,
+          "beforeBbox": [
+            0.8,
+            0.575,
+            0.11875,
+            0.16666667
+          ],
+          "afterBbox": [
+            0.8,
+            0.575,
+            0.11875,
+            0.09166667
+          ],
+          "displacement": 0.03844054
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9991349
+        },
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.99824476
+        },
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9991792
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.999383
+        },
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.99876314
+        },
+        {
+          "class": "red",
+          "partial": true,
+          "confidence": 0.9979659
+        }
+      ]
+    },
+    {
+      "id": "heldout_16_partially_obscured",
+      "category": "partially_obscured",
+      "expectedVerdict": "uncertain",
+      "predictedVerdict": "uncertain",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "partially_obscured": 1
+      },
+      "predictedChanges": {
+        "partially_obscured": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        2,
+        2
+      ],
+      "predictedGiftCounts": [
+        2,
+        2
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": true,
+      "expectedAbstain": true,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "partially_obscured",
+          "class": "purple",
+          "uncertain": true,
+          "reason": "gift is partially obscured by an occluder",
+          "confidence": 0.9983963,
+          "beforeBbox": [
+            0.18125,
+            0.7916667,
+            0.20625,
+            0.13333334
+          ],
+          "afterBbox": [
+            0.18125,
+            0.7916667,
+            0.20625,
+            0.06666667
+          ],
+          "displacement": 0.031499077
+        },
+        {
+          "status": "present",
+          "class": "red",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9992764,
+          "beforeBbox": [
+            0.81875,
+            0.6333333,
+            0.125,
+            0.14166667
+          ],
+          "afterBbox": [
+            0.81875,
+            0.6333333,
+            0.125,
+            0.14166667
+          ],
+          "displacement": 0.00016052186
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.9983963
+        },
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9992764
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "purple",
+          "partial": true,
+          "confidence": 0.9987972
+        },
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.99929166
+        }
+      ]
+    },
+    {
+      "id": "heldout_17_uncertain",
+      "category": "uncertain",
+      "expectedVerdict": "uncertain",
+      "predictedVerdict": "uncertain",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "uncertain": 1
+      },
+      "predictedChanges": {
+        "uncertain": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        3,
+        4
+      ],
+      "predictedGiftCounts": [
+        3,
+        4
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": true,
+      "expectedAbstain": true,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "present",
+          "class": "purple",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9982699,
+          "beforeBbox": [
+            0.19375,
+            0.69166666,
+            0.2,
+            0.21666667
+          ],
+          "afterBbox": [
+            0.19375,
+            0.69166666,
+            0.2,
+            0.21666667
+          ],
+          "displacement": 0.00043923326
+        },
+        {
+          "status": "present",
+          "class": "red",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9990321,
+          "beforeBbox": [
+            0.46875,
+            0.55,
+            0.15625,
+            0.13333334
+          ],
+          "afterBbox": [
+            0.46875,
+            0.55,
+            0.15625,
+            0.13333334
+          ],
+          "displacement": 0.00017442452
+        },
+        {
+          "status": "uncertain",
+          "class": "red",
+          "uncertain": true,
+          "reason": "gift appears where the earlier view was occluded (1.00); cannot confirm addition",
+          "confidence": 0.999356,
+          "beforeBbox": null,
+          "afterBbox": [
+            0.70625,
+            0.7583333,
+            0.2,
+            0.15833333
+          ],
+          "displacement": null
+        },
+        {
+          "status": "present",
+          "class": "red",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.99913263,
+          "beforeBbox": [
+            0.7625,
+            0.575,
+            0.16875,
+            0.11666667
+          ],
+          "afterBbox": [
+            0.7625,
+            0.575,
+            0.16875,
+            0.11666667
+          ],
+          "displacement": 0.00016754866
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.9982699
+        },
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.99928504
+        },
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.99913263
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.99866796
+        },
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9990321
+        },
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.999356
+        },
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9992526
+        }
+      ]
+    },
+    {
+      "id": "heldout_18_uncertain",
+      "category": "uncertain",
+      "expectedVerdict": "uncertain",
+      "predictedVerdict": "uncertain",
+      "verdictCorrect": true,
+      "expectedChanges": {
+        "uncertain": 1
+      },
+      "predictedChanges": {
+        "uncertain": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        2,
+        3
+      ],
+      "predictedGiftCounts": [
+        2,
+        3
+      ],
+      "giftCountsCorrect": true,
+      "visibilityCorrect": true,
+      "abstained": true,
+      "expectedAbstain": true,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "good"
+      ],
+      "qualityReasons": [
+        [],
+        []
+      ],
+      "comparisons": [
+        {
+          "status": "present",
+          "class": "yellow",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9997443,
+          "beforeBbox": [
+            0.08125,
+            0.73333335,
+            0.20625,
+            0.175
+          ],
+          "afterBbox": [
+            0.08125,
+            0.73333335,
+            0.20625,
+            0.175
+          ],
+          "displacement": 0.00014659764
+        },
+        {
+          "status": "uncertain",
+          "class": "blue",
+          "uncertain": true,
+          "reason": "gift appears where the earlier view was occluded (1.00); cannot confirm addition",
+          "confidence": 0.9989003,
+          "beforeBbox": null,
+          "afterBbox": [
+            0.3375,
+            0.7416667,
+            0.1375,
+            0.15833333
+          ],
+          "displacement": null
+        },
+        {
+          "status": "present",
+          "class": "yellow",
+          "uncertain": false,
+          "reason": null,
+          "confidence": 0.9996907,
+          "beforeBbox": [
+            0.5125,
+            0.73333335,
+            0.13125,
+            0.15
+          ],
+          "afterBbox": [
+            0.5125,
+            0.73333335,
+            0.13125,
+            0.15
+          ],
+          "displacement": 0.0
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.999745
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9996907
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9997443
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9989003
+        },
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.9997028
+        }
+      ]
+    },
+    {
+      "id": "heldout_19_insufficient_evidence",
+      "category": "insufficient_evidence",
+      "expectedVerdict": "insufficient_evidence",
+      "predictedVerdict": "insufficient_evidence",
+      "verdictCorrect": true,
+      "expectedChanges": {},
+      "predictedChanges": {
+        "insufficient_evidence": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        3,
+        3
+      ],
+      "predictedGiftCounts": [
+        3,
+        3
+      ],
+      "giftCountsCorrect": null,
+      "visibilityCorrect": null,
+      "abstained": true,
+      "expectedAbstain": true,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "insufficient_evidence"
+      ],
+      "qualityReasons": [
+        [],
+        [
+          "image_too_blurry"
+        ]
+      ],
+      "comparisons": [
+        {
+          "status": "insufficient_evidence",
+          "class": "view",
+          "uncertain": true,
+          "reason": "quality gate: image_too_blurry",
+          "confidence": 0.0,
+          "beforeBbox": null,
+          "afterBbox": null,
+          "displacement": null
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9991454
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.99961686
+        },
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.99904597
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9916695
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.99562854
+        },
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9921613
+        }
+      ]
+    },
+    {
+      "id": "heldout_20_insufficient_evidence",
+      "category": "insufficient_evidence",
+      "expectedVerdict": "insufficient_evidence",
+      "predictedVerdict": "insufficient_evidence",
+      "verdictCorrect": true,
+      "expectedChanges": {},
+      "predictedChanges": {
+        "insufficient_evidence": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        3,
+        3
+      ],
+      "predictedGiftCounts": [
+        3,
+        0
+      ],
+      "giftCountsCorrect": null,
+      "visibilityCorrect": null,
+      "abstained": true,
+      "expectedAbstain": true,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "absent",
+      "quality": [
+        "good",
+        "insufficient_evidence"
+      ],
+      "qualityReasons": [
+        [],
+        [
+          "image_too_dark",
+          "insufficient_contrast",
+          "image_too_blurry"
+        ]
+      ],
+      "comparisons": [
+        {
+          "status": "insufficient_evidence",
+          "class": "view",
+          "uncertain": true,
+          "reason": "quality gate: image_too_blurry,image_too_dark,insufficient_contrast",
+          "confidence": 0.0,
+          "beforeBbox": null,
+          "afterBbox": null,
+          "displacement": null
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9990327
+        },
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.99791574
+        },
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.9979836
+        }
+      ],
+      "afterGifts": []
+    },
+    {
+      "id": "heldout_21_insufficient_evidence",
+      "category": "insufficient_evidence",
+      "expectedVerdict": "insufficient_evidence",
+      "predictedVerdict": "insufficient_evidence",
+      "verdictCorrect": true,
+      "expectedChanges": {},
+      "predictedChanges": {
+        "insufficient_evidence": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        4,
+        4
+      ],
+      "predictedGiftCounts": [
+        4,
+        0
+      ],
+      "giftCountsCorrect": null,
+      "visibilityCorrect": null,
+      "abstained": true,
+      "expectedAbstain": true,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "absent",
+      "quality": [
+        "good",
+        "insufficient_evidence"
+      ],
+      "qualityReasons": [
+        [],
+        [
+          "image_too_dark",
+          "insufficient_contrast",
+          "image_too_blurry"
+        ]
+      ],
+      "comparisons": [
+        {
+          "status": "insufficient_evidence",
+          "class": "view",
+          "uncertain": true,
+          "reason": "quality gate: image_too_blurry,image_too_dark,insufficient_contrast",
+          "confidence": 0.0,
+          "beforeBbox": null,
+          "afterBbox": null,
+          "displacement": null
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "yellow",
+          "partial": false,
+          "confidence": 0.99975514
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.99946415
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.9992219
+        },
+        {
+          "class": "blue",
+          "partial": false,
+          "confidence": 0.99934816
+        }
+      ],
+      "afterGifts": []
+    },
+    {
+      "id": "heldout_22_insufficient_evidence",
+      "category": "insufficient_evidence",
+      "expectedVerdict": "insufficient_evidence",
+      "predictedVerdict": "insufficient_evidence",
+      "verdictCorrect": true,
+      "expectedChanges": {},
+      "predictedChanges": {
+        "insufficient_evidence": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        2,
+        2
+      ],
+      "predictedGiftCounts": [
+        2,
+        0
+      ],
+      "giftCountsCorrect": null,
+      "visibilityCorrect": null,
+      "abstained": true,
+      "expectedAbstain": true,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "absent",
+      "quality": [
+        "good",
+        "insufficient_evidence"
+      ],
+      "qualityReasons": [
+        [],
+        [
+          "image_too_dark",
+          "insufficient_contrast",
+          "image_too_blurry"
+        ]
+      ],
+      "comparisons": [
+        {
+          "status": "insufficient_evidence",
+          "class": "view",
+          "uncertain": true,
+          "reason": "quality gate: image_too_blurry,image_too_dark,insufficient_contrast",
+          "confidence": 0.0,
+          "beforeBbox": null,
+          "afterBbox": null,
+          "displacement": null
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.9981968
+        },
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9992012
+        }
+      ],
+      "afterGifts": []
+    },
+    {
+      "id": "heldout_23_insufficient_evidence",
+      "category": "insufficient_evidence",
+      "expectedVerdict": "insufficient_evidence",
+      "predictedVerdict": "insufficient_evidence",
+      "verdictCorrect": true,
+      "expectedChanges": {},
+      "predictedChanges": {
+        "insufficient_evidence": 1
+      },
+      "changesExact": true,
+      "expectedGiftCounts": [
+        2,
+        2
+      ],
+      "predictedGiftCounts": [
+        2,
+        2
+      ],
+      "giftCountsCorrect": null,
+      "visibilityCorrect": null,
+      "abstained": true,
+      "expectedAbstain": true,
+      "expectedBeforeVisibility": "present",
+      "predictedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "predictedAfterVisibility": "present",
+      "quality": [
+        "good",
+        "insufficient_evidence"
+      ],
+      "qualityReasons": [
+        [],
+        [
+          "image_too_blurry"
+        ]
+      ],
+      "comparisons": [
+        {
+          "status": "insufficient_evidence",
+          "class": "view",
+          "uncertain": true,
+          "reason": "quality gate: image_too_blurry",
+          "confidence": 0.0,
+          "beforeBbox": null,
+          "afterBbox": null,
+          "displacement": null
+        }
+      ],
+      "beforeGifts": [
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9989432
+        },
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.99860555
+        }
+      ],
+      "afterGifts": [
+        {
+          "class": "red",
+          "partial": false,
+          "confidence": 0.9886753
+        },
+        {
+          "class": "purple",
+          "partial": false,
+          "confidence": 0.9925537
+        }
+      ]
+    }
+  ]
+}

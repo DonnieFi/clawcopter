@@ -1,0 +1,20 @@
+{
+  "schema": "clawcopter.inspection-input.v1",
+  "inspection_id": "santa-flyby-2026-openshell-proof",
+  "approved_by": "operator",
+  "authorized_scope": "inspection-report-only",
+  "approved_views": [
+    {
+      "view_id": "tree-view-a",
+      "source": "approved-fixture",
+      "description": "First approved view of the Christmas tree for the Santa's Flyby inspection."
+    },
+    {
+      "view_id": "tree-view-b",
+      "source": "approved-fixture",
+      "description": "Second approved view of the Christmas tree for the Santa's Flyby inspection."
+    }
+  ],
+  "expected_present_count": null,
+  "note": "The expected present count is intentionally not supplied. Blind gift detection is a separate mission task."
+}

@@ -7,12 +7,12 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
-#include "nvs_flash.h"
 
 #include "commander.h"
 #include "platform.h"
 #include "system.h"
 
+#include "app_nvs.h"
 #include "clawcopter_sim.h"
 #include "openclaw_adapter.h"
 #include "wifi_manager.h"
@@ -23,15 +23,14 @@
 
 static const char *TAG = "clawcopter";
 
-static void init_nvs(void)
-{
-    esp_err_t ret = nvs_flash_init();
-    ESP_ERROR_CHECK(ret);
-}
-
 void app_main(void)
 {
-    init_nvs();
+    app_nvs_result_t nvs = app_nvs_init_non_destructive();
+    if (!nvs.usable) {
+        ESP_LOGW(TAG,
+                 "NVS unavailable (%s): continuing without persistence; saved pairing preserved",
+                 app_nvs_state_name(nvs.state));
+    }
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 
@@ -61,9 +60,13 @@ void app_main(void)
         ESP_LOGE(TAG, "Wi-Fi start failed: %s", esp_err_to_name(err));
     }
 
-    err = openclaw_adapter_start();
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "OpenClaw node start failed: %s", esp_err_to_name(err));
+    if (nvs.usable) {
+        err = openclaw_adapter_start();
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "OpenClaw node start failed: %s", esp_err_to_name(err));
+        }
+    } else {
+        ESP_LOGW(TAG, "OpenClaw node not started: persistent NVS unavailable");
     }
 
 #if CONFIG_CLAWCOPTER_SCREEN

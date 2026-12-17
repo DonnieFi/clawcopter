@@ -1,0 +1,62 @@
+{
+  "schema": "clawcopter.mission-map.v1",
+  "synthetic": true,
+  "anonymized": true,
+  "mapId": "synthetic-holly-house-v1",
+  "units": "cm",
+  "bounds": { "minX": 0, "minY": 0, "maxX": 1200, "maxY": 800 },
+  "rooms": [
+    {
+      "id": "dining-room",
+      "zone": "allowed",
+      "polygon": [
+        { "x": 50, "y": 400 },
+        { "x": 450, "y": 400 },
+        { "x": 450, "y": 750 },
+        { "x": 50, "y": 750 }
+      ]
+    },
+    {
+      "id": "living-room",
+      "zone": "allowed",
+      "polygon": [
+        { "x": 700, "y": 100 },
+        { "x": 1150, "y": 100 },
+        { "x": 1150, "y": 750 },
+        { "x": 700, "y": 750 }
+      ]
+    },
+    {
+      "id": "kitchen",
+      "zone": "restricted",
+      "polygon": [
+        { "x": 480, "y": 400 },
+        { "x": 680, "y": 400 },
+        { "x": 680, "y": 700 },
+        { "x": 480, "y": 700 }
+      ]
+    },
+    {
+      "id": "stairs",
+      "zone": "excluded",
+      "polygon": [
+        { "x": 480, "y": 100 },
+        { "x": 680, "y": 100 },
+        { "x": 680, "y": 300 },
+        { "x": 480, "y": 300 }
+      ]
+    }
+  ],
+  "launch": {
+    "id": "dining-room-table",
+    "roomId": "dining-room",
+    "x": 200,
+    "y": 550
+  },
+  "destination": {
+    "id": "living-room-bay-window-tree",
+    "roomId": "living-room",
+    "x": 1050,
+    "y": 420
+  }
+}

@@ -1,4 +1,4 @@
-# Offline package layout
+# Offline package layout and reproducibility
 
 This directory is one installable OpenClaw native plugin package containing both
 the read-only bridge backend and the native dashboard gallery widget.
@@ -9,12 +9,26 @@ the read-only bridge backend and the native dashboard gallery widget.
   - `type: "module"` (browser bundle ESM; backend stays `index.cjs` CommonJS)
   - `openclaw.extensions: ["./index.cjs"]`
   - `openclaw.controlUi: "./browser/index.mjs"` (browser source)
+  - `private: true`; no runtime npm dependencies are required by the backend,
+    opt-in adapter or tests. `devDependencies.esbuild` is pinned to `0.28.2` so
+    the Control UI bundle can be rebuilt with the installed OpenClaw tooling,
+    and `devDependencies.typescript` is pinned to `7.1.0-dev.20261028.1` for the
+    strict adapter check/build (`typecheck`, `build:adapter` scripts).
 - `openclaw.plugin.json`
-  - `id: "clawcopter"`
+  - `id: "clawcopter"`, `version: "0.1.0-dev.1"`
   - `contracts.tools: ["clawcopter"]`
   - `uiCapabilities: ["widget"]`
+  - `configSchema.required: ["deviceId"]`; optional opt-in `adapter`
+    (`javascript` default or `typescript`), `workerPath` and `workerTimeoutMs`
+    keep the JavaScript bridge default
   - `controlUi.entry` points at the immutable built asset
-- `dist/control-ui/<sha256>/index.js` — generated, minified browser bundle.
+    `dist/control-ui/6f66b0dfda15547fe9b2db1f72477cf351d1f39a3b3ba139b02af2913451235f/index.js`.
+- `dist/control-ui/<hash>/index.js` — generated, minified browser bundle.
+- `adapter/src/*.cts` — strict TypeScript opt-in adapter source; `tsconfig.json`
+  checks and builds it.
+- `dist/adapter/index.cjs` (+ `adapter.cjs`, `worker-client.cjs`) — committed
+  generated JS entrypoint loaded only when `pluginConfig.adapter ===
+  "typescript"`; the default JS path never requires it.
 
 ## Backend and widget matching
 
@@ -23,33 +37,85 @@ the read-only bridge backend and the native dashboard gallery widget.
 - Live endpoint: `clawcopter.telemetry` registered with `{ scope: "operator.read", profileAccess: "required" }`.
 - Browser bundle activates `host.ui.registerWidget({ id: "clawcopter-telemetry", ... })` and polls `host.request("clawcopter.telemetry", {})`.
 
-## Source sync
+`tests/package.test.cjs` and `tests/widget-parity.test.cjs` check that the
+manifest entry exists, names the widget/endpoint strings, and that
+`plugin/browser/*.mjs` matches `widget/src/*.js` with import extensions changed.
 
-`browser/*.mjs` is a straight copy of `widget/src/{control-ui,live,telemetry}.js`
-with import extensions adjusted for an `.mjs` browser entry. The `widget/` tree
-itself is read-only source and is not modified by packaging.
+## Source sync and current-tree verification
 
-## Build and verification
+`browser/*.mjs` is a copy of `widget/src/{control-ui,live,telemetry}.js` with
+import extensions adjusted for an `.mjs` browser entry. The current bundle was
+rebuilt from that synced source and is the only generation committed under
+`dist/control-ui/`.
 
-The Control UI bundle was produced with the installed OpenClaw 2026.12.15-beta.1
-`scripts/build-plugin-control-ui.mts` using the installed SDK's esbuild. The
-generated declaration was copied into the root manifest. The temporary local
-`node_modules/esbuild` link used only for offline verification was removed;
-no packages were installed.
+Verified in the current tree:
 
-Verified:
+- `openclaw plugins lint --root plugin --json` → `complete: true`,
+  `scannedPackages: 1`, `scannedFiles: 13`, `warnings: []`.
+- `openclaw plugins validate --root plugin --json` → `valid: true`,
+  `pluginId: "clawcopter"`, `errors: []`.
+- Backend/package checks in `tests/package.test.cjs` pass: manifest metadata,
+  tool/endpoint/service wiring, bundle strings, FPV instrument presence, source
+  parity, and browser bundle import.
+- `node --test tests/*.test.cjs` validates the bridge contract (see README).
+- `cd widget && node --test test/*.test.js` validates the widget source model.
+- `python3 -B docs/contract/validate.py` →
+  `OK: 6 valid payloads, 5 rejected invalid payloads, 7 RPC envelopes, 8 freshness cases`.
 
-- `openclaw plugins validate --root plugin --json` → `{ valid: true, pluginId: "clawcopter", errors: [] }`
-- `openclaw plugins lint --root plugin --json` → complete, 0 warnings
-- `node --test tests/*.test.cjs` → 37 passed
+## Exact reproducibility gaps (current tree)
 
-Gaps:
+1. **Clean rebuild requires installing devDependencies:** the plugin checkout
+   has no committed `node_modules`. A clean rebuild needs `npm install` (or an
+   equivalent esbuild `0.28.2` install) before running the installed OpenClaw
+   `2026.12.15-beta.1` `scripts/build-plugin-control-ui.mts` tooling.
+2. **Install/pack not exercised:** `openclaw plugins pack` / `npm pack` and a
+   clean consumer installation were not run (would write outside `plugin/`);
+   installability is verified only by metadata, lint, and offline bundle tests.
+3. **Hash directory meaning:** the directory name is the build tool's output id,
+   not the file's sha256 (computed sha256 differs). Reproducibility must be
+   checked by rebuilding and comparing the build tool output, not by hashing
+   `index.js`.
+4. **Adapter rebuild requires a TypeScript compiler:** `dist/adapter/*.cjs` is
+   committed and tests do not require `node_modules`, but a clean rebuild of
+   the opt-in adapter needs the pinned `typescript` devDependency (the installed
+   OpenClaw toolchain supplied the compiler for this tree). The Rust
+   `telemetry-worker` binary is not packaged in `plugin/`; it is built separately
+   from `mission/` and configured explicitly via `workerPath`.
 
-- `openclaw plugins validate` requires an esbuild package resolvable from this
-  package when `package.json.openclaw.controlUi` is present. The shipped package
-  includes prebuilt `dist/control-ui` assets, but a clean checkout without
-  esbuild installed cannot re-run the build/validate check unless esbuild is
-  installed as a dev dependency (not done here due to the no-install constraint).
-- `openclaw plugins pack` was not run to avoid writes outside `plugin/`; the
-  root manifest, package metadata, browser bundle and live endpoint wiring were
-  checked offline by `tests/package.test.cjs` and `plugins validate`.
+## Upgrade compatibility notes
+
+Verified by source/test inspection in this tree:
+
+- Firmware registers exactly the five v1 commands consumed by the plugin
+  (`device.info`, `device.status`, `wifi.status`, `clawcopter.diagnostics`,
+  `clawcopter.estimator`) and advertises no motion/motor command; the plugin
+  allowlist has exactly the same five commands.
+- Schema strings `clawcopter.diagnostics.v1` and `clawcopter.estimator.v1`
+  match the firmware builders, schemas, and fixtures.
+- Firmware pins ESP-IDF `v5.5.7` (CMake fatal version check and
+  `dependencies.lock`); managed components are locked in
+  `firmware/dependencies.lock` (cjson `1.7.19~2`, cmake_utilities `1.4.1`,
+  esp-now `2.5.4`, esp_websocket_client `1.8.0`, libsodium `1.0.22~1`).
+- `firmware/partitions.csv` defines two app slots (`ota_0`, `ota_1`, each
+  `0x1E0000`) plus `otadata` on 4 MiB flash.
+- The plugin enforces the v1 bridge obligations: 3000ms request deadline,
+  2000ms freshness TTL, 1000ms polling, no retry/replay, schema rejection with
+  `UNSUPPORTED_SCHEMA`, malformed payload rejection, and duplicate/late result
+  suppression. Simulation freshness is tracked from simulator counter
+  advancement separately from command receipt freshness, so repeated equal
+  samples leave simulated flight stale while board health can stay live.
+
+Not verified / unknown:
+
+- No firmware rebuild, flash, hardware serial test, or OTA/rollback test was
+  performed here; image sizes and slot margins are unverified.
+- Compatibility with older/newer firmware images was not exercised on a board or
+  simulator. v1 has no firmware-version/capability handshake beyond schema
+  strings; an unknown payload schema is rejected as `UNSUPPORTED_SCHEMA`, and
+  unknown fields inside a v1 schema are ignored.
+- The sibling checkouts `../esp-drone` and `../clawcopter-node` are referenced
+  by path in `firmware/CMakeLists.txt`; their git revisions are not pinned by a
+  submodule or lock in this repository, so a clean build depends on the correct
+  external checkouts and component cache/registry access.
+- Plugin compatibility with OpenClaw versions other than the installed
+  `2026.12.15-beta.1` API surface was not tested.

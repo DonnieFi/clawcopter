@@ -1,0 +1,8 @@
+{
+  "connected": true,
+  "rssi": -58,
+  "ip": "192.168.4",
+  "netmask": "255.255.255.0",
+  "gateway": "192.168.4.1",
+  "authMode": "unknown"
+}

@@ -50,7 +50,7 @@ empty `{}` params.
 ```json
 {
   "ok": false,
-  "error": { "code": "NODE_TIMEOUT", "message": "status failed: node command timed out after 5000ms" }
+  "error": { "code": "REQUEST_TIMEOUT", "message": "status failed: node command timed out after 3000ms" }
 }
 ```
 
@@ -60,13 +60,23 @@ empty `{}` params.
 | `UNSUPPORTED_COMMAND` | Internal allowlist rejection | Do not retry |
 | `INVALID_PARAMS` | Non-empty params rejected | Do not retry |
 | `CONFIGURATION_REQUIRED` | `pluginConfig.deviceId` missing/empty | Prompt operator to configure; no fallback |
-| `TRANSPORT_UNAVAILABLE` | Plugin runtime nodes API missing | Show bridge unavailable |
-| `NODE_ERROR` | Node offline/unauthorized/rejected | Mark data unavailable; no automatic replay |
-| `NODE_TIMEOUT` | Bounded timeout (default 5000ms) elapsed | Mark data stale/unavailable; no automatic replay |
+| `OFFLINE` | No ready link or plugin runtime nodes API missing | Show bridge unavailable; no queue/retry |
+| `NODE_ERROR` | Node unauthorized/rejected or unknown failure | Mark data unavailable; no automatic replay |
+| `REQUEST_TIMEOUT` | Bounded timeout (default 3000ms) elapsed | Mark data stale/unavailable; no automatic replay |
+| `MALFORMED_PAYLOAD` | `payloadJSON` invalid JSON/non-object or fails v1 schema | Reject payload; keep prior snapshot |
+| `UNSUPPORTED_SCHEMA` | Payload schema is not the required v1 schema | Reject payload; do not show as v1 |
+| `DUPLICATE_RESULT` | Duplicate/late completion for an already completed/expired id | Ignore; never replay |
 | `INVALID_RESPONSE` | Malformed/forged/mismatched node envelope | Reject payload |
+| `INVALID_PARAMS` | Firmware reported invalid params | Do not retry |
+| `UNSUPPORTED_COMMAND` | Firmware reported unsupported command | Do not retry |
+| `INTERNAL` | Firmware payload allocation/serialization failure | Mark data unavailable |
+| `INVALID_REQUEST` | Firmware rejected invocation (e.g. sessionKey) | Do not retry |
 
 Every request makes exactly one `api.runtime.nodes.invoke(...)` attempt. The
-bridge never queues offline commands, retries, or replays requests. A dashboard
+bridge never queues offline commands, retries, or replays requests. Payloads are
+validated against the v1 schema before use; a malformed or unsupported payload
+never replaces a retained snapshot. Requests use a 3000ms local deadline and
+late completions are ignored. A dashboard
 should treat all error results as final for that request; a new explicit tool
 call is required to read again.
 

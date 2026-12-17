@@ -1,0 +1,135 @@
+{
+  "split": "dev",
+  "pairs": [
+    {
+      "id": "dev_00_unchanged",
+      "category": "unchanged",
+      "seed": 100,
+      "before": "dev_00_unchanged_before.png",
+      "after": "dev_00_unchanged_after.png",
+      "expectedVerdict": "unchanged",
+      "expectedChanges": [],
+      "beforeVisibleGiftCount": 2,
+      "afterVisibleGiftCount": 2,
+      "expectedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present"
+    },
+    {
+      "id": "dev_01_absent",
+      "category": "absent",
+      "seed": 117,
+      "before": "dev_01_absent_before.png",
+      "after": "dev_01_absent_after.png",
+      "expectedVerdict": "unchanged",
+      "expectedChanges": [],
+      "beforeVisibleGiftCount": 0,
+      "afterVisibleGiftCount": 0,
+      "expectedBeforeVisibility": "absent",
+      "expectedAfterVisibility": "absent"
+    },
+    {
+      "id": "dev_02_added",
+      "category": "added",
+      "seed": 134,
+      "before": "dev_02_added_before.png",
+      "after": "dev_02_added_after.png",
+      "expectedVerdict": "changed",
+      "expectedChanges": [
+        {
+          "type": "added",
+          "class": "blue"
+        }
+      ],
+      "beforeVisibleGiftCount": 3,
+      "afterVisibleGiftCount": 4,
+      "expectedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present"
+    },
+    {
+      "id": "dev_03_removed",
+      "category": "removed",
+      "seed": 151,
+      "before": "dev_03_removed_before.png",
+      "after": "dev_03_removed_after.png",
+      "expectedVerdict": "changed",
+      "expectedChanges": [
+        {
+          "type": "removed",
+          "class": "yellow"
+        }
+      ],
+      "beforeVisibleGiftCount": 4,
+      "afterVisibleGiftCount": 3,
+      "expectedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present"
+    },
+    {
+      "id": "dev_04_rearranged",
+      "category": "rearranged",
+      "seed": 168,
+      "before": "dev_04_rearranged_before.png",
+      "after": "dev_04_rearranged_after.png",
+      "expectedVerdict": "changed",
+      "expectedChanges": [
+        {
+          "type": "rearranged",
+          "class": "blue"
+        }
+      ],
+      "beforeVisibleGiftCount": 4,
+      "afterVisibleGiftCount": 4,
+      "expectedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present"
+    },
+    {
+      "id": "dev_05_partially_obscured",
+      "category": "partially_obscured",
+      "seed": 185,
+      "before": "dev_05_partially_obscured_before.png",
+      "after": "dev_05_partially_obscured_after.png",
+      "expectedVerdict": "uncertain",
+      "expectedChanges": [
+        {
+          "type": "partially_obscured",
+          "class": "blue"
+        }
+      ],
+      "beforeVisibleGiftCount": 2,
+      "afterVisibleGiftCount": 2,
+      "expectedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present"
+    },
+    {
+      "id": "dev_06_uncertain",
+      "category": "uncertain",
+      "seed": 202,
+      "before": "dev_06_uncertain_before.png",
+      "after": "dev_06_uncertain_after.png",
+      "expectedVerdict": "uncertain",
+      "expectedChanges": [
+        {
+          "type": "uncertain",
+          "class": "purple"
+        }
+      ],
+      "beforeVisibleGiftCount": 2,
+      "afterVisibleGiftCount": 3,
+      "expectedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present"
+    },
+    {
+      "id": "dev_07_insufficient_evidence",
+      "category": "insufficient_evidence",
+      "seed": 219,
+      "before": "dev_07_insufficient_evidence_before.png",
+      "after": "dev_07_insufficient_evidence_after.png",
+      "expectedVerdict": "insufficient_evidence",
+      "expectedChanges": [],
+      "beforeVisibleGiftCount": 4,
+      "afterVisibleGiftCount": 4,
+      "expectedBeforeVisibility": "present",
+      "expectedAfterVisibility": "present",
+      "degradation": "blur"
+    }
+  ]
+}

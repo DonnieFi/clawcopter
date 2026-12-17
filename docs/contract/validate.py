@@ -91,9 +91,10 @@ def expect_listed_files(manifest: dict) -> None:
     for entry in manifest["rpc"]:
         listed.add(FIXTURES / entry["path"])
     listed.add(FIXTURES / manifest["freshnessVectors"])
+    listed.add(FIXTURES / manifest["invocationVectors"])
 
     actual = set()
-    for subdir in ("payloads", "invalid", "rpc", "freshness"):
+    for subdir in ("payloads", "invalid", "rpc", "freshness", "invocation"):
         directory = FIXTURES / subdir
         if not directory.is_dir():
             fail(f"missing fixture directory {subdir}")
@@ -199,6 +200,76 @@ def validate_freshness(manifest: dict) -> int:
     return len(document["cases"])
 
 
+def evaluate_invocation(case: dict, timeout_ms: int, supported: set) -> dict:
+    submitted = case["submittedAtMs"]
+    deadline = submitted + timeout_ms
+    outcome = None
+    applied = 0
+    duplicates = 0
+    late = 0
+    previous_at = submitted
+    for result in case["results"]:
+        at_ms = result["atMs"]
+        if at_ms < previous_at:
+            fail(
+                f"invocation case {case['name']!r}: results must be "
+                "ordered and not precede submission"
+            )
+        previous_at = at_ms
+        if at_ms > deadline:
+            late += 1
+            continue
+        if outcome is not None:
+            duplicates += 1
+            continue
+        if result["schema"] not in supported:
+            outcome = "UNSUPPORTED_SCHEMA"
+        else:
+            outcome = "OK"
+            applied += 1
+    if outcome is None:
+        if case["evaluatedAtMs"] < deadline:
+            fail(
+                f"invocation case {case['name']!r}: evaluated before deadline "
+                "with no completion"
+            )
+        outcome = "REQUEST_TIMEOUT"
+    return {
+        "outcome": outcome,
+        "appliedResults": applied,
+        "duplicateResultsIgnored": duplicates,
+        "lateResultsIgnored": late,
+    }
+
+
+def validate_invocation(manifest: dict) -> int:
+    relative = manifest["invocationVectors"]
+    document = load_json(FIXTURES / relative)
+    errors = validation_errors(document, "invocation-vectors.schema.json")
+    if errors:
+        fail(f"{relative} invalid: {format_errors(errors)}")
+
+    names = set()
+    timeout_ms = document["requestTimeoutMs"]
+    supported = set(document["supportedSchemas"])
+    for case in document["cases"]:
+        name = case["name"]
+        if name in names:
+            fail(f"{relative}: duplicate case name {name!r}")
+        names.add(name)
+        if case["evaluatedAtMs"] < case["submittedAtMs"]:
+            fail(
+                f"{relative} case {name!r}: evaluatedAtMs precedes submission"
+            )
+        actual = evaluate_invocation(case, timeout_ms, supported)
+        expected = case["expected"]
+        if actual != expected:
+            fail(
+                f"{relative} case {name!r}: expected {expected}, got {actual}"
+            )
+    return len(document["cases"])
+
+
 def main() -> int:
     manifest = load_json(MANIFEST)
     if manifest.get("schema") != "clawcopter.contract-fixtures.v1":
@@ -209,10 +280,12 @@ def main() -> int:
     invalid = validate_invalid_payloads(manifest)
     rpc = validate_rpc(manifest)
     freshness = validate_freshness(manifest)
+    invocation = validate_invocation(manifest)
 
     print(
         f"OK: {payloads} valid payloads, {invalid} rejected invalid payloads, "
-        f"{rpc} RPC envelopes, {freshness} freshness cases"
+        f"{rpc} RPC envelopes, {freshness} freshness cases, "
+        f"{invocation} invocation cases"
     )
     return 0
 

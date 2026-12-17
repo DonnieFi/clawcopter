@@ -45,6 +45,20 @@ the v1 shapes in `docs/contract/telemetry-v1.md` before display:
   textually separate: **BOARD DIAGNOSTICS — REAL** vs
   **SIMULATED FLIGHT — SYNTHETIC**.
 
+The widget also renders:
+
+- **Connection health** (`CONNECTION HEALTH — LIVE LINK`) with gateway poll
+  status, board link, Wi-Fi connectivity, RSSI, gateway reachability/auth, and
+  the last failure reason. Fixture mode labels this strip
+  `CONNECTION HEALTH — SYNTHETIC FIXTURE`.
+- **Flight instruments** (`FLIGHT INSTRUMENTS — SIMULATED`) for altitude,
+  compass heading (yaw normalized to 000–359°), and roll/pitch attitude.
+  Values are driven by the same validated synthetic estimator snapshot as the
+  quadcopter graphic and freeze or clear with its state.
+- **Reserved camera viewport** (`CAMERA VIEWPORT — RESERVED`) marked
+  `NO FEED`. It is a labelled placeholder for future footage only: no video,
+  image, canvas, replay, or synthesized feed is embedded or played.
+
 ### Explicit fixture prop
 
 Fixtures are entered only when the widget receives a `fixture` prop, for example:
@@ -65,10 +79,15 @@ Invalid fixture names fall back to `fresh-hover` within fixture mode only.
   marks the data offline/frozen and does **not** retry that invocation; late
   completions are ignored.
 - Freshness window: **2000 ms inclusive**. A source received at `t` is fresh at
-  `t + 2000` and stale at `t + 2001`.
+  `t + 2000` and stale at `t + 2001`. Simulated-flight freshness is measured
+  from the last `samples` counter advancement instead of receipt time, so a
+  repeated equal sample leaves the simulation stale while board health can stay
+  live. Simulator progress or a confirmed reboot (diagnostics uptime regression)
+  refreshes it.
 - Link loss or request failure marks data **offline immediately** and forces
   retained snapshots stale. Reconnect alone never makes old data fresh; only a
-  new valid completion for that source starts a new freshness window.
+  new valid completion for that source starts a new receipt freshness window,
+  and simulated flight also requires counter progress or a confirmed reboot.
 - Malformed or unsupported payloads are rejected and do not replace the last
   valid snapshot. A request returning only `null` payloads updates nothing;
   retained readings age toward stale.
@@ -85,6 +104,23 @@ estimator is not marked not-ready, and the phase is not `ground`. Animations sto
 when data is stale, offline, unavailable, or when `prefers-reduced-motion` is set.
 The graphic has an accessible `aria-label` and is always labeled as simulated —
 it is not a real airframe view.
+
+## Flight instruments and FPV layout
+
+The three instruments sit on dark, grid-lined HUD surfaces with monospace
+numeric readouts in an FPV-style visual identity:
+
+- **Altitude** — numeric metres plus a vertical tape marker scaled over the
+  estimator's 0–1.2 m range.
+- **Heading** — normalized compass heading plus a cardinal strip marker.
+- **Attitude** — signed roll/pitch readout plus an artificial-horizon line
+  that rotates and offsets with the simulated orientation.
+
+The camera placeholder uses the same HUD frame. The hero, diagnostic groups,
+instrument grid, and connection strip use responsive grids that collapse to a
+single column on narrow dashboard columns. Instruments remain labelled
+`SYNTHETIC` in live mode and `FIXTURE · SYNTHETIC` in fixture mode; they are
+never presented as measured airframe flight.
 
 ## Exact host API used
 
@@ -118,7 +154,8 @@ never calls it in fixture mode.
   per-source freshness, live view model.
 - `src/telemetry.js` — explicit fixture scenarios and fixture view model.
 - `test/control-ui.test.js` — mount/lifecycle, live default, failure, reconnect,
-  explicit fixture isolation, no-overlap polling, graphic attributes.
+  explicit fixture isolation, no-overlap polling, graphic attributes, flight
+  instruments, connection health, reserved camera viewport.
 - `test/live.test.js` — schema validation, 2000/2001 ms freshness boundary,
   offline/reconnect rules, malformed payload handling, timeout wrapper.
 - `test/telemetry.test.js` — fixture labeling and states.
