@@ -22,7 +22,7 @@ the read-only bridge backend and the native dashboard gallery widget.
     (`javascript` default or `typescript`), `workerPath` and `workerTimeoutMs`
     keep the JavaScript bridge default
   - `controlUi.entry` points at the immutable built asset
-    `dist/control-ui/78f805346aee7059692154516822a6606de9e6e61d415102871289047573572b/index.js`.
+    `dist/control-ui/7e5e5f74b61967f0d9be9ade2e7a6ea4aa88fd1de803bb10f53454b23c80ac62/index.js`.
 - `dist/control-ui/<hash>/index.js` — generated, minified browser bundle.
 - `adapter/src/*.cts` — strict TypeScript opt-in adapter source; `tsconfig.json`
   checks and builds it.
@@ -43,7 +43,7 @@ manifest entry exists, names the widget/endpoint strings, and that
 
 ## Source sync and current-tree verification
 
-`browser/*.mjs` is a copy of `widget/src/{control-ui,live,telemetry,inspection}.js` with
+`browser/*.mjs` is a copy of `widget/src/{control-ui,live,telemetry,inspection,inspection-fixtures}.js` with
 import extensions adjusted for an `.mjs` browser entry. The current bundle was
 rebuilt from that synced source and is the only generation committed under
 `dist/control-ui/`.
@@ -51,7 +51,7 @@ rebuilt from that synced source and is the only generation committed under
 Verified in the current tree:
 
 - `openclaw plugins lint --root plugin --json` → `complete: true`,
-  `scannedPackages: 1`, `scannedFiles: 13`, `warnings: []`.
+  `scannedPackages: 1`, `scannedFiles: 20`, `warnings: []`.
 - `openclaw plugins validate --root plugin --json` → `valid: true`,
   `pluginId: "clawcopter"`, `errors: []`.
 - Backend/package checks in `tests/package.test.cjs` pass: manifest metadata,
@@ -61,6 +61,11 @@ Verified in the current tree:
 - `cd widget && node --test test/*.test.js` validates the widget source model.
 - `python3 -B docs/contract/validate.py` →
   `OK: 6 valid payloads, 5 rejected invalid payloads, 7 RPC envelopes, 8 freshness cases`.
+- The Control UI bundle was rebuilt twice from the synced browser source; both
+  builds produced the same generation directory
+  `dist/control-ui/7e5e5f74b61967f0d9be9ade2e7a6ea4aa88fd1de803bb10f53454b23c80ac62/`
+  and identical `index.js` bytes. The older generation directory was retired;
+  only the manifest-referenced generation remains.
 
 ## Exact reproducibility gaps (current tree)
 

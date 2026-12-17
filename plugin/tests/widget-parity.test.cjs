@@ -72,6 +72,10 @@ test('manifest entry names the current immutable bundle containing the synced wi
   assert.match(bundle, /NO FEED/);
   assert.match(bundle, /sampleAdvancedAt/);
   assert.match(bundle, /simulationInvalidated/);
+  assert.match(bundle, /HOST ROUTE POLICY/);
+  assert.match(bundle, /OPENSHELL FILESYSTEM POLICY/);
+  assert.match(bundle, /INSPECTION RECORD/);
+  assert.match(bundle, /SYNTHETIC FIXTURE/);
 });
 
 test('dist/control-ui contains only the manifest-referenced immutable generation', () => {
