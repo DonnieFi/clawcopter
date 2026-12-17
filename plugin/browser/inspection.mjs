@@ -5,6 +5,7 @@
 // separately supplied verification envelope on an authorized integration path.
 
 export const INSPECTION_SCHEMA = "clawcopter.inspection.v1";
+export const INSPECTION_EVIDENCE_SCHEMA = "clawcopter.inspection-evidence.v1";
 
 export const INSPECTION_PROVENANCE = Object.freeze({
   HOST_VERIFIED: "host-verified",
@@ -1041,6 +1042,14 @@ function parseHostVerification(record, options, issues, view) {
   const expectedRoute = view.route.digest;
   const expectedObservations = normalizeDigest(record.approvedObservationsSha256);
   const errors = [];
+  if (verification.inspector === "standalone-openshell-workload" &&
+      (!expectedManifest || verification.dedicatedOpenClaw !== false ||
+       verification.photographicRecognition !== false || record.photographicRecognition !== false ||
+       record.evidenceScope !== "openshell-enforced-synthetic" ||
+       verification.executionMode !== "openshell-captured" ||
+       verification.denialErrno === undefined)) {
+    errors.push("standalone capture scope or integrity mismatch");
+  }
   if (!verificationOk) errors.push("verification is not ok");
   if (!runId) errors.push("run id is missing");
   else if (runId !== (view.inspectionId ?? record.runId.trim())) {
@@ -1108,6 +1117,79 @@ function parseHostVerification(record, options, issues, view) {
   return result;
 }
 
+function resolveInspectionInput(record, options) {
+  if (!isRecord(record) || record.schema === INSPECTION_SCHEMA) {
+    return { record, options };
+  }
+  if (record.schema !== INSPECTION_EVIDENCE_SCHEMA) {
+    return { record: undefined, options };
+  }
+
+  const handoff = record.widgetHandoff;
+  if (!isRecord(handoff)) {
+    return {
+      invalidDetail: "Inspection evidence record has no widget handoff. Missing handoff evidence is not a pass.",
+    };
+  }
+  const wrapperId = isNonEmptyString(record.inspectionId) ? record.inspectionId.trim() : null;
+  const handoffId = isNonEmptyString(handoff.runId) ? handoff.runId.trim() : null;
+  if (!wrapperId || !handoffId || wrapperId !== handoffId) {
+    return {
+      invalidDetail: "Inspection widget handoff does not match the evidence inspection id.",
+    };
+  }
+
+  const mode = typeof record.executionMode === "string" ? record.executionMode : null;
+  const provenance = typeof record.provenance === "string" ? record.provenance : null;
+  const kind = typeof record.evidenceKind === "string" ? record.evidenceKind : null;
+  const observationClass =
+    typeof record.observationClass === "string" ? record.observationClass : null;
+  const imported =
+    provenance === "imported" || mode === "imported-replay" || kind === "imported";
+  const offline = mode === "offline-synthetic";
+  const fixture = kind === "fixture";
+  const syntheticObservation =
+    observationClass === "synthetic-development" || observationClass === "synthetic-fixture";
+  const handoffFixture =
+    handoff.evidenceKind === "fixture" || handoff.evidenceScope === "synthetic-fixture";
+  const handoffPhoto =
+    handoff.evidenceScope === "recorded-photo" ||
+    handoff.observationClass === "recorded-photo" ||
+    handoff.photographicRecognition === true;
+
+  if ((fixture || offline) && (handoff.evidenceKind === "captured" || handoffPhoto)) {
+    return {
+      invalidDetail:
+        "Fixture or offline evidence cannot carry a captured or photographic widget handoff.",
+    };
+  }
+  if ((fixture || offline) && !handoffFixture) {
+    return {
+      invalidDetail: "Fixture or offline evidence widget handoff is not labelled as synthetic.",
+    };
+  }
+  if (syntheticObservation && handoffPhoto) {
+    return {
+      invalidDetail:
+        "Synthetic observations cannot be handed off as photographic recognition.",
+    };
+  }
+
+  const resolvedOptions = { ...options };
+  if (imported) {
+    resolvedOptions.provenance =
+      options?.provenance === INSPECTION_PROVENANCE.REPLAY
+        ? INSPECTION_PROVENANCE.REPLAY
+        : INSPECTION_PROVENANCE.IMPORTED;
+  } else if (options?.provenance === INSPECTION_PROVENANCE.HOST_VERIFIED &&
+      (mode !== "openshell-captured" || kind !== "captured" || provenance !== "host-captured" ||
+       record.hostVerified !== true || record.trustedExecution !== true || !syntheticObservation ||
+       handoff.evidenceKind !== "captured" || record.dedicatedOpenClaw === true)) {
+    resolvedOptions.provenance = INSPECTION_PROVENANCE.HOST_SUPPLIED;
+  }
+  return { record: handoff, options: resolvedOptions };
+}
+
 export function summarizeInspection(record, options = {}) {
   const now = Number.isFinite(options.now) ? options.now : Date.now();
   const unavailable = {
@@ -1145,6 +1227,16 @@ export function summarizeInspection(record, options = {}) {
     issues: [],
   };
 
+  const resolved = resolveInspectionInput(record, options);
+  if (resolved.invalidDetail) {
+    return {
+      ...unavailable,
+      detail: resolved.invalidDetail,
+      issues: [resolved.invalidDetail],
+    };
+  }
+  record = resolved.record;
+  options = resolved.options;
   if (!isRecord(record) || record.schema !== INSPECTION_SCHEMA) return unavailable;
   if (!isNonEmptyString(record.runId)) {
     return {

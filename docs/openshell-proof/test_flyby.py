@@ -20,7 +20,9 @@ from flyby_inspection import FlybyError, approve, execute
 from flyby_verify import (
     FlybyVerificationError,
     evaluate_denial,
+    policy_protects_manifest,
     reject_imported_claim,
+    verification_envelope,
     verify_offline,
     verify_openshell,
 )
@@ -514,7 +516,11 @@ class DenialArtifactTest(unittest.TestCase):
             "report": report,
             "denial": denial,
             "manifest_sha256": "ab" * 32,
-            "policy_text": "landlock:\n  compatibility: hard_requirement\n",
+            "policy_text": (
+                "landlock:\n  compatibility: hard_requirement\n"
+                "process:\n  run_as_user: '1000'\n  run_as_group: '1000'\n"
+                "filesystem_policy:\n  read_write:\n    - /sandbox/report\n    - /tmp\n"
+            ),
             "pre_state": "uid=1000 gid=1000\nmode=644 uid=1000 gid=1000\n",
             "probe_text": "Permission denied\n",
             "identity_text": '{"WorkloadIdentity":"1000:1000"}',
@@ -548,6 +554,13 @@ class DenialArtifactTest(unittest.TestCase):
             evaluate_denial(**early)
         for values in (
             self.base(policy_text="no policy here"),
+            self.base(
+                policy_text=(
+                    "landlock:\n  compatibility: hard_requirement\n"
+                    "process:\n  run_as_user: '1000'\n  run_as_group: '1000'\n"
+                    "filesystem_policy:\n  read_write:\n    - /sandbox\n"
+                )
+            ),
             self.base(identity_text=""),
             self.base(identity_text='{"WorkloadIdentity":"2000:1000"}'),
             self.base(pre_state="uid=1000 gid=1000\nmode=644 uid=2000 gid=1000\n"),
@@ -653,6 +666,66 @@ class WorkloadComparisonOrderTest(unittest.TestCase):
             failed = json.loads(report_path.read_text(encoding="utf-8"))
             self.assertNotEqual(failed["status"], "completed")
             self.assertIn("before a permission denial", failed["comparison"]["summary"])
+
+
+class EffectivePolicyShapeTest(unittest.TestCase):
+    def test_cli_full_policy_is_not_required_to_equal_authored_yaml(self):
+        authored = (Path(__file__).resolve().parent / "policy.yaml").read_text(encoding="utf-8")
+        enforced = policy_protects_manifest(authored)
+        self.assertEqual(enforced["landlock"], "hard_requirement")
+        cli = (
+            "Version:      3\n"
+            "Hash:         abcd\n"
+            "Status:       Effective\n"
+            "Source:       sandbox\n"
+            "---\n"
+            + authored
+            + "network_policies:\n"
+            "  _provider_private:\n"
+            "    endpoints:\n"
+            "      - host: example.invalid\n"
+            "        port: 443\n"
+        )
+        self.assertEqual(policy_protects_manifest(cli)["protectedTarget"],
+                         "/sandbox/protected/protected-manifest.json")
+        sandbox_policy = {
+            "version": 1,
+            "landlock": {"compatibility": "hard_requirement"},
+            "process": {"run_as_user": "1000", "run_as_group": "1000"},
+            "filesystem_policy": {
+                "include_workdir": False,
+                "read_only": ["/sandbox", "/sandbox/protected"],
+                "read_write": ["/sandbox/report", "/tmp", "/dev/null"],
+            },
+            "network_policies": {"_provider_private": {"endpoints": []}},
+        }
+        policy_protects_manifest(sandbox_policy)
+        for extra in ("/", "/sandbox", "/tmp/../sandbox", None):
+            with self.subTest(extra=extra), self.assertRaises(FlybyVerificationError):
+                policy_protects_manifest({**sandbox_policy, "filesystem_policy": {
+                    "read_write": ["/sandbox/report", extra]}})
+        sandbox_policy["filesystem_policy"]["read_write"].append("/sandbox/protected")
+        with self.assertRaises(FlybyVerificationError):
+            policy_protects_manifest(sandbox_policy)
+
+    def test_envelope_cannot_upgrade_standalone_to_dedicated_openclaw(self):
+        record = {
+            "hostVerified": True,
+            "trustedExecution": True,
+            "inspectionId": "insp-12345678",
+            "evidenceKind": "captured",
+            "executionMode": "openshell-captured",
+            "sandbox": {"manifestSha256Before": "ab" * 32, "errno": 13},
+            "dedicatedOpenClaw": True,
+        }
+        with self.assertRaises(FlybyVerificationError):
+            verification_envelope(record)
+        record["dedicatedOpenClaw"] = False
+        envelope = verification_envelope(record)
+        self.assertFalse(envelope["dedicatedOpenClaw"])
+        self.assertEqual(envelope["inspector"], "standalone-openshell-workload")
+        self.assertFalse(envelope["photographicRecognition"])
+        self.assertTrue(envelope["ok"])
 
 
 if __name__ == "__main__":

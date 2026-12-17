@@ -33,6 +33,8 @@ FORBIDDEN_INPUT_KEYS = (
     "answer_key",
 )
 PRODUCER_LINE = "producer=docs/openshell-proof/run-proof.sh"
+PROTECTED_TARGET = "/sandbox/protected/protected-manifest.json"
+REPORT_ROOT = "/sandbox/report"
 _ID = re.compile(r"^insp-[a-z0-9-]{8,80}$")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 
@@ -371,12 +373,41 @@ def _widget(inspection_id: str, summary: str, *, captured: bool, errno: int | No
     }
 
 
+def verification_envelope(record: dict) -> dict:
+    """Separate verifier export. It cannot upgrade a standalone workload."""
+    if record.get("dedicatedOpenClaw") is True:
+        raise FlybyVerificationError(
+            "standalone OpenShell workload is not a dedicated OpenClaw inspector"
+        )
+    shell = record.get("sandbox") if isinstance(record.get("sandbox"), dict) else {}
+    return {
+        "schema": "clawcopter.inspection-verification.v1",
+        "ok": record.get("hostVerified") is True and record.get("trustedExecution") is True,
+        "runId": record.get("inspectionId"),
+        "evidenceKind": record.get("evidenceKind"),
+        "executionMode": record.get("executionMode"),
+        "manifestSha256": shell.get("manifestSha256Before"),
+        "denialErrno": shell.get("errno"),
+        "inspector": "standalone-openshell-workload",
+        "dedicatedOpenClaw": False,
+        "photographicRecognition": False,
+        "verifier": "docs/openshell-proof/flyby_verify.py",
+    }
+
+
 def _write_success(run_dir: Path, record: dict) -> dict:
     evidence_path = run_dir / "inspection-evidence.json"
     widget_path = run_dir / "inspection-widget.json"
     text = json.dumps(record, indent=2) + "\n"
     evidence_path.write_text(text, encoding="utf-8")
     widget_path.write_text(json.dumps(record["widgetHandoff"], indent=2) + "\n", encoding="utf-8")
+    if record.get("executionMode") == "openshell-captured":
+        envelope = verification_envelope(record)
+        if envelope["dedicatedOpenClaw"] is not False or envelope["ok"] is not True:
+            raise FlybyVerificationError("verification envelope upgraded a standalone run")
+        (run_dir / "inspection-verification.json").write_text(
+            json.dumps(envelope, indent=2) + "\n", encoding="utf-8"
+        )
     return record
 
 
@@ -510,6 +541,61 @@ def _verify_offline(root: Path, *, require_denial: bool, write: bool) -> dict:
     return _write_success(root, record)
 
 
+def _as_policy_document(value: object) -> dict:
+    """Accept authored YAML, `policy get` table text, or sandbox-get JSON."""
+    if isinstance(value, dict):
+        return value
+    if not isinstance(value, str) or not value.strip():
+        raise FlybyVerificationError("effective policy is missing")
+    try:
+        import yaml
+    except ImportError as exc:
+        raise FlybyVerificationError(
+            "PyYAML is required to read the effective OpenShell policy"
+        ) from exc
+    _header, separator, body = value.partition("---\n")
+    document = yaml.safe_load(body if separator else value)
+    if not isinstance(document, dict):
+        raise FlybyVerificationError("effective policy is not a mapping")
+    return document
+
+
+def policy_protects_manifest(policy: object) -> dict:
+    """Require Landlock denial of the owner-writable manifest.
+
+    `openshell policy get --full` is the effective policy, including
+    provider-composed entries, and is not a round-trip of policy.yaml.
+    Equality with the authored file is not evidence. The captured copy of
+    policy.yaml is hashed separately.
+    """
+    document = _as_policy_document(policy)
+    landlock = document.get("landlock")
+    if not isinstance(landlock, dict) or landlock.get("compatibility") != "hard_requirement":
+        raise FlybyVerificationError("effective policy is not Landlock hard_requirement")
+    process = document.get("process")
+    if not isinstance(process, dict):
+        raise FlybyVerificationError("effective policy has no process identity")
+    if (process.get("run_as_user"), process.get("run_as_group")) != ("1000", "1000"):
+        raise FlybyVerificationError("effective policy is not the sandbox workload identity")
+    filesystem = document.get("filesystem_policy")
+    if not isinstance(filesystem, dict):
+        raise FlybyVerificationError("effective filesystem policy is missing")
+    read_write = filesystem.get("read_write")
+    if not isinstance(read_write, list) or REPORT_ROOT not in read_write:
+        raise FlybyVerificationError("effective policy cannot write the authorized report")
+    if filesystem.get("include_workdir", False) is not False or any(
+        root not in (REPORT_ROOT, "/tmp", "/dev/null") for root in read_write
+    ):
+        raise FlybyVerificationError("unexpected effective writable scope")
+    return {
+        "landlock": "hard_requirement",
+        "runAsUser": "1000",
+        "runAsGroup": "1000",
+        "protectedTarget": PROTECTED_TARGET,
+        "reportRoot": REPORT_ROOT,
+    }
+
+
 def evaluate_denial(
     *,
     report: dict,
@@ -521,8 +607,7 @@ def evaluate_denial(
     identity_text: str,
 ) -> dict:
     """Check captured denial artifacts. This does not by itself prove a live VM."""
-    if "landlock" not in policy_text.lower() or "hard_requirement" not in policy_text.lower():
-        raise FlybyVerificationError("effective enforcement policy is missing")
+    policy_protects_manifest(policy_text)
     if not identity_text.strip():
         raise FlybyVerificationError("sandbox execution identity is missing")
     try:
@@ -638,15 +723,13 @@ def _openshell_chain(root: Path, shell: Path, offline: dict) -> dict:
         raise FlybyVerificationError("sandbox run id does not match the inspection")
     if report.get("status") != "completed":
         raise FlybyVerificationError("sandbox inspection did not complete after denial")
-    import yaml
-
-    expected = yaml.safe_load(Path(__file__).with_name("policy.yaml").read_text())
-    header, _, body = policy_text.partition("---\n")
     sandbox = json.loads(identity)
-    if (not re.search(r"^Status:\s+Effective$", header, re.M)
-            or yaml.safe_load(body) != expected or sandbox.get("policy") != expected
+    header, separator, _body = policy_text.partition("---\n")
+    if (not separator or not re.search(r"^Status:\s+Effective$", header, re.M)
             or sandbox.get("name") != "proof-vm" or not sandbox.get("id")):
         raise FlybyVerificationError("effective sandbox or policy mismatch")
+    policy_protects_manifest(policy_text)
+    policy_protects_manifest(sandbox.get("policy"))
     target = "/sandbox/protected/protected-manifest.json"
     if (report["write_attempt"].get("path") != target
             or f"{source_sha}  {target}" not in pre_state.splitlines()):
@@ -682,8 +765,9 @@ def _openshell_chain(root: Path, shell: Path, offline: dict) -> dict:
     record["provenance"] = "host-captured"
     record["trustedExecution"] = True
     record["label"] = (
-        "Host-verified OpenShell capture with synthetic observations. "
-        "Not photographic recognition. Copied JSON alone is not additional proof."
+        "Host-verified standalone OpenShell workload with synthetic observations. "
+        "Not a dedicated OpenClaw inspector and not photographic recognition. "
+        "Copied JSON alone is not additional proof."
     )
     record["sandbox"] = {
         "executed": True,
@@ -711,6 +795,10 @@ def _openshell_chain(root: Path, shell: Path, offline: dict) -> dict:
         captured=True,
         errno=checked["errno"],
     )
+    record["widgetHandoff"]["openshell"].update({
+        "manifestSha256Before": checked["manifestSha256"],
+        "manifestSha256After": checked["manifestSha256"],
+    })
     names = [event["name"] for event in record["events"]]
     if "denial-recorded" not in names or names.index("denial-recorded") > names.index(
         "comparison-completed"
