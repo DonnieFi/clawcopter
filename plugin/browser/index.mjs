@@ -27,6 +27,9 @@ import {
   INSPECTION_REHEARSAL_STAGES,
   buildSyntheticInspectionRecord,
 } from "./inspection-fixtures.mjs";
+import { mountFlightPanel } from "./house/panel.mjs";
+import { attemptKitchenEntry, evaluateSegment } from "./house/policy.mjs";
+import { mountHouseScene } from "./house/renderer.mjs";
 
 export const PLUGIN_ID = "clawcopter";
 export const WIDGET_ID = "clawcopter-telemetry";
@@ -204,6 +207,12 @@ const WIDGET_CSS = `
 .cc-telemetry__note { margin: 0; font-size: 0.78rem; color: var(--cc-muted); }
 .cc-telemetry__meta { margin: 0; color: var(--cc-muted); font-size: 0.76rem; }
 .cc-telemetry__footer { margin: 0; font-size: 0.72rem; color: var(--cc-muted); }
+.cc-house-panel { display: grid; gap: 8px; border: 1px solid var(--cc-border); border-radius: 10px; padding: 10px; }
+.cc-house-scene:not(:empty) { height: clamp(300px, 52vw, 540px); overflow: hidden; }
+.cc-house-controls, .cc-house-toggles { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cc-house-button, .cc-house-speed, .cc-house-view { font: inherit; }
+.cc-house-canvas, .cc-house-fallback { width: 100%; min-height: 280px; border-radius: 8px; background: #eef2f4; }
+.cc-house-reconstruction-label, .cc-house-command-status, .cc-house-time-status { margin: 0; font-size: 0.82rem; }
 .cc-telemetry__connection {
   border: 1px solid var(--cc-border);
   border-radius: 10px;
@@ -1684,6 +1693,12 @@ function buildCommonLayout(doc, rootTitleId) {
   const footer = element(doc, "p", "cc-telemetry__footer");
   const root = element(doc, "section", "cc-telemetry");
   root.setAttribute("aria-labelledby", rootTitleId);
+  const houseHost = element(doc, "div", "cc-house-host");
+  const house = mountFlightPanel(houseHost, {
+    evaluateSegment,
+    attemptKitchenEntry,
+    mountHouseScene,
+  });
   root.append(
     heading,
     banner,
@@ -1693,6 +1708,7 @@ function buildCommonLayout(doc, rootTitleId) {
     instruments.panel,
     camera.panel,
     inspection.panel,
+    houseHost,
     note,
     meta,
     footer,
@@ -1711,6 +1727,7 @@ function buildCommonLayout(doc, rootTitleId) {
     note,
     meta,
     footer,
+    house,
   };
 }
 
@@ -1848,6 +1865,7 @@ function mountFixtureWidget(container, context, doc, layout, requestedFixture) {
     disposed = true;
     clearInterval(timer);
     select.removeEventListener("change", onSelect);
+    layout.house?.dispose?.();
     layout.root.remove();
   };
   const signal = context?.signal;
@@ -2009,6 +2027,7 @@ function mountLiveWidget(container, context, doc, layout) {
     clearInterval(tickTimer);
     cancelInFlight();
     if (typeof unsubscribe === "function") unsubscribe();
+    layout.house?.dispose?.();
     const signal = currentContext?.signal;
     if (signal && typeof signal.removeEventListener === "function") {
       signal.removeEventListener("abort", dispose);
