@@ -43,7 +43,7 @@ manifest entry exists, names the widget/endpoint strings, and that
 
 ## Source sync and current-tree verification
 
-`browser/*.mjs` is a copy of `widget/src/{control-ui,live,telemetry}.js` with
+`browser/*.mjs` is a copy of `widget/src/{control-ui,live,telemetry,inspection}.js` with
 import extensions adjusted for an `.mjs` browser entry. The current bundle was
 rebuilt from that synced source and is the only generation committed under
 `dist/control-ui/`.

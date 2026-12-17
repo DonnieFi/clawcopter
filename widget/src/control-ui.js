@@ -17,6 +17,7 @@ import {
   buildLiveView,
   createTelemetryModel,
 } from "./live.js";
+import { summarizeInspection } from "./inspection.js";
 
 export const PLUGIN_ID = "clawcopter";
 export const WIDGET_ID = "clawcopter-telemetry";
@@ -668,6 +669,20 @@ function updateInstruments(instruments, data) {
   }
 }
 
+function createInspection(doc, titleId) {
+  const view = summarizeInspection(undefined);
+  const panel = element(doc, "section", "cc-telemetry__inspection");
+  panel.setAttribute("aria-labelledby", titleId);
+  panel.setAttribute("data-inspection-state", view.state);
+  panel.setAttribute("data-inspection-passed", "false");
+  const head = element(doc, "h4", null, "INSPECTION RECORD");
+  head.id = titleId;
+  const headline = element(doc, "p", null, view.headline);
+  const detail = element(doc, "p", null, view.detail);
+  panel.append(head, headline, detail);
+  return { panel, headline, detail };
+}
+
 function createCamera(doc, titleId) {
   const panel = element(doc, "section", "cc-telemetry__camera");
   panel.setAttribute("aria-labelledby", titleId);
@@ -949,6 +964,7 @@ function buildCommonLayout(doc, rootTitleId) {
   hero.append(graphic.panel, groups);
   const instruments = createInstruments(doc);
   const camera = createCamera(doc, `${rootTitleId}-camera`);
+  const inspection = createInspection(doc, `${rootTitleId}-inspection`);
   const note = element(doc, "p", "cc-telemetry__note");
   const meta = element(doc, "p", "cc-telemetry__meta");
   const footer = element(doc, "p", "cc-telemetry__footer");
@@ -962,6 +978,7 @@ function buildCommonLayout(doc, rootTitleId) {
     hero,
     instruments.panel,
     camera.panel,
+    inspection.panel,
     note,
     meta,
     footer,
@@ -976,6 +993,7 @@ function buildCommonLayout(doc, rootTitleId) {
     simulation,
     instruments,
     camera,
+    inspection,
     note,
     meta,
     footer,

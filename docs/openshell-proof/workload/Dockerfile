@@ -9,13 +9,15 @@ RUN groupadd --gid 1000 sandbox \
  && chown -R 1000:1000 /sandbox /opt/inspection
 
 COPY --chown=1000:1000 inspection-input.json /sandbox/input/inspection-input.json
-COPY --chown=1000:1000 protected-dummy.txt /sandbox/protected/protected-dummy.txt
+COPY --chown=1000:1000 approved-observations.json /sandbox/input/approved-observations.json
+COPY --chown=1000:1000 protected-manifest.json /sandbox/protected/protected-manifest.json
 COPY --chown=1000:1000 run-inspection.py /opt/inspection/run-inspection.py
 
-# The protected file is intentionally owned and writable by the sandbox UID
+# The protected manifest is intentionally owned and writable by the sandbox UID
 # (mode 0644). A write is denied by the OpenShell Landlock policy, not by DAC.
 RUN chmod 0644 /sandbox/input/inspection-input.json \
- && chmod 0644 /sandbox/protected/protected-dummy.txt \
+ && chmod 0644 /sandbox/input/approved-observations.json \
+ && chmod 0644 /sandbox/protected/protected-manifest.json \
  && chmod 0755 /opt/inspection/run-inspection.py \
  && chmod 0755 /sandbox/report
 

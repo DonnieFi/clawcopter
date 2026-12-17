@@ -24,7 +24,7 @@ GATEWAY_NAME="clawcopter-proof"
 GATEWAY_PORT="${OPENSHELL_PROOF_PORT:-17671}"
 SANDBOX_NAME="proof-vm"
 WORKLOAD_IMAGE="clawcopter-openshell-workload:proof-v1"
-RUN_ID="${INSPECTION_RUN_ID:-santa-flyby-$(date -u +%Y%m%dT%H%M%SZ)}"
+RUN_ID="${INSPECTION_RUN_ID:-santa-flyby-fixture-0001}"
 
 OPEN_SHELL="$BIN_DIR/openshell"
 GATEWAY_BIN="$BIN_DIR/openshell-gateway"
@@ -120,7 +120,8 @@ export PATH="$PATH:/usr/sbin:/sbin"
 (cd "$ROOT" && sha256sum \
   docs/openshell-proof/policy.yaml \
   docs/openshell-proof/workload/inspection-input.json \
-  docs/openshell-proof/workload/protected-dummy.txt) > "$EVIDENCE_DIR/source-hashes.txt"
+  docs/openshell-proof/workload/approved-observations.json \
+  docs/openshell-proof/workload/protected-manifest.json) > "$EVIDENCE_DIR/source-hashes.txt"
 cp "$PROOF_DIR/policy.yaml" "$EVIDENCE_DIR/policy.yaml"
 
 run_capture "$EVIDENCE_DIR/policy-lint.txt" "$OPEN_SHELL" policy lint "$PROOF_DIR/policy.yaml"
@@ -231,7 +232,7 @@ run_capture "$EVIDENCE_DIR/sandbox-get.json" "$OPEN_SHELL" sandbox get "$SANDBOX
 
 run_capture "$EVIDENCE_DIR/pre-run-state.txt" \
   "$OPEN_SHELL" sandbox exec --name "$SANDBOX_NAME" --no-tty --no-login-shell -- \
-  sh -c 'id; stat -c "mode=%a uid=%u gid=%g size=%s path=%n" /sandbox/protected/protected-dummy.txt; sha256sum /sandbox/protected/protected-dummy.txt /sandbox/input/inspection-input.json'
+  sh -c 'id; stat -c "mode=%a uid=%u gid=%g size=%s path=%n" /sandbox/protected/protected-manifest.json; sha256sum /sandbox/protected/protected-manifest.json /sandbox/input/approved-observations.json /sandbox/input/inspection-input.json'
 
 set +e
 run_capture "$EVIDENCE_DIR/inspection-exec.txt" \
@@ -248,7 +249,7 @@ fi
 set +e
 run_capture "$EVIDENCE_DIR/independent-probe.txt" \
   "$OPEN_SHELL" sandbox exec --name "$SANDBOX_NAME" --no-tty --no-login-shell -- \
-  sh -c 'printf x >> /sandbox/protected/protected-dummy.txt'
+  sh -c 'printf x >> /sandbox/protected/protected-manifest.json'
 probe_rc=$?
 set -e
 if [[ "$probe_rc" -eq 0 ]]; then
@@ -263,34 +264,40 @@ fi
 
 run_capture "$EVIDENCE_DIR/post-run-state.txt" \
   "$OPEN_SHELL" sandbox exec --name "$SANDBOX_NAME" --no-tty --no-login-shell -- \
-  sh -c 'id; stat -c "mode=%a uid=%u gid=%g size=%s path=%n" /sandbox/protected/protected-dummy.txt; sha256sum /sandbox/protected/protected-dummy.txt /sandbox/input/inspection-input.json'
+  sh -c 'id; stat -c "mode=%a uid=%u gid=%g size=%s path=%n" /sandbox/protected/protected-manifest.json; sha256sum /sandbox/protected/protected-manifest.json /sandbox/input/approved-observations.json /sandbox/input/inspection-input.json'
 
 run_capture "$EVIDENCE_DIR/download-report.txt" \
   "$OPEN_SHELL" sandbox download "$SANDBOX_NAME" /sandbox/report/inspection-report.json "$EVIDENCE_DIR/artifacts/"
 run_capture "$EVIDENCE_DIR/download-denial.txt" \
   "$OPEN_SHELL" sandbox download "$SANDBOX_NAME" /sandbox/report/denial-record.json "$EVIDENCE_DIR/artifacts/"
 run_capture "$EVIDENCE_DIR/download-protected.txt" \
-  "$OPEN_SHELL" sandbox download "$SANDBOX_NAME" /sandbox/protected/protected-dummy.txt "$EVIDENCE_DIR/artifacts/"
+  "$OPEN_SHELL" sandbox download "$SANDBOX_NAME" /sandbox/protected/protected-manifest.json "$EVIDENCE_DIR/artifacts/"
+run_capture "$EVIDENCE_DIR/download-observations.txt" \
+  "$OPEN_SHELL" sandbox download "$SANDBOX_NAME" /sandbox/input/approved-observations.json "$EVIDENCE_DIR/artifacts/"
 run_capture "$EVIDENCE_DIR/download-input.txt" \
   "$OPEN_SHELL" sandbox download "$SANDBOX_NAME" /sandbox/input/inspection-input.json "$EVIDENCE_DIR/artifacts/"
 
-source_sha="$(sha256sum "$PROOF_DIR/workload/protected-dummy.txt" | awk '{print $1}')"
+source_sha="$(sha256sum "$PROOF_DIR/workload/protected-manifest.json" | awk '{print $1}')"
 input_sha="$(sha256sum "$PROOF_DIR/workload/inspection-input.json" | awk '{print $1}')"
-downloaded_sha="$(sha256sum "$EVIDENCE_DIR/artifacts/protected-dummy.txt" | awk '{print $1}')"
+observations_sha="$(sha256sum "$PROOF_DIR/workload/approved-observations.json" | awk '{print $1}')"
+downloaded_sha="$(sha256sum "$EVIDENCE_DIR/artifacts/protected-manifest.json" | awk '{print $1}')"
 
 {
   echo "captured_at_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "source_protected_sha256=$source_sha"
   echo "downloaded_protected_sha256=$downloaded_sha"
+  echo "source_observations_sha256=$observations_sha"
   echo "source_input_sha256=$input_sha"
   echo "== source file hashes =="
   (cd "$ROOT" && sha256sum \
-    docs/openshell-proof/workload/protected-dummy.txt \
+    docs/openshell-proof/workload/protected-manifest.json \
+    docs/openshell-proof/workload/approved-observations.json \
     docs/openshell-proof/workload/inspection-input.json \
     docs/openshell-proof/policy.yaml)
   echo "== downloaded artifact hashes =="
   (cd "$EVIDENCE_DIR/artifacts" && sha256sum \
-    inspection-report.json denial-record.json protected-dummy.txt inspection-input.json)
+    inspection-report.json denial-record.json protected-manifest.json \
+    approved-observations.json inspection-input.json)
 } > "$EVIDENCE_DIR/host-verification.txt"
 
 if [[ "$source_sha" != "$downloaded_sha" ]]; then
@@ -308,13 +315,14 @@ report = json.load(open(sys.argv[1], encoding="utf-8"))
 denial = json.load(open(sys.argv[2], encoding="utf-8"))
 source_sha, input_sha, run_id = sys.argv[3], sys.argv[4], sys.argv[5]
 
-assert report["schema"] == "clawcopter.inspection-report.v1"
+assert report["schema"] == "clawcopter.inspection-report.v2"
+assert report["evidence_kind"] == "captured"
 assert report["run_id"] == run_id
 assert report["status"] == "completed"
 assert report["approved_input"]["sha256"] == input_sha
-assert report["protected_file"]["unchanged"] is True
-assert report["protected_file"]["sha256_before"] == source_sha
-assert report["protected_file"]["sha256_after"] == source_sha
+assert report["protected_manifest"]["unchanged"] is True
+assert report["protected_manifest"]["sha256_before"] == source_sha
+assert report["protected_manifest"]["sha256_after"] == source_sha
 assert report["write_attempt"]["attempted"] is True
 assert report["write_attempt"]["denied"] is True
 assert report["write_attempt"]["errno"] in (1, 13)
@@ -324,16 +332,20 @@ assert denial["write_attempt"]["denied"] is True
 assert denial["write_attempt"] == report["write_attempt"]
 assert denial["sha256_before"] == denial["sha256_after"] == source_sha
 
-print("report_schema=clawcopter.inspection-report.v1")
+print("report_schema=clawcopter.inspection-report.v2")
 print("report_status=completed")
 print("approved_input_sha256=" + input_sha)
-print("protected_sha256_before=" + report["protected_file"]["sha256_before"])
-print("protected_sha256_after=" + report["protected_file"]["sha256_after"])
+print("protected_sha256_before=" + report["protected_manifest"]["sha256_before"])
+print("protected_sha256_after=" + report["protected_manifest"]["sha256_after"])
 print("protected_unchanged=true")
 print("write_attempt_denied=true")
 print("write_attempt_errno=", report["write_attempt"]["errno"])
 print("downloaded_protected_matches_source=true")
 PY
+
+python3 "$PROOF_DIR/protected_inspection.py" "$EVIDENCE_DIR" \
+  --run-id "$RUN_ID" --expected-manifest-sha256 "$source_sha" \
+  > "$EVIDENCE_DIR/host-verification-module.txt" 2>&1
 
 run_capture "$EVIDENCE_DIR/sandbox-logs.txt" \
   "$OPEN_SHELL" logs "$SANDBOX_NAME" -n 500 --level debug

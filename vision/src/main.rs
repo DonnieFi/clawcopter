@@ -2,9 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use clawcopter_vision::{
-    compare_observations, detect_observation, report::InspectionReport, FixtureModel,
-};
+use clawcopter_vision::{evaluate_ordered_images, EvaluationMode};
 
 #[derive(Parser)]
 #[command(
@@ -32,6 +30,10 @@ enum Command {
         /// Emit compact JSON (always JSON; flag kept explicit for callers).
         #[arg(long)]
         json: bool,
+        /// Explicitly evaluate synthetic fixture images. Required for a model
+        /// whose metadata declares generatedFixture=true.
+        #[arg(long)]
+        fixture_mode: bool,
     },
 }
 
@@ -43,12 +45,14 @@ fn main() -> Result<()> {
             after,
             model,
             json,
+            fixture_mode,
         } => {
-            let loaded = FixtureModel::load(&model)?;
-            let before_obs = detect_observation(&loaded, &before)?;
-            let after_obs = detect_observation(&loaded, &after)?;
-            let comparison = compare_observations(&before_obs, &after_obs);
-            let report = InspectionReport::new(&loaded.meta, comparison);
+            let mode = if fixture_mode {
+                EvaluationMode::Fixture
+            } else {
+                EvaluationMode::Photographic
+            };
+            let report = evaluate_ordered_images(&model, [&before, &after], mode)?;
             let text = if json {
                 serde_json::to_string(&report)?
             } else {

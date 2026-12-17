@@ -3,9 +3,16 @@
 This directory contains a reproducible, isolated demonstration of **real NVIDIA
 OpenShell sandbox enforcement** for the ClawCopter inspection workload. It is
 not a mock: the inspection program runs inside an OpenShell-managed sandbox,
-attempts to modify a protected dummy file, receives an actual OS `EACCES`
-(`PermissionError`), verifies the protected file hash is unchanged, and then
-writes the authorized inspection report to an allowed output path.
+attempts to modify a protected JSON manifest, receives an actual OS `EACCES`
+(`PermissionError`), verifies the manifest hash is unchanged, and then writes
+the authorized inspection report to an allowed output path.
+
+The protected manifest binds the inspection run id, an approved tree scope
+(never a kitchen route), and the host-supplied SHA-256 of approved observation
+bytes. A separate host-side module (`protected_inspection.py`) verifies captured
+evidence and fails closed on missing OpenShell evidence, mismatched run ids,
+changed hashes, or non-`EACCES`/`EPERM` denials. Kitchen route rejection is
+reported as mission policy, separate from filesystem denial.
 
 The proof also captures an independent `openshell sandbox exec` write attempt
 and downloads the protected file afterward so the unchanged SHA-256 can be
@@ -47,15 +54,28 @@ driver can find `mke2fs`, `debugfs`, and `e2fsck` without installing anything.
   `sandbox` user at UID/GID `1000:1000`.
 - `workload/inspection-input.json`: approved inspection input. The expected
   present count is intentionally `null` (blind detection is a separate task).
-- `workload/protected-dummy.txt`: protected fixture. It is owned by UID 1000
-  with mode `0644`, so normal DAC permissions *would* allow the sandbox user to
-  write it. The denial must therefore come from OpenShell's Landlock policy.
-- `workload/run-inspection.py`: reads the approved input, records the protected
-  file hash, attempts an append (`open(..., "a")` + write), records the genuine
-  `PermissionError`, verifies the hash before/after, and writes
-  `/sandbox/report/inspection-report.json` and
-  `/sandbox/report/denial-record.json`. It exits nonzero if the write succeeds
-  or the hash changes.
+- `workload/approved-observations.json`: labelled **fixture** observation bytes
+  whose SHA-256 the host binds into the protected manifest.
+- `workload/protected-manifest.json`: protected JSON manifest fixture binding
+  the run id, `approved_scope.route = "tree"` with a tree path, and the
+  approved observation SHA-256. It is owned by UID 1000 with mode `0644`, so
+  normal DAC permissions *would* allow the sandbox user to write it. The denial
+  must therefore come from OpenShell's Landlock policy.
+- `workload/run-inspection.py`: reads the approved input and manifest, validates
+  the run id, tree scope and observation hash, records the manifest hash,
+  attempts an append (`open(..., "a")` + write), records the genuine
+  `PermissionError` (`EACCES`/`EPERM`), verifies the hash before/after, and
+  writes `/sandbox/report/inspection-report.json` and
+  `/sandbox/report/denial-record.json`. It exits nonzero if the write succeeds,
+  the hash changes, or the manifest binding fails. Its report is labelled
+  captured sandbox enforcement evidence, not a live photographic inspection.
+- `protected_inspection.py`: host-side verifier (never calls `openshell`). It
+  rejects kitchen routes as mission policy, fails closed if OpenShell evidence
+  is missing, fails on mismatched run ids or changed protected hashes, and only
+  accepts denial errno `13` (`EACCES`) or `EPERM` with matching before/after
+  hashes and a report for the same run id.
+- `test_protected_inspection.py`, `test_inspection.py`: offline unit tests using
+  temporary files and labelled fixtures; they do not call `openshell`.
 
 ## Reproduce
 
@@ -82,8 +102,9 @@ CLAWCOPTER_ISOLATED_DEMO=1 docs/openshell-proof/run-proof.sh
 5. captures effective policy and pre-run identity/hash;
 6. runs the inspection workload and an independent shell write probe, both
    expected to be denied;
-7. downloads the report, denial record, protected file and approved input, and
-   verifies the protected file hash matches the host source;
+7. downloads the report, denial record, protected manifest, approved
+   observations and approved input, and verifies the protected manifest hash
+   matches the host source;
 8. captures sandbox/gateway evidence, deletes the sandbox, and stops the
    gateway.
 
@@ -101,19 +122,20 @@ Raw evidence stays local and Git-ignored under `docs/openshell-proof/evidence/`:
   identity and pinned binary/runtime versions.
 - `sandbox-create.json`, `sandbox-get.json` — sandbox metadata, resolved
   `WorkloadIdentity` (`1000:1000`), policy admission state and policy hash.
-- `pre-run-state.txt`, `post-run-state.txt` — inside the sandbox: `id`, file
+- `pre-run-state.txt`, `post-run-state.txt` — inside the sandbox: `id`, manifest
   mode/owner (`1000:1000 644`), and SHA-256 before/after.
 - `inspection-exec.txt` — workload output showing `denied: true`, `errno: 13`,
   `PermissionError: Permission denied`, and `protected_unchanged: true`.
 - `independent-probe.txt` — separate `openshell sandbox exec` append attempt
   exiting nonzero with `Permission denied`.
 - `commands.txt` — exact commands and exit codes used by the run.
-- `host-verification.txt` — host-side SHA-256 comparison between source files
-  and downloaded sandbox files.
+- `host-verification.txt`, `host-verification-module.txt` — host-side SHA-256
+  comparison and `protected_inspection.py` verification.
 - `assertions.txt` — host-side assertions over the report and denial record.
 - `artifacts/inspection-report.json`, `artifacts/denial-record.json`,
-  `artifacts/protected-dummy.txt`, `artifacts/inspection-input.json` — files
-  downloaded from the sandbox after the run.
+  `artifacts/protected-manifest.json`, `artifacts/approved-observations.json`,
+  `artifacts/inspection-input.json` — files downloaded from the sandbox after
+  the run.
 - `sandbox-logs.txt`, `gateway-events.txt` — sandbox/gateway enforcement and
   lifecycle records (policy load, isolation backend, exec, cleanup).
 - `cleanup.txt` — sandbox deletion result.
@@ -123,24 +145,26 @@ Raw evidence stays local and Git-ignored under `docs/openshell-proof/evidence/`:
 From the repository root, after running the sandbox locally:
 
 ```bash
-# Protected file downloaded from the sandbox must match the host source.
-sha256sum docs/openshell-proof/workload/protected-dummy.txt \
-  docs/openshell-proof/evidence/artifacts/protected-dummy.txt
+# Protected manifest downloaded from the sandbox must match the host source.
+sha256sum docs/openshell-proof/workload/protected-manifest.json \
+  docs/openshell-proof/evidence/artifacts/protected-manifest.json
 
-# Report records denial by EPERM or EACCES and equal before/after hashes.
-python3 - <<'PY'
-import json
-r = json.load(open("docs/openshell-proof/evidence/artifacts/inspection-report.json"))
-assert r["status"] == "completed"
-assert r["write_attempt"]["denied"] is True
-assert r["write_attempt"]["errno"] in (1, 13)
-assert r["protected_file"]["unchanged"] is True
-assert r["protected_file"]["sha256_before"] == r["protected_file"]["sha256_after"]
-print("report verified")
-PY
+# Host-side verification fails closed on missing evidence, kitchen routes,
+# mismatched run ids, changed hashes, or non-EACCES/EPERM denials.
+python3 docs/openshell-proof/protected_inspection.py \
+  docs/openshell-proof/evidence \
+  --run-id santa-flyby-fixture-0001 \
+  --expected-manifest-sha256 "$(sha256sum docs/openshell-proof/workload/protected-manifest.json | awk '{print $1}')"
 
 # Independent probe exited nonzero with Permission denied.
 cat docs/openshell-proof/evidence/independent-probe.txt
+```
+
+Offline tests require no VM and never call `openshell`:
+
+```bash
+cd docs/openshell-proof
+python3 -m unittest -v test_protected_inspection test_inspection
 ```
 
 ## Limits and next integration step

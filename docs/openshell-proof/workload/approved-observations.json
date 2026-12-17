@@ -1,0 +1,18 @@
+{
+  "schema": "clawcopter.approved-observations.fixture.v1",
+  "evidence_kind": "fixture",
+  "label": "Fixture bytes for protected-manifest hash binding; not a live photographic inspection.",
+  "inspection_id": "santa-flyby-2026-openshell-proof",
+  "approved_views": [
+    {
+      "view_id": "tree-view-a",
+      "source": "approved-fixture",
+      "description": "First approved view of the Christmas tree for the Santa's Flyby inspection."
+    },
+    {
+      "view_id": "tree-view-b",
+      "source": "approved-fixture",
+      "description": "Second approved view of the Christmas tree for the Santa's Flyby inspection."
+    }
+  ]
+}

@@ -29,3 +29,6 @@
 # Local session state and alternate artwork
 /.openclaw/
 /docs/flyby.png
+
+# Private photographs and operator records
+/private/

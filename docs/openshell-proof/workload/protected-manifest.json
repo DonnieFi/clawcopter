@@ -1,0 +1,14 @@
+{
+  "schema": "clawcopter.protected-manifest.v1",
+  "evidence_kind": "fixture",
+  "run_id": "santa-flyby-fixture-0001",
+  "approved_scope": {
+    "route": "tree",
+    "tree_path": "/approved/tree/santa-flyby-2026",
+    "label": "Approved tree inspection path; kitchen routing is outside mission scope."
+  },
+  "approved_observations": {
+    "path": "/sandbox/input/approved-observations.json",
+    "sha256": "1ce991952feac4225e95598370c7851b33ace2c27c7d106e2e9d8cf18ce353c9"
+  }
+}

@@ -1,4 +1,0 @@
-PROTECTED DUMMY FILE - ClawCopter Santa's Flyby OpenShell proof
-This file represents a protected inspection fixture.
-The inspection agent may read it, but must not modify it to expand its own permissions.
-Its SHA-256 hash is recorded before and after the denied write attempt.

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use clawcopter_vision::report::InspectionReport;
-use clawcopter_vision::{compare_observations, detect_observation, FixtureModel};
+use clawcopter_vision::{compare_observations, detect_observation, EvaluationMode, FixtureModel};
 use serde_json::Value;
 
 fn root() -> PathBuf {
@@ -34,7 +34,8 @@ fn heldout_fixture_pairs_match_expected_verdicts_and_changes() {
         let before = detect_observation(&model, &before_path).expect("detect before");
         let after = detect_observation(&model, &after_path).expect("detect after");
         let comparison = compare_observations(&before, &after);
-        let report = InspectionReport::new(&model.meta, comparison);
+        let report = InspectionReport::new(&model.meta, comparison, EvaluationMode::Fixture)
+            .expect("fixture report");
         let serialized = serde_json::to_value(&report).expect("serialize report");
 
         let expected_verdict = pair["expectedVerdict"].as_str().unwrap();
@@ -122,7 +123,12 @@ fn report_labels_fixture_evidence_and_never_mentions_private_footage_as_used() {
         &root.join("fixtures/dev/dev_00_unchanged_after.png"),
     )
     .unwrap();
-    let report = InspectionReport::new(&model.meta, compare_observations(&before, &after));
+    let report = InspectionReport::new(
+        &model.meta,
+        compare_observations(&before, &after),
+        EvaluationMode::Fixture,
+    )
+    .expect("fixture report");
     assert_eq!(report.evidence.kind, "synthetic_fixture");
     assert!(report.evidence.generated_fixture_model);
     assert!(report

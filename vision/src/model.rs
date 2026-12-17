@@ -1,8 +1,32 @@
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use tract_onnx::prelude::*;
+
+/// Whether a caller is asking for photographic evidence or explicitly testing
+/// the synthetic fixture domain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvaluationMode {
+    /// Real observation path. A model marked `generatedFixture` may not be
+    /// used in this mode.
+    Photographic,
+    /// Explicit fixture mode. Output must be labelled as synthetic evidence.
+    Fixture,
+}
+
+/// Refuse to let a generated fixture model emit a photographic claim unless
+/// the caller explicitly selected fixture mode.
+pub fn ensure_mode_allows_model(meta: &ModelMeta, mode: EvaluationMode) -> Result<()> {
+    if meta.generated_fixture && mode != EvaluationMode::Fixture {
+        bail!(
+            "model {} declares generatedFixture=true; refusing to emit a photographic claim \
+             without explicit fixture mode",
+            meta.model
+        );
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

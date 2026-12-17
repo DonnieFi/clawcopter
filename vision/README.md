@@ -26,10 +26,17 @@ cargo test
 "$CARGO_TARGET_DIR/release/clawcopter-vision" inspect \
   --before fixtures/dev/dev_02_added_before.png \
   --after  fixtures/dev/dev_02_added_after.png \
-  --model  models/tiny_fixture.onnx --json
+  --model  models/tiny_fixture.onnx --fixture-mode --json
 ```
 
 If `CARGO_TARGET_DIR` is unset the binary is under `vision/target/release/`.
+
+`--fixture-mode` is required for any model whose metadata declares
+`generatedFixture: true`; without it the CLI refuses to emit a report. Fixture
+mode labels evidence scope `synthetic-fixture` and states that it is not
+photographic recognition. The library entry point
+`clawcopter_vision::evaluate_ordered_images` takes only an ordered pair of image
+paths and never reads fixture manifests or answer keys.
 
 ## Pipeline
 

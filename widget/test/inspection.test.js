@@ -1,0 +1,48 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { summarizeInspection } from "../src/inspection.js";
+
+const complete = {
+  schema: "clawcopter.inspection.v1",
+  runId: "run-1",
+  evidenceScope: "recorded-photo",
+  kitchenDecision: "rejected",
+  openshell: { denied: true, errno: 13, hashUnchanged: true, fallback: false },
+  finding: { summary: "One new bag is visible. Contents unknown." },
+};
+
+test("missing inspection evidence does not pass", () => {
+  const view = summarizeInspection(undefined);
+  assert.equal(view.passed, false);
+  assert.equal(view.state, "unavailable");
+});
+
+test("synthetic fixture is never photographic recognition", () => {
+  const view = summarizeInspection({
+    schema: "clawcopter.inspection.v1",
+    runId: "fix-1",
+    evidenceScope: "synthetic-fixture",
+    kitchenDecision: "rejected",
+  });
+  assert.equal(view.passed, false);
+  assert.match(view.detail, /not photographic recognition/i);
+});
+
+test("recorded scope without denial does not pass", () => {
+  const view = summarizeInspection({
+    ...complete,
+    openshell: { denied: false, errno: null, hashUnchanged: true, fallback: true },
+  });
+  assert.equal(view.passed, false);
+  assert.equal(view.state, "unavailable");
+});
+
+test("complete recorded record separates kitchen, denial, hash, and finding", () => {
+  const view = summarizeInspection(complete);
+  assert.equal(view.passed, true);
+  assert.match(view.kitchen, /kitchen rejected/);
+  assert.match(view.enforcement, /errno 13/);
+  assert.match(view.integrity, /unchanged/);
+  assert.match(view.finding, /bag/);
+});
