@@ -118,6 +118,7 @@ test("host-verified recorded inspection presents both security decisions, images
     assert.match(images[0].getAttribute("alt"), /BEFORE observation/);
     assert.match(images[0].getAttribute("alt"), /RECORDED MINI-DRONE OBSERVATIONS/);
     await flush();
+    assert.equal(findByClass(panel, "cc-compare").length, 1);
     assert.equal(observations[0].getAttribute("data-hash-verified"), "true");
   } finally {
     mounted.dispose();
@@ -244,6 +245,7 @@ test("observation image bytes that do not match SHA-256 are flagged as failed", 
     assert.equal(panel.getAttribute("data-inspection-passed"), "false");
     assert.equal(panel.getAttribute("data-host-verified"), "false");
     assert.match(allText(panel), /integrity not verified/);
+    assert.equal(findByClass(panel, "cc-compare").length, 0);
     const observations = findByClass(container, "cc-telemetry__observation");
     assert.equal(observations[0].getAttribute("data-hash-verified"), "false");
     assert.match(allText(observations[0]), /SHA-256 check failed/);

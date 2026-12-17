@@ -207,6 +207,16 @@ const WIDGET_CSS = `
 .cc-telemetry__note { margin: 0; font-size: 0.78rem; color: var(--cc-muted); }
 .cc-telemetry__meta { margin: 0; color: var(--cc-muted); font-size: 0.76rem; }
 .cc-telemetry__footer { margin: 0; font-size: 0.72rem; color: var(--cc-muted); }
+.cc-telemetry__inspection :is(label, select, input) { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.cc-compare { grid-column: 1 / -1; color: var(--cc-muted); font-size: .85rem; }
+.cc-compare summary { cursor: pointer; padding: 8px 0; }
+.cc-compare div { display: grid; background: #091421; border-radius: 10px; overflow: hidden; }
+.cc-compare img { grid-area: 1 / 1; width: 100%; height: clamp(180px, 45vw, 440px); object-fit: contain; }
+.cc-compare input, .cc-house-scrubber { accent-color: #2dd4bf; width: 100%; margin: 8px 0; }
+.cc-house-controls button, .cc-house-controls select { border: 1px solid #34526a; border-radius: 7px; padding: 6px 10px; background: #102436; color: #e2edf6; cursor: pointer; }
+.cc-house-controls .cc-house-play, .cc-house-controls .cc-house-show { background: #10665f; color: white; }
+.cc-house-controls .cc-house-kitchen { color: #ffc7be; border-color: #a95953; }
+.cc-house-toggle, .cc-house-field { display: inline-flex; gap: 5px; align-items: center; }
 .cc-house-panel { display: grid; gap: 8px; border: 1px solid var(--cc-border); border-radius: 10px; padding: 10px; }
 .cc-house-scene:not(:empty) { height: clamp(300px, 52vw, 540px); overflow: hidden; }
 .cc-house-controls, .cc-house-toggles { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -449,6 +459,8 @@ const WIDGET_CSS = `
 }
 .cc-telemetry__camera-sub { font-size: 0.68rem; max-width: 34ch; }
 .cc-telemetry__inspection {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   border: 1px solid var(--cc-border);
   border-radius: 10px;
   padding: 12px;
@@ -1076,6 +1088,36 @@ function renderObservationItem(doc, item, check) {
   return card;
 }
 
+function comparisonWipe(doc, observations) {
+  const details = element(doc, "details", "cc-compare");
+  details.append(element(doc, "summary", null, `Compare before / after · ${observations.label}`));
+  details.addEventListener("toggle", () => {
+    if (!details.open || details.childElementCount > 1) return;
+    const stack = element(doc, "div");
+    const images = observations.items.map((item, index) => {
+      const image = element(doc, "img");
+      image.setAttribute("alt", index ? "After" : "Before");
+      image.setAttribute("src", item.resource.dataUri);
+      return image;
+    });
+    stack.append(...images);
+    const slider = element(doc, "input");
+    slider.setAttribute("type", "range");
+    slider.setAttribute("aria-label", "Before image percentage");
+    slider.value = "50";
+    function wipe() {
+      const pct = Number(slider.value);
+      images[1].style.clipPath = `inset(0 0 0 ${pct}%)`;
+      images[0].style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+      slider.setAttribute("aria-valuetext", `${pct}% before, ${100 - pct}% after`);
+    }
+    slider.addEventListener("input", wipe);
+    wipe();
+    details.append(element(doc, "p", null, "Before on left · After on right · Manual comparison, not image registration"), stack, slider);
+  });
+  return details;
+}
+
 function updateObservationsPanel(panel, view, checks) {
   const observations = view.observations;
   panel.panel.setAttribute("data-class", observations.class);
@@ -1301,23 +1343,24 @@ function updateInspection(inspection, context) {
   const checks = view.observations.items.map((item) =>
     item.valid && item.resource?.ok ? verifyObservationResourceHash(item) : null);
   updateObservationsPanel(inspection.observations, view, checks);
-  if (!view.passed) {
+  if (view.passed) {
+    const pending = summarizeInspection(record, { provenance: INSPECTION_PROVENANCE.HOST_SUPPLIED, now: Date.now() });
+    renderInspectionDecision(inspection, pending);
+    inspection.headline.textContent = "Checking observation hashes…";
+  } else {
     renderInspectionDecision(inspection, view);
-    return;
   }
-
-  const pending = summarizeInspection(record, { provenance: INSPECTION_PROVENANCE.HOST_SUPPLIED, now: Date.now() });
-  renderInspectionDecision(inspection, pending);
-  inspection.headline.textContent = "Checking observation hashes…";
   Promise.all(checks).then((results) => {
     if (inspection.currentView !== view) return;
     if (results.length === 2 && results.every((result) => result?.verified === true)) {
-      renderInspectionDecision(inspection, view);
-    } else {
+      const grid = inspection.observations.grid;
+      grid.append(comparisonWipe(grid.ownerDocument, view.observations));
+      if (view.passed) renderInspectionDecision(inspection, view);
+    } else if (view.passed) {
       inspection.headline.textContent = "Observation integrity not verified — inspection did not pass.";
     }
   }).catch(() => {
-    if (inspection.currentView === view) inspection.headline.textContent = "Observation verification failed.";
+    if (view.passed && inspection.currentView === view) inspection.headline.textContent = "Observation verification failed.";
   });
 }
 

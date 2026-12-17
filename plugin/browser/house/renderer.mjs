@@ -1661,6 +1661,10 @@ export function mountHouseScene(target, options = {}) {
       view.target = [house.center[0], house.center[1], house.center[2]];
       view.followOffset = [0, 0, 0];
       state.view = "isometric";
+    } else if (requested === "drone fpv") {
+      view.name = state.view = requested;
+      view.pitch = 0.18;
+      view.yaw = 0;
     } else if (requested === "follow") {
       view.name = "follow";
       view.followOffset = [0, 0, 0];
@@ -1757,6 +1761,15 @@ export function mountHouseScene(target, options = {}) {
   }
 
   function cameraState() {
+    if (view.name === "drone fpv") {
+      // Reconstructed heading, not measured yaw. Turn during the living-room pan.
+      const { x, y, z } = state.aircraft;
+      const time = opts.playback?.getState().timeS ?? 0;
+      const turn = clamp((time - 10) / 4, 0, 1);
+      const yaw = view.yaw + Math.PI * turn;
+      const eye = [x, y + 0.1, z];
+      return { eye, target: vAdd(eye, [Math.cos(yaw), -Math.tan(view.pitch), Math.sin(yaw)]) };
+    }
     const target = cameraTarget();
     const cp = Math.cos(view.pitch);
     const eye = [
@@ -1785,6 +1798,11 @@ export function mountHouseScene(target, options = {}) {
     if (view.name === "overhead" || view.name === "isometric") {
       view.name = "orbit";
       state.view = "orbit";
+    }
+    if (view.name === "drone fpv") {
+      view.yaw -= dx * 0.008;
+      view.pitch = clamp(view.pitch - dy * 0.008, -1.4, 1.4);
+      return;
     }
     view.yaw -= dx * 0.008;
     view.pitch = clamp(view.pitch + dy * 0.008, 0.06, 1.45);
@@ -1919,15 +1937,16 @@ export function mountHouseScene(target, options = {}) {
     const cam = cameraState();
     const aspect = Math.max(0.1, (canvas.width || bufferWidth || 640) / Math.max(1, canvas.height || bufferHeight || 360));
     const viewMatrix = lookAtMatrix(cam.eye, cam.target, [0, 1, 0]);
-    const projMatrix = perspectiveMatrix(FOV, aspect, NEAR, FAR);
+    const projMatrix = perspectiveMatrix(view.name === "drone fpv" ? 1.22 : FOV, aspect, NEAR, FAR);
     const mvp = multiplyMatrices(projMatrix, viewMatrix);
 
     const builder = createBuilder();
-    addHouseFloorsAndWalls(builder, house, toggles);
+    const fpv = view.name === "drone fpv";
+    addHouseFloorsAndWalls(builder, house, fpv ? { ...toggles, cutaway: false } : toggles);
     if (toggles.furnishings) addFurnishings(builder, house);
-    addAircraft(builder, state.aircraft);
+    if (!fpv) addAircraft(builder, state.aircraft);
     if (toggles.boundaries) addBoundaries(builder, house);
-    if (toggles.path) addPath(builder, pathPoints);
+    if (toggles.path && !fpv) addPath(builder, pathPoints);
     if (state.denial) addDenial(builder, state.denial, state.aircraft);
     const geometry = builder.build(cam.eye);
 
@@ -2004,7 +2023,7 @@ export function mountHouseScene(target, options = {}) {
   }
 
   const initialView = opts.view ? String(opts.view).toLowerCase() : "orbit";
-  if (initialView === "overhead" || initialView === "isometric" || initialView === "follow") {
+  if (initialView === "overhead" || initialView === "isometric" || initialView === "follow" || initialView === "drone fpv") {
     setView(initialView);
   } else {
     setOrbitDefaults();

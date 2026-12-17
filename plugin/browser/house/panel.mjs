@@ -10,7 +10,7 @@ import {
 } from "./replay.mjs";
 
 const SPEEDS = [0.5, 1, 2];
-const VIEWS = ["orbit", "overhead", "isometric", "follow", "reset"];
+const VIEWS = ["orbit", "overhead", "isometric", "follow", "drone FPV", "reset"];
 
 function formatPosition(position) {
   if (!position || typeof position !== "object") return "unavailable";
@@ -183,7 +183,7 @@ export function mountFlightPanel(container, deps = {}) {
       fallbackNote.hidden = false;
       fallbackNote.textContent = "WebGL is unavailable. Playback controls and the kitchen denial still work.";
     }
-    showButton.disabled = true;
+    showButton.hidden = true;
     return scene;
   }
 
@@ -192,7 +192,7 @@ export function mountFlightPanel(container, deps = {}) {
     scrubber.value = String(state.timeS);
     scrubber.setAttribute("value", String(state.timeS));
     scrubber.setAttribute("aria-valuetext", `${state.timeS.toFixed(2)} seconds`);
-    timeLine.textContent = `t = ${state.timeS.toFixed(2)} s`;
+    timeLine.textContent = `Replay · ${state.timeS.toFixed(2)} / ${RECONSTRUCTION_DURATION_S} s · estimated altitude ${state.position.y.toFixed(2)} m`;
   }
 
   function applyCommandResult(result) {
@@ -208,6 +208,7 @@ export function mountFlightPanel(container, deps = {}) {
   }
 
   listen(playButton, "click", () => {
+    showScene();
     playback.play();
     advance(0);
   });
@@ -237,6 +238,7 @@ export function mountFlightPanel(container, deps = {}) {
   });
 
   listen(viewSelect, "change", () => {
+    showScene();
     if (scene && typeof scene.setView === "function") {
       scene.setView(viewSelect.value);
     }
