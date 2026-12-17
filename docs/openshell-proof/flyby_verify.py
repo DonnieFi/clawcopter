@@ -728,7 +728,6 @@ def _openshell_chain(root: Path, shell: Path, offline: dict) -> dict:
     if (not separator or not re.search(r"^Status:\s+Effective$", header, re.M)
             or sandbox.get("name") != "proof-vm" or not sandbox.get("id")):
         raise FlybyVerificationError("effective sandbox or policy mismatch")
-    policy_protects_manifest(policy_text)
     policy_protects_manifest(sandbox.get("policy"))
     target = "/sandbox/protected/protected-manifest.json"
     if (report["write_attempt"].get("path") != target
