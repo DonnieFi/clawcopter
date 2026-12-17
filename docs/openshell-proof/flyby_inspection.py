@@ -589,7 +589,7 @@ def execute(
     )
     if out.exists() and any(out.iterdir()):
         raise FlybyError(f"refusing to overwrite {out}")
-    out.mkdir(parents=True, mode=0o700)
+    out.mkdir(parents=True, mode=0o700, exist_ok=True)
     if mode == "openshell" and os.environ.get("CLAWCOPTER_ISOLATED_DEMO") != "1":
         raise FlybyError(
             "OpenShell mode refused to start. It was not downgraded to offline synthetic."

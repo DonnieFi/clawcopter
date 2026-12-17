@@ -1219,6 +1219,13 @@ class SimulatedPrototypeTest(unittest.TestCase):
         self.assertEqual(verify_offline(self.out)["inspectionId"], record["inspectionId"])
         self.assertEqual(verify_simulated_prototype(self.out)["simulatedPrototype"], True)
 
+    def test_precreated_empty_output_directory_is_accepted(self):
+        out = self.root / "precreated-empty"
+        out.mkdir()
+        record = self.run_simulated(out)
+        self.assertEqual(record["simulatedPrototype"], True)
+        self.assertEqual(record["evidenceKind"], "fixture")
+
     def test_canonical_ordered_digest_vector_and_sensitivity(self):
         ordered = [
             {"id": "before-1", "role": "before", "sha256": "3" * 64},
