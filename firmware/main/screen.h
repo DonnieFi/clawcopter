@@ -9,7 +9,8 @@ extern "C" {
 /*
  * Optional Claw-Buoy 320x240 ILI9341 status display.
  *
- * The module owns SPI2 and the display control pins when started.  It never
+ * The module owns SPI2 and the display control pins when started.
+ * It logs milestones and errors through ESP-IDF and never
  * touches the UART.  If the panel or its buffers cannot be initialized,
  * screen_start() returns and subsequent screen_update() calls are harmless
  * no-ops.

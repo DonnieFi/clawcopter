@@ -46,7 +46,9 @@ static float s_yaw;
 static bool s_dirty = true;
 
 static bool s_started;
-static bool s_ready;
+#define SCREEN_STACK_BYTES 4096
+#define DMA_CAPS (MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)
+_Static_assert(SCREEN_STRIP_BYTES == 12800, "unexpected strip size");
 static esp_lcd_panel_io_handle_t s_io;
 static SemaphoreHandle_t s_flush_done;
 static uint16_t *s_framebuffer;
@@ -398,8 +400,7 @@ static bool IRAM_ATTR flush_done_isr(esp_lcd_panel_io_handle_t io,
     if (s_flush_done) {
         xSemaphoreGiveFromISR(s_flush_done, &higher_priority_woken);
     }
-    portYIELD_FROM_ISR(higher_priority_woken);
-    return false;
+    return higher_priority_woken == pdTRUE;
 }
 
 static esp_err_t panel_command(uint8_t command)
@@ -507,7 +508,6 @@ static esp_err_t panel_init_sequence(void)
 
 static void panel_release(void)
 {
-    ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
     if (s_io) {
         esp_lcd_panel_io_del(s_io);
         s_io = NULL;
@@ -554,12 +554,9 @@ static esp_err_t configure_outputs(void)
     return gpio_set_level(SCREEN_TFT_RESET, 1);
 }
 
-static bool panel_start(void)
+static esp_err_t panel_start(void)
 {
-    if (configure_outputs() != ESP_OK) {
-        ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
-        return false;
-    }
+    ESP_RETURN_ON_ERROR(configure_outputs(), TAG, "GPIO setup");
     spi_bus_config_t bus = {
         .sclk_io_num = SCREEN_TFT_SCK,
         .mosi_io_num = SCREEN_TFT_MOSI,
@@ -568,9 +565,8 @@ static bool panel_start(void)
         .quadhd_io_num = -1,
         .max_transfer_sz = SCREEN_STRIP_BYTES,
     };
-    if (spi_bus_initialize(SCREEN_SPI_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) {
-        return false;
-    }
+    ESP_RETURN_ON_ERROR(spi_bus_initialize(SCREEN_SPI_HOST, &bus, SPI_DMA_CH_AUTO),
+                        TAG, "SPI2 bus");
 
     esp_lcd_panel_io_spi_config_t io_config = {
         .dc_gpio_num = SCREEN_TFT_DC,
@@ -581,30 +577,46 @@ static bool panel_start(void)
         .spi_mode = 0,
         .trans_queue_depth = 4,
     };
-    if (esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SCREEN_SPI_HOST,
-                                 &io_config, &s_io) != ESP_OK) {
+    esp_err_t err = esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SCREEN_SPI_HOST,
+                                               &io_config, &s_io);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "SPI panel IO: %s", esp_err_to_name(err));
         spi_bus_free(SCREEN_SPI_HOST);
         s_io = NULL;
-        return false;
+        return err;
     }
 
     s_flush_done = xSemaphoreCreateBinary();
-    s_framebuffer = heap_caps_malloc(SCREEN_STRIP_BYTES,
-                                     MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (!s_flush_done || !s_framebuffer) {
+    if (!s_flush_done) {
+        ESP_LOGE(TAG, "DMA semaphore allocation failed");
         panel_release();
-        return false;
+        return ESP_ERR_NO_MEM;
     }
+    s_framebuffer = heap_caps_malloc(SCREEN_STRIP_BYTES, DMA_CAPS);
+    if (!s_framebuffer) {
+        ESP_LOGE(TAG, "DMA allocation failed: need=%d largest=%u", SCREEN_STRIP_BYTES,
+                 (unsigned)heap_caps_get_largest_free_block(DMA_CAPS));
+        panel_release();
+        return ESP_ERR_NO_MEM;
+    }
+    ESP_LOGI(TAG, "internal DMA strip allocated: %d bytes", SCREEN_STRIP_BYTES);
 
     esp_lcd_panel_io_callbacks_t callbacks = {
         .on_color_trans_done = flush_done_isr,
     };
-    if (esp_lcd_panel_io_register_event_callbacks(s_io, &callbacks, NULL) != ESP_OK ||
-        panel_init_sequence() != ESP_OK) {
-        panel_release();
-        return false;
+    err = esp_lcd_panel_io_register_event_callbacks(s_io, &callbacks, NULL);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "DMA callback: %s", esp_err_to_name(err));
+    } else {
+        err = panel_init_sequence();
+        if (err == ESP_OK) {
+            ESP_LOGI(TAG, "ILI9341 init commands sent");
+            return ESP_OK;
+        }
+        ESP_LOGE(TAG, "ILI9341 init: %s", esp_err_to_name(err));
     }
-    return true;
+    panel_release();
+    return err;
 }
 
 static bool render_frame(bool wifi, bool gateway, float yaw)
@@ -612,7 +624,8 @@ static bool render_frame(bool wifi, bool gateway, float yaw)
     for (int y0 = 0; y0 < SCREEN_HEIGHT; y0 += SCREEN_STRIP_HEIGHT) {
         /* Never draw into the shared strip while the previous DMA still reads it. */
         if (s_flush_pending) {
-            if (xSemaphoreTake(s_flush_done, portMAX_DELAY) != pdTRUE) {
+            if (xSemaphoreTake(s_flush_done, pdMS_TO_TICKS(1000)) != pdTRUE) {
+                ESP_LOGE(TAG, "DMA still pending; strip reuse blocked");
                 return false;
             }
             s_flush_pending = false;
@@ -634,18 +647,22 @@ static bool render_frame(bool wifi, bool gateway, float yaw)
             s_framebuffer[i] = (uint16_t)((value >> 8) | (value << 8));
         }
 
-        if (panel_set_window(0, y0, SCREEN_WIDTH - 1, y1 - 1) != ESP_OK) {
+        esp_err_t err = panel_set_window(0, y0, SCREEN_WIDTH - 1, y1 - 1);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "window y=%d: %s", y0, esp_err_to_name(err));
             return false;
         }
 
         xSemaphoreTake(s_flush_done, 0);
-        esp_err_t err = esp_lcd_panel_io_tx_color(s_io, 0x2C, s_framebuffer,
+        err = esp_lcd_panel_io_tx_color(s_io, 0x2C, s_framebuffer,
                                                   (size_t)pixel_count * 2);
         if (err != ESP_OK) {
+            ESP_LOGE(TAG, "color y=%d: %s", y0, esp_err_to_name(err));
             return false;
         }
         s_flush_pending = true;
         if (xSemaphoreTake(s_flush_done, pdMS_TO_TICKS(1000)) != pdTRUE) {
+            ESP_LOGE(TAG, "DMA timeout y=%d", y0);
             /* Leave pending set: the next render must wait before reusing RAM. */
             return false;
         }
@@ -661,6 +678,8 @@ static void screen_task(void *argument)
     bool last_gateway = false;
     float last_yaw = 0.0f;
     bool first_frame = true;
+    TickType_t last_report = 0;
+    ESP_LOGI(TAG, "task running stack=%d bytes", SCREEN_STACK_BYTES);
 
     for (;;) {
         bool wifi;
@@ -680,6 +699,19 @@ static void screen_task(void *argument)
                        gateway != last_gateway || yaw != last_yaw;
         if (dirty || changed) {
             if (render_frame(wifi, gateway, yaw)) {
+                if (first_frame) {
+                    ESP_LOGI(TAG, "first frame DMA complete");
+                }
+                TickType_t now = xTaskGetTickCount();
+                if (wifi && gateway && (first_frame || !last_gateway || !last_wifi ||
+                                        now - last_report >= pdMS_TO_TICKS(30000))) {
+                    ESP_LOGI(TAG, "wifi+gateway bytes: heap=%u min=%u dma_largest=%u stack_min_free=%u",
+                             (unsigned)heap_caps_get_free_size(MALLOC_CAP_DEFAULT),
+                             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DEFAULT),
+                             (unsigned)heap_caps_get_largest_free_block(DMA_CAPS),
+                             (unsigned)uxTaskGetStackHighWaterMark(NULL));
+                    last_report = now;
+                }
                 first_frame = false;
                 last_wifi = wifi;
                 last_gateway = gateway;
@@ -707,18 +739,16 @@ void screen_start(void)
     }
     s_started = true;
 
-    if (!panel_start()) {
-        s_ready = false;
-        s_started = false;
-        return;
-    }
-
-    s_ready = true;
-    if (xTaskCreate(screen_task, "claw_screen", 4096, NULL, 2, NULL) != pdPASS) {
-        s_ready = false;
+    esp_err_t err = panel_start();
+    if (err == ESP_OK) {
+        if (xTaskCreate(screen_task, "claw_screen", SCREEN_STACK_BYTES, NULL, 2, NULL) == pdPASS) {
+            return;
+        }
+        ESP_LOGE(TAG, "display task creation failed");
         panel_release();
-        s_started = false;
     }
+    ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, 0);
+    s_started = false;
 }
 
 void screen_update(bool wifi, bool gateway, float yaw)
@@ -729,7 +759,4 @@ void screen_update(bool wifi, bool gateway, float yaw)
     s_yaw = yaw;
     s_dirty = true;
     taskEXIT_CRITICAL(&s_state_lock);
-
-    /* Keep the compiler from warning about s_ready being set but not read. */
-    (void)s_ready;
 }
