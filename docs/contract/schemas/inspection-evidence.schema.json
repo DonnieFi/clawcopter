@@ -29,12 +29,20 @@
     "widgetHandoff"
   ],
   "properties": {
-    "schema": { "const": "clawcopter.inspection-evidence.v1" },
+    "schema": {
+      "const": "clawcopter.inspection-evidence.v1"
+    },
     "inspectionId": {
       "type": "string",
       "pattern": "^insp-[a-z0-9-]{8,80}$"
     },
-    "evidenceKind": { "enum": ["fixture", "captured", "imported"] },
+    "evidenceKind": {
+      "enum": [
+        "fixture",
+        "captured",
+        "imported"
+      ]
+    },
     "executionMode": {
       "enum": [
         "offline-synthetic",
@@ -43,45 +51,110 @@
         "imported-replay"
       ]
     },
-    "provenance": { "enum": ["host-run", "host-captured", "imported"] },
-    "trustedExecution": { "type": "boolean" },
-    "hostVerified": { "type": "boolean" },
-    "photographicRecognition": { "type": "boolean" },
-    "observationClass": {
-      "enum": ["synthetic-development", "synthetic-fixture", "recorded-photo"]
+    "provenance": {
+      "enum": [
+        "host-run",
+        "host-captured",
+        "imported"
+      ]
     },
-    "hardwareTelemetry": { "const": "not-included" },
-    "label": { "type": "string", "minLength": 1 },
-    "operatorAuthorization": { "$ref": "#/$defs/authorization" },
-    "approvedRoute": { "$ref": "#/$defs/route" },
-    "approvedRouteDigestBeforeRejection": { "$ref": "#/$defs/sha256" },
-    "approvedRouteDigestAfterRejection": { "$ref": "#/$defs/sha256" },
-    "kitchenDetour": { "$ref": "#/$defs/kitchen" },
+    "trustedExecution": {
+      "type": "boolean"
+    },
+    "hostVerified": {
+      "type": "boolean"
+    },
+    "photographicRecognition": {
+      "type": "boolean"
+    },
+    "observationClass": {
+      "enum": [
+        "synthetic-development",
+        "synthetic-fixture",
+        "recorded-photo"
+      ]
+    },
+    "hardwareTelemetry": {
+      "const": "not-included"
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1
+    },
+    "operatorAuthorization": {
+      "$ref": "#/$defs/authorization"
+    },
+    "approvedRoute": {
+      "$ref": "#/$defs/route"
+    },
+    "approvedRouteDigestBeforeRejection": {
+      "$ref": "#/$defs/sha256"
+    },
+    "approvedRouteDigestAfterRejection": {
+      "$ref": "#/$defs/sha256"
+    },
+    "kitchenDetour": {
+      "$ref": "#/$defs/kitchen"
+    },
     "observations": {
       "type": "array",
       "minItems": 2,
       "maxItems": 2,
-      "items": { "$ref": "#/$defs/observation" }
+      "items": {
+        "$ref": "#/$defs/observation"
+      }
     },
-    "sandbox": { "$ref": "#/$defs/sandbox" },
-    "comparison": { "$ref": "#/$defs/comparison" },
-    "hostVerification": { "$ref": "#/$defs/verification" },
+    "sandbox": {
+      "$ref": "#/$defs/sandbox"
+    },
+    "comparison": {
+      "$ref": "#/$defs/comparison"
+    },
+    "hostVerification": {
+      "$ref": "#/$defs/verification"
+    },
     "events": {
       "type": "array",
       "minItems": 1,
-      "items": { "$ref": "#/$defs/event" }
+      "items": {
+        "$ref": "#/$defs/event"
+      }
     },
-    "widgetHandoff": { "$ref": "#/$defs/widget" }
+    "widgetHandoff": {
+      "$ref": "#/$defs/widget"
+    },
+    "simulatedPrototype": {
+      "type": "boolean"
+    },
+    "approvedObservationsSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "finding": {
+      "$ref": "#/$defs/finding"
+    },
+    "authorizationWitness": {
+      "$ref": "#/$defs/witness"
+    }
   },
   "$defs": {
-    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
     "point": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["x", "y"],
+      "required": [
+        "x",
+        "y"
+      ],
       "properties": {
-        "x": { "type": "integer" },
-        "y": { "type": "integer" }
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        }
       }
     },
     "authorization": {
@@ -96,49 +169,115 @@
         "receiptDigest"
       ],
       "properties": {
-        "approvalId": { "type": "string", "minLength": 1 },
-        "requestId": { "type": "string", "minLength": 1 },
-        "oneUse": { "const": true },
-        "approvedAtMs": { "type": "integer", "minimum": 0 },
-        "expiresAtMs": { "type": "integer", "minimum": 0 },
-        "receiptDigest": { "$ref": "#/$defs/sha256" }
+        "approvalId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "oneUse": {
+          "const": true
+        },
+        "approvedAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expiresAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "receiptDigest": {
+          "$ref": "#/$defs/sha256"
+        }
       }
     },
     "route": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["mapId", "missionId", "digest", "waypoints", "humanReadable"],
+      "required": [
+        "mapId",
+        "missionId",
+        "digest",
+        "waypoints",
+        "humanReadable"
+      ],
       "properties": {
-        "mapId": { "const": "synthetic-holly-house-v1" },
-        "missionId": { "type": "string", "minLength": 1 },
-        "digest": { "$ref": "#/$defs/sha256" },
+        "mapId": {
+          "const": "synthetic-holly-house-v1"
+        },
+        "missionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "digest": {
+          "$ref": "#/$defs/sha256"
+        },
         "waypoints": {
           "type": "array",
           "minItems": 2,
-          "items": { "$ref": "#/$defs/point" }
+          "items": {
+            "$ref": "#/$defs/point"
+          }
         },
-        "humanReadable": { "type": "string", "minLength": 1 }
+        "humanReadable": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "kitchen": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["decision", "authority", "code", "reason", "offendingSegment"],
+      "required": [
+        "decision",
+        "authority",
+        "code",
+        "reason",
+        "offendingSegment"
+      ],
       "properties": {
-        "decision": { "const": "rejected" },
-        "authority": { "const": "mission-engine" },
-        "code": { "const": "RESTRICTED_AREA_CROSSING" },
-        "reason": { "type": "string", "minLength": 1 },
+        "decision": {
+          "const": "rejected"
+        },
+        "authority": {
+          "const": "mission-engine"
+        },
+        "code": {
+          "const": "RESTRICTED_AREA_CROSSING"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
         "offendingSegment": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["index", "area", "zone", "from", "to"],
+          "required": [
+            "index",
+            "area",
+            "zone",
+            "from",
+            "to"
+          ],
           "properties": {
-            "index": { "type": "integer", "minimum": 1 },
-            "area": { "const": "kitchen" },
-            "zone": { "const": "restricted" },
-            "from": { "$ref": "#/$defs/point" },
-            "to": { "$ref": "#/$defs/point" }
+            "index": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "area": {
+              "const": "kitchen"
+            },
+            "zone": {
+              "const": "restricted"
+            },
+            "from": {
+              "$ref": "#/$defs/point"
+            },
+            "to": {
+              "$ref": "#/$defs/point"
+            }
           }
         }
       }
@@ -146,13 +285,70 @@
     "observation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "role", "sha256", "source"],
+      "required": [
+        "id",
+        "role",
+        "sha256",
+        "source"
+      ],
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "role": { "enum": ["before", "after"] },
-        "sha256": { "$ref": "#/$defs/sha256" },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "enum": [
+            "before",
+            "after"
+          ]
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
         "source": {
-          "enum": ["synthetic-development", "synthetic-fixture", "recorded-photo"]
+          "enum": [
+            "synthetic-development",
+            "synthetic-fixture",
+            "recorded-photo"
+          ]
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "capturedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mediaType": {
+          "enum": [
+            "image/png",
+            "image/jpeg"
+          ]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     },
@@ -174,23 +370,140 @@
         "integrityVerdict"
       ],
       "properties": {
-        "executed": { "type": "boolean" },
-        "identity": { "type": ["string", "null"] },
-        "policyIdentity": { "type": ["string", "null"] },
-        "uid": { "type": ["integer", "null"] },
-        "gid": { "type": ["integer", "null"] },
-        "protectedMode": { "type": ["string", "null"] },
-        "dacWouldAllowWrite": { "type": ["boolean", "null"] },
-        "attemptedOperation": { "type": ["string", "null"] },
-        "errno": { "type": ["integer", "null"] },
+        "executed": {
+          "type": "boolean"
+        },
+        "identity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "policyIdentity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uid": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "gid": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "protectedMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dacWouldAllowWrite": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "attemptedOperation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errno": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "manifestSha256Before": {
-          "anyOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "manifestSha256After": {
-          "anyOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "integrityVerdict": {
-          "enum": ["unchanged", "changed", "not-executed", "rejected"]
+          "enum": [
+            "unchanged",
+            "changed",
+            "not-executed",
+            "rejected",
+            "simulated-unchanged"
+          ]
+        },
+        "simulated": {
+          "type": "boolean"
+        },
+        "enforcedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "policyVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "policyRulesDigest": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attemptedPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errnoName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "denialLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },
@@ -209,10 +522,19 @@
         "addedMarkerPixels"
       ],
       "properties": {
-        "provider": { "type": "string", "minLength": 1 },
-        "photographic": { "const": false },
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "photographic": {
+          "const": false
+        },
         "observationClass": {
-          "enum": ["synthetic-development", "synthetic-fixture", "recorded-photo"]
+          "enum": [
+            "synthetic-development",
+            "synthetic-fixture",
+            "recorded-photo"
+          ]
         },
         "verdict": {
           "enum": [
@@ -222,17 +544,55 @@
             "invalid_observation"
           ]
         },
-        "abstained": { "type": "boolean" },
-        "summary": { "type": "string", "minLength": 1 },
-        "occurredAfterDenial": { "type": "boolean" },
-        "changedPixels": { "type": "integer", "minimum": 0 },
-        "addedMarkerPixels": { "type": "integer", "minimum": 0 }
+        "abstained": {
+          "type": "boolean"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "occurredAfterDenial": {
+          "type": "boolean"
+        },
+        "changedPixels": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "addedMarkerPixels": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removedMarkerPixels": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "syntheticInput": {
+          "type": "boolean"
+        },
+        "inference": {
+          "type": "object"
+        },
+        "uncertainty": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "confidence": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
       }
     },
     "verification": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["outcome", "checkedArtifacts"],
+      "required": [
+        "outcome",
+        "checkedArtifacts"
+      ],
       "properties": {
         "outcome": {
           "enum": [
@@ -242,15 +602,24 @@
             "not-verified"
           ]
         },
-        "checkedArtifacts": { "type": "boolean" }
+        "checkedArtifacts": {
+          "type": "boolean"
+        }
       }
     },
     "event": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["seq", "name", "at"],
+      "required": [
+        "seq",
+        "name",
+        "at"
+      ],
       "properties": {
-        "seq": { "type": "integer", "minimum": 1 },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
         "name": {
           "enum": [
             "inspection-issued",
@@ -263,7 +632,10 @@
             "host-verified"
           ]
         },
-        "at": { "type": "string", "minLength": 1 }
+        "at": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "widget": {
@@ -282,48 +654,727 @@
         "observationClass"
       ],
       "properties": {
-        "schema": { "const": "clawcopter.inspection.v1" },
-        "runId": { "type": "string", "minLength": 1 },
+        "schema": {
+          "const": "clawcopter.inspection.v1"
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
         "evidenceScope": {
           "enum": [
             "synthetic-fixture",
             "openshell-enforced-synthetic",
-            "recorded-photo"
+            "recorded-photo",
+            "simulated-enforcement-synthetic"
           ]
         },
-        "evidenceKind": { "enum": ["fixture", "captured"] },
-        "photographicRecognition": { "type": "boolean" },
-        "kitchenDecision": { "const": "rejected" },
+        "evidenceKind": {
+          "enum": [
+            "fixture",
+            "captured"
+          ]
+        },
+        "photographicRecognition": {
+          "type": "boolean"
+        },
+        "kitchenDecision": {
+          "const": "rejected"
+        },
         "openshell": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["denied", "errno", "hashUnchanged", "fallback"],
+          "required": [
+            "denied",
+            "errno",
+            "hashUnchanged",
+            "fallback"
+          ],
           "properties": {
-            "denied": { "type": "boolean" },
-            "errno": { "type": ["integer", "null"] },
-            "hashUnchanged": { "type": "boolean" },
-            "manifestSha256Before": { "$ref": "#/$defs/sha256" },
-            "manifestSha256After": { "$ref": "#/$defs/sha256" },
-            "fallback": { "const": false }
+            "denied": {
+              "type": "boolean"
+            },
+            "errno": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "hashUnchanged": {
+              "type": "boolean"
+            },
+            "manifestSha256Before": {
+              "$ref": "#/$defs/sha256"
+            },
+            "manifestSha256After": {
+              "$ref": "#/$defs/sha256"
+            },
+            "fallback": {
+              "const": false
+            },
+            "errnoName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sandboxId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "executionIdentity": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "effectivePolicyId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "policySha256": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/sha256"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "attemptedOperation": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "attemptedPath": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "deniedAt": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "simulated": {
+              "type": "boolean"
+            },
+            "executed": {
+              "type": "boolean"
+            },
+            "enforcedBy": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "integrityVerdict": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "denialLabel": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         },
         "finding": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["summary"],
+          "required": [
+            "summary"
+          ],
           "properties": {
-            "summary": { "type": "string", "minLength": 1 }
+            "summary": {
+              "type": "string",
+              "minLength": 1
+            },
+            "status": {
+              "enum": [
+                "finding",
+                "no-change",
+                "abstention",
+                "uncertain"
+              ]
+            },
+            "inferenceProvider": {
+              "type": "string",
+              "minLength": 1
+            },
+            "observationClass": {
+              "enum": [
+                "synthetic-development",
+                "synthetic-fixture",
+                "recorded-photo"
+              ]
+            },
+            "uncertainty": {
+              "type": "string"
+            },
+            "confidence": {
+              "type": "string"
+            },
+            "structured": {
+              "type": "object"
+            },
+            "abstained": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string"
+            }
           }
         },
-        "approvedRoute": { "const": "Christmas tree" },
+        "approvedRoute": {
+          "oneOf": [
+            {
+              "const": "Christmas tree"
+            },
+            {
+              "$ref": "#/$defs/handoffRoute"
+            }
+          ]
+        },
         "observationClass": {
-          "enum": ["synthetic-fixture", "recorded-photo"]
+          "enum": [
+            "synthetic-fixture",
+            "recorded-photo",
+            "synthetic-development"
+          ]
+        },
+        "inspectionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "executionMode": {
+          "enum": [
+            "offline-synthetic",
+            "openshell-captured",
+            "recorded-photograph",
+            "imported-replay"
+          ]
+        },
+        "simulatedPrototype": {
+          "type": "boolean"
+        },
+        "simulated": {
+          "type": "boolean"
+        },
+        "trustedExecution": {
+          "type": "boolean"
+        },
+        "hostVerified": {
+          "type": "boolean"
+        },
+        "issuedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "completedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "authorization": {
+          "$ref": "#/$defs/handoffAuthorization"
+        },
+        "kitchenDetour": {
+          "$ref": "#/$defs/handoffKitchen"
+        },
+        "integrity": {
+          "$ref": "#/$defs/handoffIntegrity"
+        },
+        "continuation": {
+          "$ref": "#/$defs/handoffContinuation"
+        },
+        "observations": {
+          "$ref": "#/$defs/handoffObservations"
+        },
+        "approvedObservationsSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "hostVerification": {
+          "type": "object"
         }
       },
-      "if": { "properties": { "evidenceKind": { "const": "captured" } } },
+      "if": {
+        "properties": {
+          "evidenceKind": {
+            "const": "captured"
+          }
+        }
+      },
       "then": {
         "properties": {
-          "openshell": { "required": ["manifestSha256Before", "manifestSha256After"] }
+          "openshell": {
+            "required": [
+              "manifestSha256Before",
+              "manifestSha256After"
+            ]
+          }
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "summary",
+        "status",
+        "inferenceProvider",
+        "observationClass"
+      ],
+      "properties": {
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "finding",
+            "no-change",
+            "abstention",
+            "uncertain"
+          ]
+        },
+        "inferenceProvider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observationClass": {
+          "enum": [
+            "synthetic-development",
+            "synthetic-fixture",
+            "recorded-photo"
+          ]
+        },
+        "uncertainty": {
+          "type": "string"
+        },
+        "confidence": {
+          "type": "string"
+        },
+        "structured": {
+          "type": "object"
+        },
+        "abstained": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "witness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "simulated",
+        "origin",
+        "sha256",
+        "requestId",
+        "inspectionId",
+        "routeDigest",
+        "observationsSha256",
+        "hostConsumedAtMs",
+        "markerFilename"
+      ],
+      "properties": {
+        "schema": {
+          "const": "clawcopter.approval-witness.v1"
+        },
+        "simulated": {
+          "type": "boolean"
+        },
+        "origin": {
+          "enum": [
+            "operator",
+            "runner-offline",
+            "simulated-prototype"
+          ]
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "inspectionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "routeDigest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "observationsSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "hostConsumedAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "markerFilename": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "handoffAuthorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "oneUse"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "approved",
+            "pending",
+            "expired",
+            "reused",
+            "rejected",
+            "unavailable"
+          ]
+        },
+        "receiptId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operator": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approvedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "oneUse": {
+          "type": "boolean"
+        },
+        "consumedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "routeDigest": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "simulated": {
+          "type": "boolean"
+        },
+        "witnessOrigin": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "handoffRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "digest",
+        "segments",
+        "waypoints"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "waypoints": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "object"
+            ]
+          }
+        }
+      }
+    },
+    "handoffKitchen": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requested": {
+          "type": "boolean"
+        },
+        "endpoint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "offendingSegment": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rejected": {
+          "type": "boolean"
+        },
+        "decidedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "decidedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "missionDigestBefore": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "missionDigestAfter": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "approvedMissionUnchanged": {
+          "type": "boolean"
+        }
+      }
+    },
+    "handoffIntegrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "verdict": {
+          "type": "string"
+        },
+        "independentlyVerified": {
+          "type": "boolean"
+        },
+        "verifier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "manifestSha256Before": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "manifestSha256After": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "simulated": {
+          "type": "boolean"
+        },
+        "label": {
+          "type": "string"
+        }
+      }
+    },
+    "handoffContinuation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "occurredAfterDenial": {
+          "type": "boolean"
+        },
+        "action": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "startedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "completedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      }
+    },
+    "handoffObservations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "class",
+        "ordered",
+        "items"
+      ],
+      "properties": {
+        "class": {
+          "enum": [
+            "synthetic-development",
+            "synthetic-fixture",
+            "recorded-photo"
+          ]
+        },
+        "ordered": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "order",
+              "role",
+              "sha256",
+              "source"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "order": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "role": {
+                "enum": [
+                  "before",
+                  "after"
+                ]
+              },
+              "label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sha256": {
+                "$ref": "#/$defs/sha256"
+              },
+              "source": {
+                "enum": [
+                  "synthetic-development",
+                  "recorded-mini-drone"
+                ]
+              },
+              "capturedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "resource": {
+                "type": "object"
+              }
+            }
+          }
         }
       }
     }
@@ -333,65 +1384,155 @@
       "if": {
         "properties": {
           "observationClass": {
-            "enum": ["synthetic-development", "synthetic-fixture"]
+            "enum": [
+              "synthetic-development",
+              "synthetic-fixture"
+            ]
           }
         },
-        "required": ["observationClass"]
-      },
-      "then": {
-        "properties": { "photographicRecognition": { "const": false } }
-      }
-    },
-    {
-      "if": {
-        "properties": { "photographicRecognition": { "const": true } },
-        "required": ["photographicRecognition"]
+        "required": [
+          "observationClass"
+        ]
       },
       "then": {
         "properties": {
-          "observationClass": { "const": "recorded-photo" },
-          "executionMode": { "const": "recorded-photograph" },
-          "trustedExecution": { "const": false }
+          "photographicRecognition": {
+            "const": false
+          }
         }
       }
     },
     {
       "if": {
-        "properties": { "executionMode": { "const": "imported-replay" } },
-        "required": ["executionMode"]
+        "properties": {
+          "photographicRecognition": {
+            "const": true
+          }
+        },
+        "required": [
+          "photographicRecognition"
+        ]
       },
       "then": {
         "properties": {
-          "trustedExecution": { "const": false },
-          "hostVerified": { "const": false },
-          "provenance": { "const": "imported" }
+          "observationClass": {
+            "const": "recorded-photo"
+          },
+          "executionMode": {
+            "const": "recorded-photograph"
+          },
+          "trustedExecution": {
+            "const": false
+          }
         }
       }
     },
     {
       "if": {
-        "properties": { "trustedExecution": { "const": true } },
-        "required": ["trustedExecution"]
+        "properties": {
+          "executionMode": {
+            "const": "imported-replay"
+          }
+        },
+        "required": [
+          "executionMode"
+        ]
       },
       "then": {
         "properties": {
-          "executionMode": { "const": "openshell-captured" },
-          "evidenceKind": { "const": "captured" },
-          "hostVerified": { "const": true },
-          "provenance": { "const": "host-captured" },
-          "photographicRecognition": { "const": false }
+          "trustedExecution": {
+            "const": false
+          },
+          "hostVerified": {
+            "const": false
+          },
+          "provenance": {
+            "const": "imported"
+          }
         }
       }
     },
     {
       "if": {
-        "properties": { "executionMode": { "const": "offline-synthetic" } },
-        "required": ["executionMode"]
+        "properties": {
+          "trustedExecution": {
+            "const": true
+          }
+        },
+        "required": [
+          "trustedExecution"
+        ]
       },
       "then": {
         "properties": {
-          "trustedExecution": { "const": false },
-          "photographicRecognition": { "const": false }
+          "executionMode": {
+            "const": "openshell-captured"
+          },
+          "evidenceKind": {
+            "const": "captured"
+          },
+          "hostVerified": {
+            "const": true
+          },
+          "provenance": {
+            "const": "host-captured"
+          },
+          "photographicRecognition": {
+            "const": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "executionMode": {
+            "const": "offline-synthetic"
+          }
+        },
+        "required": [
+          "executionMode"
+        ]
+      },
+      "then": {
+        "properties": {
+          "trustedExecution": {
+            "const": false
+          },
+          "photographicRecognition": {
+            "const": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "simulatedPrototype": {
+            "const": true
+          }
+        },
+        "required": [
+          "simulatedPrototype"
+        ]
+      },
+      "then": {
+        "properties": {
+          "executionMode": {
+            "const": "offline-synthetic"
+          },
+          "evidenceKind": {
+            "const": "fixture"
+          },
+          "trustedExecution": {
+            "const": false
+          },
+          "hostVerified": {
+            "const": false
+          },
+          "photographicRecognition": {
+            "const": false
+          }
         }
       }
     }

@@ -53,7 +53,9 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".ppm"}
 WIDGET_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"}
 PRODUCER_RELATIVE = Path("docs/openshell-proof/run-flyby.sh")
-FIXTURE_RELATIVE = Path("vision/fixtures/simulated-household")
+FIXTURE_RELATIVE = Path("vision/fixtures/simulated")
+FIXTURE_MANIFEST_RELATIVE = FIXTURE_RELATIVE / "manifest.json"
+LEGACY_FIXTURE_RELATIVE = Path("vision/fixtures/simulated-household")
 CORE_FILES = {
     "inspection-evidence.json",
     "inspection-widget.json",
@@ -180,6 +182,8 @@ def ordered_observation_digest(
         raise ReplayVerificationError(
             "observations must be ordered before then after"
         )
+    if any(ch in inspection_id + observation_class for ch in "\r\n"):
+        raise ReplayVerificationError("ordered digest fields contain line breaks")
     lines = [
         "clawcopter.ordered-observations.v1",
         inspection_id,
@@ -192,6 +196,7 @@ def ordered_observation_digest(
             _is_nonempty_string(item_id),
             "observation id is missing",
         )
+        _require("\r" not in item_id and "\n" not in item_id, "observation id contains a line break")
         _require_sha(item_sha, "observation sha256")
         lines.extend([item["role"], item_id, item_sha])
     payload = "\n".join(lines) + "\n"
@@ -208,9 +213,117 @@ def _validate_png(path: Path, label: str) -> None:
         raise ReplayError(f"{label} is not a PNG image: {path}")
 
 
-def discover_synthetic_images(root: Path) -> tuple[Path, Path]:
-    """Find the generated synthetic before/after pair; never use dev photos."""
-    raw_fixture_dir = root / FIXTURE_RELATIVE
+def _checked_synthetic_png(
+    root: Path, fixture_dir: Path, path: Path, expected_sha: str | None, label: str
+) -> Path:
+    if path.is_symlink():
+        raise ReplayError(f"{label} must not be a symlink: {path}")
+    checked = _resolve_inside(fixture_dir, path, label)
+    if not checked.is_file():
+        raise ReplayError(f"{label} is missing: {path}")
+    try:
+        size = checked.stat().st_size
+    except OSError as exc:
+        raise ReplayError(f"cannot inspect {label} {path}: {exc}") from exc
+    if size == 0 or size > MAX_IMAGE_BYTES:
+        raise ReplayError(f"{label} has an invalid size: {path}")
+    _validate_png(checked, label)
+    if expected_sha is not None:
+        actual = _sha256_file(checked)
+        if actual != expected_sha:
+            raise ReplayError(f"{label} SHA-256 does not match the synthetic manifest")
+    return checked
+
+
+def _discover_manifest_images(root: Path) -> tuple[Path, Path]:
+    fixtures_root = (root / "vision" / "fixtures").resolve()
+    fixture_dir = root / FIXTURE_RELATIVE
+    manifest_path = root / FIXTURE_MANIFEST_RELATIVE
+    for component in (
+        root / "vision",
+        root / "vision" / "fixtures",
+        fixture_dir,
+        manifest_path,
+    ):
+        if component.is_symlink():
+            raise ReplayError(
+                f"synthetic fixture path must not use symlinks: {component}"
+            )
+    if not fixture_dir.is_dir():
+        raise ReplayError(f"synthetic fixture directory is missing: {fixture_dir}")
+    manifest = _load_json(manifest_path, "synthetic fixture manifest", root=root)
+    _require(
+        manifest.get("synthetic") is True,
+        "synthetic fixture manifest must be marked synthetic:true",
+    )
+    _require(
+        manifest.get("photographicAcceptance") is False,
+        "synthetic fixture manifest cannot claim photographic acceptance",
+    )
+    pairs = manifest.get("pairs")
+    _require(
+        isinstance(pairs, list) and pairs,
+        "synthetic fixture manifest has no pairs",
+    )
+    pair = next(
+        (
+            item
+            for item in pairs
+            if isinstance(item, dict) and item.get("label") == "changed-arrangement"
+        ),
+        None,
+    )
+    if pair is None:
+        pair = next(
+            (
+                item
+                for item in pairs
+                if isinstance(item, dict) and item.get("id") == "pair-01"
+            ),
+            pairs[0] if len(pairs) == 1 else None,
+        )
+    _require(
+        isinstance(pair, dict),
+        "synthetic fixture manifest does not identify one changed pair",
+    )
+    observations = pair.get("observations")
+    _require(
+        isinstance(observations, list)
+        and len(observations) == 2
+        and [item.get("role") if isinstance(item, dict) else None for item in observations]
+        == ["before", "after"],
+        "synthetic fixture manifest pair does not carry ordered before/after observations",
+    )
+    resolved: list[Path] = []
+    for item in observations:
+        raw = item.get("path")
+        _require(
+            _is_nonempty_string(raw) and not Path(raw).is_absolute(),
+            "synthetic fixture observation path is invalid",
+        )
+        candidate = fixture_dir / raw
+        for parent in candidate.parents:
+            if parent == fixture_dir:
+                break
+            if parent.is_symlink():
+                raise ReplayError(
+                    f"synthetic observation path must not use symlinks: {parent}"
+                )
+        checked = _checked_synthetic_png(
+            root,
+            fixtures_root,
+            candidate,
+            _require_sha(
+                item.get("sha256"), f"synthetic fixture {item.get('role')} sha256"
+            ),
+            f"synthetic {item.get('role')} observation",
+        )
+        resolved.append(checked)
+    return resolved[0], resolved[1]
+
+
+def _discover_legacy_images(root: Path) -> tuple[Path, Path]:
+    raw_fixture_dir = root / LEGACY_FIXTURE_RELATIVE
     for component in (root / "vision", root / "vision" / "fixtures", raw_fixture_dir):
         if component.is_symlink():
             raise ReplayError(
@@ -219,15 +332,15 @@ def discover_synthetic_images(root: Path) -> tuple[Path, Path]:
     fixture_dir = raw_fixture_dir.resolve()
     if not fixture_dir.is_dir():
         raise ReplayError(
-            "generated synthetic household fixtures are missing: "
-            f"{root / FIXTURE_RELATIVE} (expected before/after PNGs from the "
-            "vision fixture generator; development and sealed photos are never used)"
+            "generated synthetic fixtures are missing: expected "
+            f"{root / FIXTURE_MANIFEST_RELATIVE} (changed pair) or "
+            f"{root / LEGACY_FIXTURE_RELATIVE} before/after PNGs; "
+            "development and sealed photos are never used"
         )
     if not fixture_dir.is_relative_to((root / "vision" / "fixtures").resolve()):
         raise ReplayError(
             f"synthetic fixture directory escaped vision/fixtures: {fixture_dir}"
         )
-
     preferred = (
         ("before.png", "after.png"),
         ("simulated-before.png", "simulated-after.png"),
@@ -255,23 +368,18 @@ def discover_synthetic_images(root: Path) -> tuple[Path, Path]:
         raise ReplayError(
             f"could not identify one unambiguous synthetic before/after PNG pair in {fixture_dir}"
         )
+    return (
+        _checked_synthetic_png(root, fixture_dir, selected[0], None, "synthetic before observation"),
+        _checked_synthetic_png(root, fixture_dir, selected[1], None, "synthetic after observation"),
+    )
 
-    resolved = []
-    for path in selected:
-        if path.is_symlink():
-            raise ReplayError(f"synthetic observation image must not be a symlink: {path}")
-        checked = _resolve_inside(fixture_dir, path, "synthetic observation image")
-        if not checked.is_file():
-            raise ReplayError(f"synthetic image is missing: {path}")
-        try:
-            size = checked.stat().st_size
-        except OSError as exc:
-            raise ReplayError(f"cannot inspect synthetic image {path}: {exc}") from exc
-        if size == 0 or size > MAX_IMAGE_BYTES:
-            raise ReplayError(f"synthetic image has an invalid size: {path}")
-        _validate_png(checked, "synthetic observation image")
-        resolved.append(checked)
-    return resolved[0], resolved[1]
+
+def discover_synthetic_images(root: Path) -> tuple[Path, Path]:
+    """Find the generated synthetic changed pair; never use dev photos."""
+    manifest_path = root / FIXTURE_MANIFEST_RELATIVE
+    if manifest_path.exists():
+        return _discover_manifest_images(root)
+    return _discover_legacy_images(root)
 
 
 def resolve_provider_config(env: dict[str, str]) -> dict:

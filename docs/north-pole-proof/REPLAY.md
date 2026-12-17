@@ -82,14 +82,15 @@ scripts/north-pole-replay.sh --help
   overrides are respected. Locked dependencies must be available in the local
   Cargo cache for a genuinely offline clean checkout; a missing dependency or
   failed build is a fail-closed prerequisite error.
-- Generated synthetic household observations under
-  `vision/fixtures/simulated-household/`. They must contain one unambiguous
-  before/after PNG pair. Preferred names are `before.png` and `after.png`;
-  replay also accepts one unambiguous filename containing `before` and one
-  containing `after` (for example `simulated-before.png` /
-  `simulated-after.png`). Both files must be non-empty PNGs. Replay never falls
-  back to `vision/fixtures/dev`, `vision/fixtures/heldout`, real photographs or
-  sealed inputs.
+- Generated synthetic household observations described by
+  `vision/fixtures/simulated/manifest.json` (currently the
+  `changed-arrangement` pair at `pair-01/first.png` and `pair-01/second.png`).
+  The manifest must be marked `synthetic: true` with
+  `photographicAcceptance: false`, and both image SHA-256 values must match.
+  Replay also accepts the legacy unambiguous
+  `vision/fixtures/simulated-household/` before/after PNG layout. All files
+  must be non-empty PNGs. Replay never falls back to `vision/fixtures/dev`,
+  `vision/fixtures/heldout`, real photographs or sealed inputs.
 - A running local photographic provider on loopback:
   - `CLAWCOPTER_PHOTOGRAPHIC_ENDPOINT`, default
     `http://127.0.0.1:11434`.
@@ -164,7 +165,7 @@ Replay prints a compact preflight and then a stage timeline:
 
 ```text
 North Pole offline replay — FRESH SYNTHETIC RUN · LOCAL ONLY
-[preflight] synthetic fixtures: vision/fixtures/simulated-household/... (SYNTHETIC OBSERVATIONS, not photographs)
+[preflight] synthetic fixtures: vision/fixtures/simulated/pair-01/... (SYNTHETIC OBSERVATIONS, not photographs)
 [preflight] local loopback photographic provider: http://127.0.0.1:11434 model=qwen3.5:9b (no paid/cloud service)
 [preflight] provider endpoint reachable
 [build] Rust mission tools already present
@@ -276,6 +277,23 @@ tests and report those two separately, or install the widget devDependency
 through the repository's approved procedure. Replay itself requires no Node
 packages.
 
+Packaging validation uses the installed OpenClaw tooling and also requires
+the plugin's pinned devDependencies (`esbuild` 0.28.2 and TypeScript
+7.1.0-dev.20261028.1 in `plugin/package.json`). From a checkout where those
+dependencies are installed, run:
+
+```sh
+env -u NODE_PATH openclaw plugins lint --root plugin --json
+env -u NODE_PATH openclaw plugins validate --root plugin --json
+```
+
+If the checkout has no `plugin/node_modules`, either install the pinned
+devDependencies with the repository's approved procedure or run the same
+commands with `NODE_PATH` pointing at the installed OpenClaw toolchain's
+`node_modules` (the documented packaging prerequisite). A validation failure
+caused solely by missing esbuild is a dependency-prerequisite failure, not a
+manifest mismatch; do not hide it by editing the manifest.
+
 The unit tests use clearly labelled temporary TEST FIXTURE bundles; they are
 not live runs or OpenShell evidence. They cover the fixed ordered-observation
 digest vector, valid bundle consistency, finding/digest/resource/byte swaps,
@@ -313,8 +331,8 @@ fallbacks.
   installs a widget bundle, starts OpenShell or touches an existing sandbox.
 - It never needs an OpenClaw account, API key, Paid service, cloud inference,
   telemetry upload or private photograph.
-- Only generated synthetic observations under
-  `vision/fixtures/simulated-household/` are passed to the producer. The
+- Only generated synthetic observations from the synthetic manifest pair under
+  `vision/fixtures/simulated/` are passed to the producer. The
   provider endpoint is restricted to loopback `http`, and the producer command
   uses `--provider photographic` with the synthetic observation class kept as
   `synthetic-development`.

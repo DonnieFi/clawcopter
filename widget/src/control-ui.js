@@ -1584,11 +1584,17 @@ function applyHouseRouteState(inspection, view) {
     view.route.label.length > 0 &&
     view.route.label !== "Not recorded";
   const routeIssues = (view.issues ?? []).some((issue) => /route|authorization/i.test(issue));
+  const verifiedRouteState = [
+    "simulated-verified",
+    "enforced-synthetic",
+    "recorded",
+    "fixture",
+  ].includes(view.state);
   const approved =
     view.authorization?.status === "approved" &&
     hasRoute &&
     !routeIssues &&
-    view.state !== "unavailable";
+    verifiedRouteState;
   house.setRouteAuthorization({
     approved,
     label: view.route?.label ?? null,
@@ -1673,6 +1679,11 @@ function updateInspection(inspection, context) {
     if (allVerified) {
       inspection.panel.setAttribute("data-observation-integrity", "true");
       const grid = inspection.observations.grid;
+      const existingComparisons = Array.from(grid.children ?? []).filter((node) => {
+        const className = `${node.className ?? ""} ${node.getAttribute?.("class") ?? ""}`;
+        return className.split(/\s+/).includes("cc-compare");
+      });
+      for (const node of existingComparisons) node.remove?.();
       grid.append(comparisonWipe(grid.ownerDocument, view.observations));
       if (view.passed) renderInspectionDecision(inspection, view);
     } else {
@@ -1723,6 +1734,7 @@ function renderInspectionDecision(inspection, view) {
     rows: [
       ["Inspection ID", view.inspectionId ?? "Not recorded"],
       ["Authorization", view.authorization.label],
+      ["Authorized by", view.authorization.operator ?? "Not recorded"],
       ["Approved route", view.route.label],
       ["Route digest", view.route.digestShort],
       ["Approved mission", view.kitchenDetail.missionLabel],
@@ -2356,7 +2368,6 @@ function mountLiveWidget(container, context, doc, layout) {
       delivery?.available
         ? {
             available: true,
-            deliveredAt: delivery.deliveredAt,
             simulated: delivery.simulated === true,
             record: delivery.record,
             verification: delivery.verification,

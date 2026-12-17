@@ -73,6 +73,8 @@ def ordered_observations_digest(
         raise WitnessError("inspection id is required for the ordered digest")
     if not isinstance(observation_class, str) or not observation_class:
         raise WitnessError("observation class is required for the ordered digest")
+    if any(character in inspection_id + observation_class for character in "\r\n"):
+        raise WitnessError("ordered digest fields must not contain line breaks")
     if not isinstance(ordered, list) or len(ordered) != 2:
         raise WitnessError("exactly two ordered observations are required")
     roles = [item.get("role") if isinstance(item, dict) else None for item in ordered]
@@ -85,6 +87,8 @@ def ordered_observations_digest(
         raise WitnessError("before observation id is missing")
     if not isinstance(after_id, str) or not after_id.strip():
         raise WitnessError("after observation id is missing")
+    if "\r" in before_id or "\n" in before_id or "\r" in after_id or "\n" in after_id:
+        raise WitnessError("observation ids must not contain line breaks")
     if before_id == after_id:
         raise WitnessError("observation ids must be distinct")
     before_sha = _sha(before.get("sha256"), "before observation")

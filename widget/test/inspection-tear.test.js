@@ -1,12 +1,16 @@
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/node";
 import assert from "node:assert/strict";
-import { summarizeInspection } from "../../plugin/browser/inspection.mjs";
+import {
+  computeOrderedObservationsSha256,
+  summarizeInspection,
+} from "../../plugin/browser/inspection.mjs";
 import { buildSyntheticInspectionRecord } from "../../plugin/browser/inspection-fixtures.mjs";
 
 function baseRecord(suffix) {
   const record = buildSyntheticInspectionRecord("complete");
-  record.runId = "test-" + suffix;
+  const safeSuffix = String(suffix).replace(/[^A-Za-z0-9._-]/g, "_");
+  record.runId = "test-" + safeSuffix;
   record.inspectionId = record.runId;
   record.evidenceScope = "openshell-enforced-synthetic";
   record.evidenceKind = "captured";
@@ -21,6 +25,11 @@ function baseRecord(suffix) {
     observationClass: "synthetic-fixture",
     uncertainty: "Synthetic test data.",
   };
+  record.approvedObservationsSha256 = computeOrderedObservationsSha256({
+    inspectionId: record.runId,
+    observationClass: record.observationClass,
+    items: record.observations.items,
+  });
   return record;
 }
 
@@ -33,6 +42,7 @@ propTest("relabeling synthetic input cannot establish photo recognition", { maxR
       evidenceKind: "captured",
       manifestSha256: record.integrity.manifestSha256After,
       routeDigest: record.approvedRoute.digest,
+      observationsSha256: record.approvedObservationsSha256,
       denialErrno: record.openshell.errno,
     };
 

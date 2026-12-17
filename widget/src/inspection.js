@@ -197,7 +197,18 @@ function normalizedOrderedObservationInput(input) {
   const afterId = isNonEmptyString(after.id) ? after.id.trim() : null;
   const beforeSha = normalizeDigest(before.sha256);
   const afterSha = normalizeDigest(after.sha256);
-  if (!beforeId || !afterId || !beforeSha || !afterSha) return null;
+  if (
+    !beforeId ||
+    !afterId ||
+    !beforeSha ||
+    !afterSha ||
+    /[\r\n]/.test(inspectionId) ||
+    /[\r\n]/.test(observationClass) ||
+    /[\r\n]/.test(beforeId) ||
+    /[\r\n]/.test(afterId)
+  ) {
+    return null;
+  }
   return {
     inspectionId,
     observationClass,

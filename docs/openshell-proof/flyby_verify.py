@@ -306,7 +306,13 @@ def _observations(
         if not isinstance(item, dict):
             raise FlybyVerificationError("observation item is malformed")
         item_id = item.get("id")
-        if not isinstance(item_id, str) or not item_id.strip() or item_id in ids:
+        if (
+            not isinstance(item_id, str)
+            or not item_id.strip()
+            or "\r" in item_id
+            or "\n" in item_id
+            or item_id in ids
+        ):
             raise FlybyVerificationError("observation id is missing or duplicated")
         ids.add(item_id)
         if item.get("role") != role:
@@ -734,6 +740,9 @@ def _simulated_widget(
         "inspectionId": inspection_id,
         "evidenceScope": "simulated-enforcement-synthetic",
         "evidenceKind": "fixture",
+        "executionMode": "offline-synthetic",
+        "trustedExecution": False,
+        "hostVerified": False,
         "photographicRecognition": False,
         "observationClass": "synthetic-development",
         "simulatedPrototype": True,

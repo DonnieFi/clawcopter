@@ -14,7 +14,7 @@ hardware flight, OpenShell capture or photographic acceptance.
      python3 -B -m unittest discover -s scripts/tests -p 'test_*.py' -v
    ```
 
-   Expect all tests in `scripts/tests` to pass (21 at the time of writing);
+   Expect all tests in `scripts/tests` to pass (22 at the time of writing);
    the bundles are labelled temporary test fixtures, not live evidence.
 
 2. Run the offline replay:
@@ -86,7 +86,7 @@ hardware flight, OpenShell capture or photographic acceptance.
   (`executed: false`, `enforcedBy: "offline-simulation"`) and all enforcement
   labels. Simulated denial is not OpenShell.
 - **Who took the images?** Nobody. The observations are generated synthetic
-  household images from `vision/fixtures/simulated-household`, not
+  household images from `vision/fixtures/simulated/pair-01`, not
   photographs and not drone-captured footage.
 - **What was approved?** One simulated exact route from the dining-room table
   to the bay-window tree, with the kitchen detour rejected by the Rust segment

@@ -4,6 +4,9 @@ exports.LIVE_COMMANDS = exports.ACTION_TO_COMMAND = exports.REQUEST_TIMEOUT_MS =
 exports.createTypeScriptAdapter = createTypeScriptAdapter;
 exports.registerTypeScriptAdapter = registerTypeScriptAdapter;
 const worker_client_cjs_1 = require("./worker-client.cjs");
+// Shared with the default JavaScript path. The relative path resolves from
+// the generated dist/adapter output back to plugin/src.
+const inspectionDelivery = require('../../src/inspection-delivery.cjs');
 exports.DEFAULT_NODE_TIMEOUT_MS = 3_000;
 exports.DEFAULT_WORKER_TIMEOUT_MS = 1_000;
 exports.FRESHNESS_TTL_MS = 2_000;
@@ -535,6 +538,11 @@ function registerTypeScriptAdapter(api, options = {}) {
                 });
             }
         }, { scope: 'operator.read', profileAccess: 'required' });
+        const deliveryClock = typeof options.now === 'function' ? options.now : () => Date.now();
+        api.registerGatewayMethod('clawcopter.inspection', inspectionDelivery.createInspectionDeliveryHandler({
+            getDeliveryDir: () => config.inspectionDeliveryDir,
+            now: deliveryClock,
+        }), { scope: 'operator.read', profileAccess: 'required' });
     }
     if (typeof api.registerService === 'function') {
         api.registerService({

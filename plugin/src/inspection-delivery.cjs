@@ -104,6 +104,14 @@ function canonicalOrderedObservationDigest({ inspectionId, observationClass, bef
   ) {
     return null;
   }
+  if (
+    /[\r\n]/.test(inspectionId) ||
+    /[\r\n]/.test(observationClass) ||
+    /[\r\n]/.test(before.id) ||
+    /[\r\n]/.test(after.id)
+  ) {
+    return null;
+  }
   const material = [
     ORDERED_OBSERVATIONS_DIGEST_PREFIX,
     inspectionId,
@@ -364,6 +372,9 @@ function validateObservations(record, verification, requireStructured) {
       return failure('OBSERVATION_MISMATCH', `observation ${index + 1} id is missing`);
     }
     const id = item.id.trim();
+    if (/[\r\n]/.test(id)) {
+      return failure('OBSERVATION_MISMATCH', `observation ${index + 1} id contains a line break`);
+    }
     if (seenIds.has(id)) {
       return failure('OBSERVATION_MISMATCH', `observation id ${id} is duplicated`);
     }

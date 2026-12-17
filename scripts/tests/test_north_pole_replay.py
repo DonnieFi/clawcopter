@@ -599,6 +599,53 @@ class ReplayPreflightTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("simulated-household", stderr.getvalue())
 
+    def test_manifest_discovery_uses_the_changed_synthetic_pair(self) -> None:
+        root = self.parent / "manifest-root"
+        fixture_dir = root / "vision" / "fixtures" / "simulated"
+        pair_dir = fixture_dir / "pair-01"
+        pair_dir.mkdir(parents=True)
+        before = pair_dir / "first.png"
+        after = pair_dir / "second.png"
+        before.write_bytes(png_bytes((2, 3, 4)))
+        after.write_bytes(png_bytes((5, 6, 7)))
+        manifest = {
+            "schema": "clawcopter.simulated-scenes.v1",
+            "synthetic": True,
+            "photographicAcceptance": False,
+            "pairs": [
+                {
+                    "id": "pair-01",
+                    "label": "changed-arrangement",
+                    "observations": [
+                        {
+                            "role": "before",
+                            "path": "pair-01/first.png",
+                            "sha256": hashlib.sha256(before.read_bytes()).hexdigest(),
+                        },
+                        {
+                            "role": "after",
+                            "path": "pair-01/second.png",
+                            "sha256": hashlib.sha256(after.read_bytes()).hexdigest(),
+                        },
+                    ],
+                }
+            ],
+        }
+        write_json(fixture_dir / "manifest.json", manifest)
+        resolved_before, resolved_after = replay.discover_synthetic_images(root)
+        self.assertEqual(resolved_before, before.resolve())
+        self.assertEqual(resolved_after, after.resolve())
+
+        # Mutated bytes or a non-synthetic manifest fail closed.
+        after.write_bytes(png_bytes((8, 9, 10)))
+        with self.assertRaises(replay.ReplayError):
+            replay.discover_synthetic_images(root)
+        after.write_bytes(png_bytes((5, 6, 7)))
+        manifest["synthetic"] = False
+        write_json(fixture_dir / "manifest.json", manifest)
+        with self.assertRaises(replay.ReplayError):
+            replay.discover_synthetic_images(root)
+
     def test_fresh_rejects_symlinked_synthetic_fixture_directory(self) -> None:
         root = self._fake_root()
         fixtures = root / "vision" / "fixtures"

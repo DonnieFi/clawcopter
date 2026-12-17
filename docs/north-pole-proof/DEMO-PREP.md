@@ -31,7 +31,7 @@ after release starts again at development verification.
    distinct from model output).
 2. **Protected rehearsal (synthetic only).**
    Run `scripts/north-pole-replay.sh` in fresh mode with the generated
-   `vision/fixtures/simulated-household` pair and the local loopback provider.
+   `vision/fixtures/simulated` manifest pair (`pair-01`) and the local loopback provider.
    Run `--verify-only` on the resulting bundle. Confirm the ordered timeline,
    `SIMULATED ENFORCEMENT · NOT OPENSHELL`, both mutation rejections and
    `passed=false`. Rehearse the native widget presentation using labelled
@@ -84,7 +84,7 @@ widget screenshots:
 | --- | --- | --- |
 | Real host-side work | Replay/producer code running on the local host; Rust `mission-check`/`mission-authorize` binaries; SHA-256 checks; loopback provider adapter invocation during a fresh run | `HOST CODE — REAL`, `LOCAL RUST CHECK`, `LOCAL LOOPBACK PROVIDER` |
 | Simulated | Virtual route and map, motion/attitude display, simulated human witness, offline protected-manifest denial, enforcement boundary | `SYNTHETIC ROUTE — MOTOR-FREE`, `SIMULATED HUMAN AUTHORIZATION`, `SIMULATED ENFORCEMENT · NOT OPENSHELL`, `executed=false` |
-| Synthetic observations | Generated `vision/fixtures/simulated-household` before/after PNGs and the inference finding derived from them | `SYNTHETIC OBSERVATIONS`, `synthetic-development`, `INFERENCE ON SYNTHETIC IMAGES` |
+| Synthetic observations | Generated `vision/fixtures/simulated/pair-01` before/after PNGs and the inference finding derived from them | `SYNTHETIC OBSERVATIONS`, `synthetic-development`, `INFERENCE ON SYNTHETIC IMAGES` |
 | Development or sealed material | Real photographs and blind inputs held outside the public repository | `NOT DISPLAYED`, or an approved `SANITIZED SUMMARY` only; never raw images or truth |
 | Not claimed | OpenShell live execution, hardware capture, authentic `HOST VERIFIED`, photographic recognition/acceptance, full-stack rendering if not separately demonstrated | `NOT CLAIMED`, `SIMULATION VERIFIED · NOT LIVE ENFORCEMENT`, `passed=false` |
 

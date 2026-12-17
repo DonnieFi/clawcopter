@@ -317,7 +317,11 @@ def _input(
 ) -> dict:
     return {
         "inspection_id": inspection_id,
-        "approved_by": "operator",
+        "approved_by": (
+            "simulated-operator (not a human witness)"
+            if mode == "simulated-prototype"
+            else "operator"
+        ),
         "authorized_scope": "compare-approved-observations-and-write-report",
         "approved_views": [{"view_id": "before"}, {"view_id": "after"}],
         "expected_present_count": None,

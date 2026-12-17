@@ -119,6 +119,27 @@ python3 -B docs/contract/validate.py
 
 These checks use fixtures. No board, Wi-Fi credentials or Gateway access required.
 
+## North Pole proof offline prototype (local synthetic only)
+
+The development branch includes a single offline synthetic prototype that
+connects simulated operator authorization, Rust mission validation, a
+deterministic simulated protected-write boundary, a real local loopback
+photographic inference adapter on generated synthetic household images,
+independent host verification, the native widget handoff and mutation-rejecting
+offline replay:
+
+```sh
+scripts/north-pole-replay.sh
+```
+
+The strongest label is `SIMULATION VERIFIED · NOT LIVE ENFORCEMENT`. A
+simulated denial is labelled `SIMULATED ENFORCEMENT · NOT OPENSHELL`; synthetic
+findings stay `photographicRecognition: false` and are not photographic
+acceptance. No hardware, Gateway activation, live OpenShell run, real
+photograph or sealed input is used. See
+[docs/north-pole-proof/REPLAY.md](docs/north-pole-proof/REPLAY.md) and
+[docs/north-pole-proof/CONTRACT.md](docs/north-pole-proof/CONTRACT.md).
+
 Built for the OpenClaw Holiday Hackathon. The banner illustrates the idea, not a flight test.
 
 ## Development display
