@@ -22,7 +22,7 @@ export function summarizeInspection(record) {
   };
 
   if (!isRecord(record) || record.schema !== INSPECTION_SCHEMA) return unavailable;
-  if (typeof record.runId !== "string" || record.runId.length === 0) return unavailable;
+  if (typeof record.runId !== "string" || record.runId.trim().length === 0) return unavailable;
   if (record.evidenceScope === "synthetic-fixture") {
     return {
       state: "fixture",
@@ -43,13 +43,13 @@ export function summarizeInspection(record) {
   const enforced =
     isRecord(shell) &&
     shell.denied === true &&
-    (shell.errno === 13 || shell.errno === "EPERM") &&
+    (shell.errno === 13 || shell.errno === 1) &&
     shell.hashUnchanged === true &&
     shell.fallback === false;
   const kitchenOk = record.kitchenDecision === "rejected";
   const finding = isRecord(record.finding) ? record.finding : null;
   const findingText =
-    finding && typeof finding.summary === "string" ? finding.summary : null;
+    finding && typeof finding.summary === "string" ? finding.summary.trim() : null;
 
   if (!enforced || !kitchenOk || !findingText) {
     return {

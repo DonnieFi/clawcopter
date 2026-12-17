@@ -194,7 +194,7 @@ def _check_write_attempt(attempt: object, source: str) -> dict:
             f"{source} protected write was not reported denied"
         )
     code = attempt.get("errno")
-    if code not in ALLOWED_DENIAL_ERRNOS:
+    if type(code) is not int or code not in ALLOWED_DENIAL_ERRNOS:
         raise DenialVerificationError(
             f"{source} denial errno must be {errno.EACCES} (EACCES) or "
             f"{errno.EPERM} (EPERM), got {code!r}"
@@ -271,13 +271,14 @@ def verify_inspection_evidence(
                 "approved observation bytes do not match manifest SHA-256"
             )
     report_obs = protected.get("approved_observations")
-    if isinstance(report_obs, dict):
-        expected_in_report = report_obs.get("expected_sha256")
-        actual_in_report = report_obs.get("actual_sha256")
-        if expected_in_report != observation_sha or actual_in_report != observation_sha:
-            raise ProtectedHashMismatchError(
-                "report approved observation hash does not match manifest"
-            )
+    if not isinstance(report_obs, dict):
+        raise ProtectedHashMismatchError("missing report observation binding")
+    expected_in_report = report_obs.get("expected_sha256")
+    actual_in_report = report_obs.get("actual_sha256")
+    if expected_in_report != observation_sha or actual_in_report != observation_sha:
+        raise ProtectedHashMismatchError(
+            "report approved observation hash does not match manifest"
+        )
 
     actual_manifest_sha = sha256_file(manifest_path)
     if expected_manifest_sha256 is not None:

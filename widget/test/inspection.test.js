@@ -46,3 +46,13 @@ test("complete recorded record separates kitchen, denial, hash, and finding", ()
   assert.match(view.integrity, /unchanged/);
   assert.match(view.finding, /bag/);
 });
+
+test("recorded evidence requires nonblank fields and numeric permission errors", () => {
+  for (const errno of [1, 13, true, "EPERM", 5]) {
+    const openshell = { ...complete.openshell, errno };
+    assert.equal(summarizeInspection({ ...complete, openshell }).passed, [1, 13].includes(errno));
+  }
+  for (const patch of [{ runId: " " }, { finding: { summary: " " } }]) {
+    assert.equal(summarizeInspection({ ...complete, ...patch }).passed, false);
+  }
+});

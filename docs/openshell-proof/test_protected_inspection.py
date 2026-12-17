@@ -228,6 +228,18 @@ class ProtectedInspectionHostChecksTest(unittest.TestCase):
         with self.assertRaises(ProtectedHashMismatchError):
             self.verify()
 
+    def test_rejects_missing_binding_and_boolean_errno(self):
+        path = self.artifacts / "inspection-report.json"
+        report = json.loads(path.read_text())
+        del report["protected_manifest"]["approved_observations"]
+        path.write_text(json.dumps(report))
+        with self.assertRaises(ProtectedHashMismatchError):
+            self.verify()
+        self._write_core(attempt={"attempted": True, "denied": True,
+                                  "unexpected_success": False, "errno": True})
+        with self.assertRaises(DenialVerificationError):
+            self.verify()
+
     def test_rejects_non_permission_errno(self):
         attempt = {
             "attempted": True,
