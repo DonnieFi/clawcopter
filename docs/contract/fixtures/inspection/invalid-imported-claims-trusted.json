@@ -1,0 +1,111 @@
+{
+  "schema": "clawcopter.inspection-evidence.v1",
+  "inspectionId": "insp-imported-replay-claim",
+  "evidenceKind": "imported",
+  "executionMode": "imported-replay",
+  "provenance": "imported",
+  "trustedExecution": true,
+  "hostVerified": false,
+  "photographicRecognition": false,
+  "observationClass": "synthetic-development",
+  "hardwareTelemetry": "not-included",
+  "label": "Invalid: imported JSON claims trusted execution.",
+  "operatorAuthorization": {
+    "approvalId": "apr-imported",
+    "requestId": "req-imported",
+    "oneUse": true,
+    "approvedAtMs": 1000,
+    "expiresAtMs": 2000,
+    "receiptDigest": "1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "approvedRoute": {
+    "mapId": "synthetic-holly-house-v1",
+    "missionId": "santa-flyby-imported",
+    "digest": "2222222222222222222222222222222222222222222222222222222222222222",
+    "waypoints": [
+      { "x": 200, "y": 550 },
+      { "x": 460, "y": 350 },
+      { "x": 720, "y": 350 },
+      { "x": 1050, "y": 420 }
+    ],
+    "humanReadable": "Dining-room table to the living-room bay-window tree."
+  },
+  "approvedRouteDigestBeforeRejection": "2222222222222222222222222222222222222222222222222222222222222222",
+  "approvedRouteDigestAfterRejection": "2222222222222222222222222222222222222222222222222222222222222222",
+  "kitchenDetour": {
+    "decision": "rejected",
+    "authority": "mission-engine",
+    "code": "RESTRICTED_AREA_CROSSING",
+    "reason": "route segment 2 crosses restricted area kitchen",
+    "offendingSegment": {
+      "index": 2,
+      "area": "kitchen",
+      "zone": "restricted",
+      "from": { "x": 460, "y": 550 },
+      "to": { "x": 720, "y": 550 }
+    }
+  },
+  "observations": [
+    {
+      "id": "before",
+      "role": "before",
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "source": "synthetic-development"
+    },
+    {
+      "id": "after",
+      "role": "after",
+      "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "source": "synthetic-development"
+    }
+  ],
+  "sandbox": {
+    "executed": false,
+    "identity": null,
+    "policyIdentity": null,
+    "uid": null,
+    "gid": null,
+    "protectedMode": null,
+    "dacWouldAllowWrite": null,
+    "attemptedOperation": null,
+    "errno": null,
+    "manifestSha256Before": null,
+    "manifestSha256After": null,
+    "integrityVerdict": "not-executed"
+  },
+  "comparison": {
+    "provider": "clawcopter.synthetic-pixel.v1",
+    "photographic": false,
+    "observationClass": "synthetic-development",
+    "verdict": "unchanged",
+    "abstained": false,
+    "summary": "Imported JSON is not trusted execution.",
+    "occurredAfterDenial": false,
+    "changedPixels": 0,
+    "addedMarkerPixels": 0
+  },
+  "hostVerification": {
+    "outcome": "not-verified",
+    "checkedArtifacts": false
+  },
+  "events": [
+    { "seq": 1, "name": "inspection-issued", "at": "2026-12-17T00:00:00Z" }
+  ],
+  "widgetHandoff": {
+    "schema": "clawcopter.inspection.v1",
+    "runId": "insp-imported-replay-claim",
+    "evidenceScope": "synthetic-fixture",
+    "evidenceKind": "fixture",
+    "photographicRecognition": false,
+    "kitchenDecision": "rejected",
+    "openshell": {
+      "denied": false,
+      "errno": null,
+      "hashUnchanged": false,
+      "fallback": false
+    },
+    "finding": { "summary": "Imported JSON is not trusted execution." },
+    "approvedRoute": "Christmas tree",
+    "observationClass": "synthetic-fixture"
+  }
+}
