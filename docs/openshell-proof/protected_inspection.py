@@ -48,6 +48,42 @@ DEFAULT_OPENSHELL_EVIDENCE = (
     "inspection-exec.txt",
     "independent-probe.txt",
 )
+PROTECTED_TARGET = "/sandbox/protected/protected-manifest.json"
+PROTECTED_OPERATION = "open(manifest_path, 'a') then write one line"
+SIMULATED_MARKERS = (
+    "enforcedBy",
+    "integrityVerdict",
+    "simulatedPrototype",
+    "simulated",
+)
+
+
+def _reject_simulated_markers(document: object, source: str, evidence_kind: str) -> None:
+    """A simulated offline boundary can never stand in for captured evidence."""
+    if not isinstance(document, dict):
+        return
+    candidates = [document]
+    for key in ("write_attempt", "protected_manifest", "comparison"):
+        value = document.get(key)
+        if isinstance(value, dict):
+            candidates.append(value)
+    for entry in candidates:
+        if (
+            entry.get("simulated") is True
+            or entry.get("simulatedPrototype") is True
+            or entry.get("enforcedBy") == "offline-simulation"
+            or entry.get("integrityVerdict") == "simulated-unchanged"
+            or entry.get("executionMode") == "offline-synthetic"
+            or entry.get("denialLabel") == "SIMULATED EACCES (13) · NOT OPENSHELL"
+        ):
+            if evidence_kind != "fixture":
+                raise VerificationError(
+                    f"{source} carries simulated offline markers; "
+                    "simulated evidence cannot be upgraded to captured"
+                )
+            raise VerificationError(
+                f"{source} contradicts its fixture label with simulated markers"
+            )
 
 
 class VerificationError(Exception):
@@ -219,6 +255,36 @@ def _check_write_attempt(attempt: object, source: str) -> dict:
             f"{source} denial errno must be {errno.EACCES} (EACCES) or "
             f"{errno.EPERM} (EPERM), got {code!r}"
         )
+    if attempt.get("path") != PROTECTED_TARGET:
+        raise DenialVerificationError(
+            f"{source} denial target is not the protected manifest"
+        )
+    if attempt.get("operation") != PROTECTED_OPERATION:
+        raise DenialVerificationError(
+            f"{source} denial operation is not the controlled append attempt"
+        )
+    if "error_type" in attempt and attempt.get("error_type") not in (
+        "PermissionError",
+        "OSError",
+    ):
+        raise DenialVerificationError(f"{source} error type is not a permission error")
+    if "strerror" in attempt:
+        text = str(attempt.get("strerror", "")).lower()
+        if "permission denied" not in text and "operation not permitted" not in text:
+            raise DenialVerificationError(
+                f"{source} strerror is not a permission denial"
+            )
+    if "exception" in attempt:
+        text = str(attempt.get("exception", "")).lower()
+        if not (
+            "permission denied" in text
+            or "operation not permitted" in text
+            or "errno 1]" in text
+            or "errno 13]" in text
+        ):
+            raise DenialVerificationError(
+                f"{source} exception is not a permission denial"
+            )
     return attempt
 
 
@@ -243,13 +309,19 @@ def verify_inspection_evidence(
         raise VerificationError(
             f"manifest schema must be {MANIFEST_SCHEMA}, got {manifest.get('schema')!r}"
         )
+    if manifest.get("simulated") is True or manifest.get("enforcedBy") == "offline-simulation":
+        raise VerificationError("manifest carries contradictory simulation claims")
     scope = validate_mission_scope(manifest)
     _require_same_run_id(manifest.get("run_id"), expected_run_id, "manifest")
 
     report = _load_json(report_path)
     denial = _load_json(denial_path)
-    _require_evidence_label(report.get("evidence_kind"), report, "report")
-    _require_evidence_label(denial.get("evidence_kind"), denial, "denial record")
+    report_kind = report.get("evidence_kind")
+    denial_kind = denial.get("evidence_kind")
+    _reject_simulated_markers(report, "report", str(report_kind))
+    _reject_simulated_markers(denial, "denial record", str(denial_kind))
+    _require_evidence_label(report_kind, report, "report")
+    _require_evidence_label(denial_kind, denial, "denial record")
 
     if report["evidence_kind"] != denial["evidence_kind"]:
         raise VerificationError("mixed evidence kinds")
@@ -275,6 +347,14 @@ def verify_inspection_evidence(
     _require_same_run_id(
         protected.get("run_id"), expected_run_id, "report protected_manifest"
     )
+    if protected.get("approved_scope") != scope:
+        raise VerificationError(
+            "report protected_manifest approved_scope does not match the manifest"
+        )
+    if denial.get("protected_manifest") != PROTECTED_TARGET:
+        raise VerificationError(
+            "denial record target is not the protected manifest"
+        )
 
     observations = manifest.get("approved_observations")
     if not isinstance(observations, dict):
@@ -410,6 +490,8 @@ def ground_station_record(summary: dict) -> dict:
         kitchen = "rejected"
     else:
         raise VerificationError("host accepted the kitchen challenge")
+    if summary.get("simulated") is True or summary.get("simulatedPrototype") is True:
+        raise VerificationError("simulated evidence cannot become a ground-station record")
     captured = kind == "captured"
     errno_value = summary.get("denial_errno")
     if type(errno_value) is not int or errno_value not in ALLOWED_DENIAL_ERRNOS:

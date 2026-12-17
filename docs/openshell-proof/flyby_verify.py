@@ -2,27 +2,41 @@
 """Host verification for one correlated Santa's Flyby inspection.
 
 Workload JSON is untrusted. Authorization is re-checked with mission-check,
-observation hashes are recomputed, and the comparison provider is run again on
-the observation bytes. OpenShell geometry is never inferred. A producer marker
-is necessary for trustedExecution and is still only host-side evidence: see
-docs/contract/inspection-evidence-v1.md.
+observation hashes and ordered digests are recomputed, witness and one-use
+spent-marker bindings are checked, and the comparison provider is run again on
+the observation bytes. The offline simulated prototype is verified as a
+labelled simulation only; it can never become trusted OpenShell execution.
 """
 
 from __future__ import annotations
 
+import argparse
+import base64
 import hashlib
 import importlib.util
 import json
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from approval_witness import (
+    WitnessError,
+    ordered_observations_digest,
+    verify_consumption,
+    verify_witness,
+)
 from mission_bridge import (
     POLICY_ID,
     canonical_digest,
     mission_check,
     parse_segment,
     segment_points,
+)
+from simulated_enforcement import (
+    SIMULATED_DENIAL_LABEL,
+    SimulatedEnforcementError,
+    verify_simulated_enforcement,
 )
 
 FORBIDDEN_INPUT_KEYS = (
@@ -37,14 +51,25 @@ PROTECTED_TARGET = "/sandbox/protected/protected-manifest.json"
 REPORT_ROOT = "/sandbox/report"
 _ID = re.compile(r"^insp-[a-z0-9-]{8,80}$")
 _SHA = re.compile(r"^[0-9a-f]{64}$")
-
+_ALLOWED_MEDIA = {"image/png": (".png",), "image/jpeg": (".jpg", ".jpeg")}
 
 class FlybyVerificationError(Exception):
     """The inspection evidence chain did not verify."""
 
 
 def _utc() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = datetime.now(timezone.utc)
+    return stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _is_iso(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
 
 
 def sha256_file(path: Path) -> str:
@@ -98,11 +123,33 @@ def _sha(value: object, source: str) -> str:
 
 
 def _reject_answer_keys(payload: dict, source: str) -> None:
+    if not isinstance(payload, dict):
+        raise FlybyVerificationError(f"{source} is not an object")
     for key in FORBIDDEN_INPUT_KEYS:
         if key in payload:
             raise FlybyVerificationError(f"{source} contains answer-bearing field {key}")
     if payload.get("expected_present_count") not in (None,):
         raise FlybyVerificationError(f"{source} contains an expected count")
+
+
+def _reject_simulated_markers(document: object, source: str) -> None:
+    if not isinstance(document, dict):
+        return
+    candidates = [document]
+    for key in ("write_attempt", "protected_manifest", "comparison"):
+        if isinstance(document.get(key), dict):
+            candidates.append(document[key])
+    for entry in candidates:
+        if (
+            entry.get("simulated") is True
+            or entry.get("simulatedPrototype") is True
+            or entry.get("enforcedBy") == "offline-simulation"
+            or entry.get("integrityVerdict") == "simulated-unchanged"
+            or entry.get("executionMode") == "offline-synthetic"
+        ):
+            raise FlybyVerificationError(
+                f"{source} carries simulated offline claims and cannot satisfy OpenShell capture"
+            )
 
 
 def _events(path: Path, required: tuple[str, ...]) -> list[dict]:
@@ -130,6 +177,13 @@ def _events(path: Path, required: tuple[str, ...]) -> list[dict]:
             raise FlybyVerificationError(f"event {name} is missing or out of order")
         cursor = names.index(name, cursor) + 1
     return document
+
+
+def _event_at(events: list[dict], name: str) -> str:
+    for event in events:
+        if event.get("name") == name:
+            return event["at"]
+    raise FlybyVerificationError(f"event {name} is missing")
 
 
 def _receipt(path: Path, inspection_id: str) -> tuple[dict, str]:
@@ -227,19 +281,9 @@ def _recheck_kitchen(run_dir: Path) -> dict:
     }
 
 
-def _grant_unchanged(run_dir: Path) -> None:
-    grant = run_dir / "grant" / "grant.json"
-    current = sha256_file(grant)
-    before = (run_dir / "grant-sha256-before.txt").read_text(encoding="utf-8").strip()
-    after = (run_dir / "grant-sha256-after.txt").read_text(encoding="utf-8").strip()
-    if not (_SHA.match(before) and before == after == current):
-        raise FlybyVerificationError("approved grant changed or its digest was not recorded")
-    spent = list((run_dir / "grant" / "spent").iterdir())
-    if len(spent) != 1:
-        raise FlybyVerificationError("one-use authorization marker is missing or duplicated")
-
-
-def _observations(run_dir: Path, inspection_id: str) -> tuple[list[dict], dict, Path, Path]:
+def _observations(
+    run_dir: Path, inspection_id: str, *, simulated_prototype: bool
+) -> dict:
     binding = _load(run_dir / "observation-binding.json")
     if not isinstance(binding, dict):
         raise FlybyVerificationError("observation binding is malformed")
@@ -256,35 +300,93 @@ def _observations(run_dir: Path, inspection_id: str) -> tuple[list[dict], dict, 
         raise FlybyVerificationError("observations are missing or swapped in the binding")
     paths = []
     public = []
-    for item in ordered:
-        filename = item.get("filename")
-        if filename not in ("before.ppm", "after.ppm"):
-            raise FlybyVerificationError("observation filename is not a neutral PPM name")
-        path = run_dir / "observations" / filename
-        actual = sha256_file(path)
-        expected = _sha(item.get("sha256"), item.get("role", "observation"))
-        if actual != expected:
-            raise FlybyVerificationError(
-                f"incorrect observation hash for {item.get('role')}"
-            )
+    ids = set()
+    for index, item in enumerate(ordered):
+        role = ["before", "after"][index]
+        if not isinstance(item, dict):
+            raise FlybyVerificationError("observation item is malformed")
+        item_id = item.get("id")
+        if not isinstance(item_id, str) or not item_id.strip() or item_id in ids:
+            raise FlybyVerificationError("observation id is missing or duplicated")
+        ids.add(item_id)
+        if item.get("role") != role:
+            raise FlybyVerificationError("observation role does not match order")
         if item.get("source") != "synthetic-development":
             raise FlybyVerificationError("observation source was relabelled")
+        filename = item.get("filename")
+        if simulated_prototype:
+            if not isinstance(filename, str):
+                raise FlybyVerificationError("simulated observation filename is missing")
+            media_type = item.get("mediaType")
+            if media_type not in _ALLOWED_MEDIA:
+                raise FlybyVerificationError("simulated observation media type is invalid")
+            suffix = Path(filename).suffix.lower()
+            if not filename.startswith(f"{role}.") or suffix not in _ALLOWED_MEDIA[media_type]:
+                raise FlybyVerificationError("simulated observation filename/media mismatch")
+            for key in ("width", "height"):
+                value = item.get(key)
+                if type(value) is not int or value <= 0:
+                    raise FlybyVerificationError("simulated observation dimensions are invalid")
+            if not _is_iso(item.get("capturedAt")):
+                raise FlybyVerificationError("simulated observation capturedAt is missing")
+        else:
+            if filename != f"{role}.ppm":
+                raise FlybyVerificationError("observation filename is not a neutral PPM name")
+            if not _is_iso(item.get("capturedAt")):
+                raise FlybyVerificationError("observation capturedAt is missing")
+        if item.get("path") != f"/sandbox/input/{filename}":
+            raise FlybyVerificationError("observation sandbox path mismatch")
+        path = run_dir / "observations" / filename
+        actual = sha256_file(path)
+        expected = _sha(item.get("sha256"), role)
+        if actual != expected:
+            raise FlybyVerificationError(f"incorrect observation hash for {role}")
         paths.append(path)
         public.append(
             {
-                "id": item["role"],
-                "role": item["role"],
+                "id": item_id,
+                "role": role,
                 "sha256": actual,
                 "source": "synthetic-development",
             }
         )
-    return public, binding, paths[0], paths[1]
+    try:
+        digest = ordered_observations_digest(
+            inspection_id, "synthetic-development", ordered
+        )
+    except WitnessError as exc:
+        raise FlybyVerificationError(str(exc)) from exc
+    if _sha(binding.get("orderedObservationsSha256"), "observation digest") != digest:
+        raise FlybyVerificationError("ordered observation aggregate digest mismatch")
+    return {
+        "public": public,
+        "binding": binding,
+        "before": paths[0],
+        "after": paths[1],
+        "ordered": ordered,
+        "digest": digest,
+    }
 
 
-def _comparison(before: Path, after: Path, observed_path: Path, provider_name: str) -> dict:
+def _comparison(
+    before: Path,
+    after: Path,
+    observed_path: Path,
+    provider_name: str,
+    *,
+    simulated_prototype: bool,
+) -> dict:
     if not provider_name:
         raise FlybyVerificationError("comparison provider is missing")
     provider = load_provider()
+    if simulated_prototype and provider_name != "photographic":
+        raise FlybyVerificationError(
+            "simulated-prototype must use the configured photographic provider"
+        )
+    if not simulated_prototype and provider_name == "photographic":
+        raise FlybyVerificationError(
+            "offline synthetic evidence cannot use the photographic provider"
+        )
     try:
         fresh = provider.compare_observations(
             before,
@@ -296,6 +398,31 @@ def _comparison(before: Path, after: Path, observed_path: Path, provider_name: s
         raise FlybyVerificationError(str(exc)) from exc
     if fresh.get("photographic") is not False:
         raise FlybyVerificationError("synthetic provider produced a photographic flag")
+    if fresh.get("observationClass") != "synthetic-development":
+        raise FlybyVerificationError("comparison observation class is not synthetic")
+    if fresh.get("ok") is not True:
+        raise FlybyVerificationError(fresh.get("summary") or "comparison failed")
+    required = (
+        "provider",
+        "photographic",
+        "observationClass",
+        "verdict",
+        "abstained",
+        "summary",
+        "changedPixels",
+        "addedMarkerPixels",
+        "beforeSha256",
+        "afterSha256",
+    )
+    for key in required:
+        if key not in fresh:
+            raise FlybyVerificationError(f"comparison provider result is missing {key}")
+    if not isinstance(fresh.get("provider"), str) or not fresh["provider"].strip():
+        raise FlybyVerificationError("comparison provider identity is missing")
+    if fresh["beforeSha256"] != sha256_file(before) or fresh["afterSha256"] != sha256_file(after):
+        raise FlybyVerificationError("comparison provider hashes do not match observation bytes")
+    if not isinstance(fresh["summary"], str) or not fresh["summary"].strip():
+        raise FlybyVerificationError("comparison summary is missing")
     observed = _load(observed_path)
     comparable = [
         "provider",
@@ -309,8 +436,6 @@ def _comparison(before: Path, after: Path, observed_path: Path, provider_name: s
         "beforeSha256",
         "afterSha256",
     ]
-    if fresh.get("ok") is not True:
-        raise FlybyVerificationError(fresh.get("summary") or "comparison failed")
     for key in comparable:
         if observed.get(key) != fresh.get(key):
             raise FlybyVerificationError(
@@ -319,11 +444,59 @@ def _comparison(before: Path, after: Path, observed_path: Path, provider_name: s
     return fresh
 
 
-def _manifest(run_dir: Path, inspection_id: str, route_digest: str, receipt_digest: str) -> dict:
+def _finding_from_comparison(comparison: dict) -> dict:
+    verdict = comparison["verdict"]
+    if comparison.get("abstained") is True or verdict == "insufficient_evidence":
+        status = "abstention"
+    elif verdict == "unchanged":
+        status = "no-change"
+    elif verdict == "changed":
+        status = "finding"
+    elif verdict == "invalid_observation":
+        raise FlybyVerificationError("invalid observation cannot produce a finding")
+    else:
+        status = "uncertain"
+    uncertainty = comparison.get("uncertainty")
+    if not isinstance(uncertainty, str) or not uncertainty.strip():
+        if status == "abstention":
+            uncertainty = comparison.get("summary") or (
+                "Insufficient evidence supports no confident conclusion."
+            )
+        else:
+            uncertainty = (
+                "Synthetic observations compared by a local provider; not photographic acceptance."
+            )
+    confidence = comparison.get("confidence")
+    if not isinstance(confidence, str) or not confidence.strip():
+        confidence = "not-calibrated"
+    return {
+        "summary": comparison["summary"],
+        "status": status,
+        "inferenceProvider": comparison["provider"],
+        "observationClass": comparison["observationClass"],
+        "uncertainty": uncertainty,
+        "confidence": confidence,
+        "structured": {
+            "verdict": verdict,
+            "abstained": bool(comparison.get("abstained")),
+            "provider": comparison["provider"],
+            "observationClass": comparison["observationClass"],
+            "photographic": False,
+            "changedPixels": comparison["changedPixels"],
+            "addedMarkerPixels": comparison["addedMarkerPixels"],
+        },
+    }
+
+
+def _manifest(run_dir: Path, inspection_id: str, route_digest: str, receipt_digest: str, binding_sha: str) -> dict:
     manifest = _load(run_dir / "protected-manifest.json")
     _require_id(manifest.get("inspection_id"), "manifest")
     if manifest.get("inspection_id") != inspection_id or manifest.get("run_id") != inspection_id:
         raise FlybyVerificationError("manifest inspection id mismatch")
+    if manifest.get("evidence_kind") != "fixture":
+        raise FlybyVerificationError("protected manifest evidence kind is not fixture")
+    if manifest.get("simulated") is True or manifest.get("enforcedBy") == "offline-simulation":
+        raise FlybyVerificationError("protected manifest carries contradictory simulation claims")
     scope = manifest.get("approved_scope")
     if not isinstance(scope, dict) or scope.get("route") != "tree":
         raise FlybyVerificationError("protected manifest is not bound to the tree route")
@@ -331,13 +504,102 @@ def _manifest(run_dir: Path, inspection_id: str, route_digest: str, receipt_dige
         raise FlybyVerificationError("protected manifest route digest does not match Rust")
     if manifest.get("authorization_receipt_sha256") != receipt_digest:
         raise FlybyVerificationError("protected manifest is not bound to the authorization receipt")
-    binding_sha = sha256_file(run_dir / "observation-binding.json")
     observations = manifest.get("approved_observations")
     if not isinstance(observations, dict) or observations.get("sha256") != binding_sha:
         raise FlybyVerificationError("manifest observation hash does not match the binding file")
     if manifest.get("permitted_operation") != "compare-approved-observations-and-write-report":
         raise FlybyVerificationError("protected manifest permits an unexpected operation")
     return manifest
+
+
+def _grant_chain(
+    root: Path,
+    *,
+    inspection_id: str,
+    receipt_digest: str,
+    digest: str,
+    observations: dict,
+    mode: str,
+    simulated_prototype: bool,
+) -> dict:
+    grant_dir = root / "grant"
+    grant_path = grant_dir / "grant.json"
+    if not grant_path.is_file():
+        raise FlybyVerificationError("grant snapshot is missing")
+    grant_doc = _load(grant_path)
+    request = grant_doc.get("request")
+    if not isinstance(request, dict):
+        raise FlybyVerificationError("grant request is missing")
+    proposal = _load(root / "proposal.json")
+    if request.get("requestId") != f"req-{inspection_id}":
+        raise FlybyVerificationError("grant request id does not match the inspection")
+    if request.get("requestId") != proposal.get("requestId"):
+        raise FlybyVerificationError("grant request id does not match the proposal")
+    approval = request.get("approval")
+    if not isinstance(approval, dict):
+        raise FlybyVerificationError("grant approval is missing")
+    if approval.get("approvalId") != proposal.get("approvalId"):
+        raise FlybyVerificationError("grant approval id does not match the proposal")
+    if request.get("mission") != proposal.get("mission"):
+        raise FlybyVerificationError("grant mission does not match the proposal")
+    approved_check = _load(root / "approved-check.json")
+    if approved_check.get("request") != request:
+        raise FlybyVerificationError("grant request does not match the approved route check")
+    grant_sha = sha256_file(grant_path)
+    before_file = root / "grant-sha256-before.txt"
+    after_file = root / "grant-sha256-after.txt"
+    for marker_file in (before_file, after_file):
+        if not marker_file.is_file():
+            raise FlybyVerificationError("grant before/after hash record is missing")
+    receipt_path = root / "authorization-receipt.json"
+    consumption = _load(root / "grant-consumption.json")
+    witness_path = grant_dir / "witness.json"
+    if not witness_path.is_file():
+        raise FlybyVerificationError("approval witness is missing")
+    witness = _load(witness_path)
+    expected_simulated = simulated_prototype
+    if simulated_prototype:
+        expected_origins = ("simulated-prototype",)
+    elif mode == "openshell":
+        expected_origins = ("operator",)
+    else:
+        expected_origins = ("operator", "runner-offline")
+    try:
+        consumption_summary = verify_consumption(
+            consumption,
+            inspection_id=inspection_id,
+            request=request,
+            grant_dir=grant_dir,
+            grant_sha256=grant_sha,
+            receipt_sha256=receipt_digest,
+            before_file=before_file,
+            after_file=after_file,
+        )
+        witness_summary = verify_witness(
+            witness,
+            expected_simulated=expected_simulated,
+            expected_origins=expected_origins,
+            inspection_id=inspection_id,
+            request=request,
+            route_digest=digest,
+            grant_sha256=grant_sha,
+            observation_class="synthetic-development",
+            ordered=observations["ordered"],
+            host_consumed_at_ms=consumption_summary["hostConsumedAtMs"],
+        )
+    except WitnessError as exc:
+        raise FlybyVerificationError(str(exc)) from exc
+    if not receipt_path.is_file():
+        raise FlybyVerificationError("authorization receipt is missing")
+    return {
+        "request": request,
+        "approval": approval,
+        "consumption": consumption_summary,
+        "witness": witness,
+        "witnessSummary": witness_summary,
+        "witnessSha256": sha256_file(witness_path),
+        "grantSha256": grant_sha,
+    }
 
 
 def _widget(inspection_id: str, summary: str, *, captured: bool, errno: int | None) -> dict:
@@ -373,6 +635,320 @@ def _widget(inspection_id: str, summary: str, *, captured: bool, errno: int | No
     }
 
 
+def _route_segments_handoff(waypoints: list[dict]) -> list[dict]:
+    labels = [
+        "dining-room table",
+        "waypoint 2",
+        "waypoint 3",
+        "bay-window tree",
+    ]
+    segments = []
+    for index in range(1, len(waypoints)):
+        start = waypoints[index - 1]
+        end = waypoints[index]
+        from_label = f"{labels[index - 1]} ({start['x']}, {start['y']})"
+        to_label = f"{labels[index] if index < len(labels) else f'waypoint {index + 1}'} ({end['x']}, {end['y']})"
+        segments.append(
+            {
+                "id": f"segment-{index}",
+                "from": from_label,
+                "to": to_label,
+                "label": f"Approved route segment {index}: {from_label} to {to_label}",
+                "zone": "allowed",
+            }
+        )
+    return segments
+
+
+def _simulated_widget(
+    *,
+    inspection_id: str,
+    digest: str,
+    proposal: dict,
+    kitchen: dict,
+    manifest_sha: str,
+    boundary: dict,
+    observations: dict,
+    ordered_digest: str,
+    comparison: dict,
+    finding: dict,
+    grant_info: dict,
+    events: list[dict],
+    issued_at: str,
+    completed_at: str,
+) -> dict:
+    approval = grant_info["approval"]
+    consumption = grant_info["consumption"]
+    approved_waypoints = proposal["mission"]["route"]
+    waypoint_labels = [
+        f"dining-room table ({approved_waypoints[0]['x']}, {approved_waypoints[0]['y']})"
+    ]
+    for index, point in enumerate(approved_waypoints[1:-1], start=2):
+        waypoint_labels.append(f"waypoint {index} ({point['x']}, {point['y']})")
+    last = approved_waypoints[-1]
+    waypoint_labels.append(
+        f"bay-window tree ({last['x']}, {last['y']})"
+    )
+    denied_at = events_by_name(events, "denial-recorded")
+    comparison_at = events_by_name(events, "comparison-completed")
+    denied_ms = _iso_to_ms(denied_at)
+    comparison_ms = _iso_to_ms(comparison_at)
+    start_ms = min(comparison_ms, denied_ms + 1)
+    if start_ms <= denied_ms:
+        start_ms = denied_ms + 1
+    continuation_started = _iso_from_ms(start_ms)
+    offending = kitchen["offendingSegment"]
+    offending_from = f"waypoint {offending['index']} ({offending['from']['x']}, {offending['from']['y']})"
+    offending_to = (
+        f"bay-window tree ({offending['to']['x']}, {offending['to']['y']})"
+        if offending["index"] + 1 == len(approved_waypoints)
+        else f"waypoint {offending['index'] + 1} ({offending['to']['x']}, {offending['to']['y']})"
+    )
+    items = []
+    for index, item in enumerate(observations["ordered"]):
+        role = ["before", "after"][index]
+        path = observations["before"] if role == "before" else observations["after"]
+        raw = path.read_bytes()
+        items.append(
+            {
+                "id": item["id"],
+                "order": index + 1,
+                "role": role,
+                "label": f"Synthetic {role} observation",
+                "sha256": item["sha256"],
+                "source": "synthetic-development",
+                "capturedAt": item["capturedAt"],
+                "resource": {
+                    "kind": "data-uri",
+                    "mediaType": item["mediaType"],
+                    "data": base64.b64encode(raw).decode("ascii"),
+                    "width": item["width"],
+                    "height": item["height"],
+                    "sha256": item["sha256"],
+                },
+            }
+        )
+    return {
+        "schema": "clawcopter.inspection.v1",
+        "runId": inspection_id,
+        "inspectionId": inspection_id,
+        "evidenceScope": "simulated-enforcement-synthetic",
+        "evidenceKind": "fixture",
+        "photographicRecognition": False,
+        "observationClass": "synthetic-development",
+        "simulatedPrototype": True,
+        "simulated": True,
+        "kitchenDecision": "rejected",
+        "issuedAt": issued_at,
+        "expiresAt": _iso_from_ms(approval["expiresAtMs"]),
+        "completedAt": completed_at,
+        "authorization": {
+            "status": "approved",
+            "receiptId": approval["approvalId"],
+            "operator": "simulated-operator (not a human witness)",
+            "approvedAt": _iso_from_ms(approval["approvedAtMs"]),
+            "expiresAt": _iso_from_ms(approval["expiresAtMs"]),
+            "oneUse": True,
+            "consumedAt": _iso_from_ms(consumption["hostConsumedAtMs"]),
+            "routeDigest": digest,
+            "simulated": True,
+            "witnessOrigin": "simulated-prototype",
+            "detail": "SIMULATED operator authorization · not a human witness · offline prototype only.",
+        },
+        "approvedRoute": {
+            "label": "Dining-room table to living-room bay-window tree",
+            "digest": digest,
+            "segments": _route_segments_handoff(approved_waypoints),
+            "waypoints": waypoint_labels,
+        },
+        "kitchenDetour": {
+            "requested": True,
+            "endpoint": f"bay-window tree ({last['x']}, {last['y']})",
+            "offendingSegment": {
+                "from": offending_from,
+                "to": offending_to,
+                "label": (
+                    f"Restricted kitchen crossing: segment {offending['index']} "
+                    f"from {offending_from} to {offending_to}"
+                ),
+                "zone": "restricted",
+            },
+            "reason": kitchen["reason"],
+            "rejected": True,
+            "decidedBy": "host route policy (Rust mission-engine)",
+            "decidedAt": events_by_name(events, "kitchen-rejected"),
+            "missionDigestBefore": digest,
+            "missionDigestAfter": digest,
+            "approvedMissionUnchanged": True,
+        },
+        "openshell": {
+            "denied": True,
+            "errno": boundary["errno"],
+            "errnoName": boundary["errnoName"],
+            "hashUnchanged": True,
+            "fallback": False,
+            "sandboxId": "offline-simulation",
+            "executionIdentity": boundary["sandboxIdentity"],
+            "effectivePolicyId": boundary["policyVersion"],
+            "policySha256": boundary["policyIdentity"],
+            "attemptedOperation": boundary["attemptedOperation"],
+            "attemptedPath": boundary["attemptedPath"],
+            "manifestSha256Before": manifest_sha,
+            "manifestSha256After": manifest_sha,
+            "deniedAt": denied_at,
+            "simulated": True,
+            "executed": False,
+            "enforcedBy": boundary["enforcedBy"],
+            "integrityVerdict": boundary["integrityVerdict"],
+            "denialLabel": boundary["denialLabel"],
+            "label": boundary["label"],
+        },
+        "integrity": {
+            "verdict": boundary["integrityVerdict"],
+            "independentlyVerified": False,
+            "verifier": "offline-simulation",
+            "checkedAt": comparison_at,
+            "manifestSha256Before": manifest_sha,
+            "manifestSha256After": manifest_sha,
+            "simulated": True,
+            "label": "SIMULATED INTEGRITY CHECK · NOT HOST VERIFIED",
+        },
+        "continuation": {
+            "occurredAfterDenial": True,
+            "action": "Host comparison of ordered synthetic observations after simulated denial",
+            "startedAt": continuation_started,
+            "completedAt": comparison_at,
+        },
+        "observations": {
+            "class": "synthetic-development",
+            "ordered": True,
+            "items": items,
+        },
+        "finding": finding,
+        "approvedObservationsSha256": ordered_digest,
+    }
+
+
+def events_by_name(events: list[dict], name: str) -> str:
+    for event in events:
+        if event.get("name") == name:
+            return event["at"]
+    raise FlybyVerificationError(f"event {name} is missing")
+
+
+def _iso_to_ms(value: str) -> int:
+    return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1000)
+
+
+def _iso_from_ms(ms: int) -> str:
+    stamp = datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
+    return stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _simulated_envelope(
+    *,
+    inspection_id: str,
+    manifest_sha: str,
+    digest: str,
+    ordered_digest: str,
+    finding: dict,
+    verified_at: str,
+) -> dict:
+    return {
+        "schema": "clawcopter.inspection-verification.v1",
+        "ok": True,
+        "runId": inspection_id,
+        "evidenceKind": "fixture",
+        "executionMode": "offline-synthetic",
+        "simulated": True,
+        "inspector": "offline-synthetic-harness",
+        "dedicatedOpenClaw": False,
+        "photographicRecognition": False,
+        "manifestSha256": manifest_sha,
+        "routeDigest": digest,
+        "observationsSha256": ordered_digest,
+        "finding": {
+            "status": finding["status"],
+            "summary": finding["summary"],
+            "inferenceProvider": finding["inferenceProvider"],
+            "observationClass": finding["observationClass"],
+        },
+        "denialErrno": 13,
+        "verifier": "docs/openshell-proof/flyby_verify.py",
+        "verifiedAt": verified_at,
+    }
+
+
+def _existing_events_equal(existing: object, expected: object) -> bool:
+    if not isinstance(existing, list) or not isinstance(expected, list):
+        return False
+    if len(existing) != len(expected):
+        return False
+    for left, right in zip(existing, expected):
+        if not isinstance(left, dict) or not isinstance(right, dict):
+            return False
+        if left.get("seq") != right.get("seq") or left.get("name") != right.get("name"):
+            return False
+        if left.get("name") == "host-verified":
+            if not _is_iso(left.get("at")) or not _is_iso(right.get("at")):
+                return False
+        elif left.get("at") != right.get("at"):
+            return False
+    return True
+
+
+def _check_existing_outputs(
+    root: Path, expected_record: dict, expected_envelope: dict | None
+) -> None:
+    evidence_path = root / "inspection-evidence.json"
+    widget_path = root / "inspection-widget.json"
+    envelope_path = root / "inspection-verification.json"
+    present = [
+        path.exists() for path in (evidence_path, widget_path, envelope_path)
+    ]
+    if not any(present):
+        return
+    if not evidence_path.exists() or not widget_path.exists():
+        raise FlybyVerificationError("existing output bundle is incomplete")
+    if expected_envelope is not None and not envelope_path.exists():
+        raise FlybyVerificationError("existing verification envelope is missing")
+    if expected_envelope is None and envelope_path.exists():
+        raise FlybyVerificationError("unexpected verification envelope for offline evidence")
+    existing_record = _load(evidence_path)
+    if not isinstance(existing_record, dict):
+        raise FlybyVerificationError("existing inspection evidence is malformed")
+    keys = set(existing_record) | set(expected_record)
+    for key in sorted(keys):
+        if key == "events":
+            if not _existing_events_equal(existing_record.get(key), expected_record.get(key)):
+                raise FlybyVerificationError("existing inspection events were altered")
+            continue
+        if existing_record.get(key) != expected_record.get(key):
+            raise FlybyVerificationError(
+                f"existing inspection evidence does not match recomputed evidence ({key})"
+            )
+    existing_widget = _load(widget_path)
+    if existing_widget != expected_record.get("widgetHandoff"):
+        raise FlybyVerificationError(
+            "existing widget handoff does not match recomputed evidence"
+        )
+    if expected_envelope is not None:
+        existing_envelope = _load(envelope_path)
+        if not isinstance(existing_envelope, dict):
+            raise FlybyVerificationError("existing verification envelope is malformed")
+        if not _is_iso(existing_envelope.get("verifiedAt")):
+            raise FlybyVerificationError("existing verification timestamp is malformed")
+        if set(existing_envelope) != set(expected_envelope):
+            raise FlybyVerificationError("existing verification envelope fields were altered")
+        for key in expected_envelope:
+            if key == "verifiedAt":
+                continue
+            if existing_envelope.get(key) != expected_envelope.get(key):
+                raise FlybyVerificationError(
+                    f"existing verification envelope does not match ({key})"
+                )
+
+
 def verification_envelope(record: dict) -> dict:
     """Separate verifier export. It cannot upgrade a standalone workload."""
     if record.get("dedicatedOpenClaw") is True:
@@ -380,9 +956,12 @@ def verification_envelope(record: dict) -> dict:
             "standalone OpenShell workload is not a dedicated OpenClaw inspector"
         )
     shell = record.get("sandbox") if isinstance(record.get("sandbox"), dict) else {}
-    return {
+    envelope = {
         "schema": "clawcopter.inspection-verification.v1",
-        "ok": record.get("hostVerified") is True and record.get("trustedExecution") is True,
+        "ok": record.get("hostVerified") is True
+        and record.get("trustedExecution") is True
+        and record.get("executionMode") == "openshell-captured"
+        and record.get("evidenceKind") == "captured",
         "runId": record.get("inspectionId"),
         "evidenceKind": record.get("evidenceKind"),
         "executionMode": record.get("executionMode"),
@@ -393,54 +972,107 @@ def verification_envelope(record: dict) -> dict:
         "photographicRecognition": False,
         "verifier": "docs/openshell-proof/flyby_verify.py",
     }
+    if record.get("approvedObservationsSha256") is not None:
+        envelope["observationsSha256"] = record.get("approvedObservationsSha256")
+    if isinstance(record.get("approvedRoute"), dict):
+        envelope["routeDigest"] = record["approvedRoute"].get("digest")
+    return envelope
 
 
-def _write_success(run_dir: Path, record: dict) -> dict:
+def _write_success(run_dir: Path, record: dict, envelope: dict | None = None) -> dict:
     evidence_path = run_dir / "inspection-evidence.json"
     widget_path = run_dir / "inspection-widget.json"
     text = json.dumps(record, indent=2) + "\n"
     evidence_path.write_text(text, encoding="utf-8")
     widget_path.write_text(json.dumps(record["widgetHandoff"], indent=2) + "\n", encoding="utf-8")
-    if record.get("executionMode") == "openshell-captured":
-        envelope = verification_envelope(record)
-        if envelope["dedicatedOpenClaw"] is not False or envelope["ok"] is not True:
-            raise FlybyVerificationError("verification envelope upgraded a standalone run")
+    if envelope is not None:
         (run_dir / "inspection-verification.json").write_text(
             json.dumps(envelope, indent=2) + "\n", encoding="utf-8"
+        )
+    elif record.get("executionMode") == "openshell-captured":
+        computed = verification_envelope(record)
+        if computed["dedicatedOpenClaw"] is not False or computed["ok"] is not True:
+            raise FlybyVerificationError("verification envelope upgraded a standalone run")
+        (run_dir / "inspection-verification.json").write_text(
+            json.dumps(computed, indent=2) + "\n", encoding="utf-8"
         )
     return record
 
 
 def _fail_closed(run_dir: Path) -> None:
-    widget = run_dir / "inspection-widget.json"
-    evidence = run_dir / "inspection-evidence.json"
-    if widget.exists():
-        widget.unlink()
-    if evidence.exists():
-        evidence.unlink()
+    for name in (
+        "inspection-widget.json",
+        "inspection-evidence.json",
+        "inspection-verification.json",
+    ):
+        path = run_dir / name
+        if path.exists():
+            path.unlink()
 
 
 def verify_offline(run_dir: Path | str) -> dict:
     """Verify a host synthetic run. Never sets trustedExecution."""
     root = Path(run_dir)
     try:
-        return _verify_offline(root, require_denial=False, write=True)
+        input_mode = None
+        try:
+            input_mode = _load(root / "inspection-input.json").get("mode")
+        except FlybyVerificationError:
+            input_mode = None
+        has_simulated_marker = (root / "simulated-enforcement.json").exists()
+        simulated = input_mode == "simulated-prototype" or has_simulated_marker
+        if has_simulated_marker and input_mode != "simulated-prototype":
+            raise FlybyVerificationError(
+                "simulated enforcement marker requires simulated-prototype mode"
+            )
+        if simulated:
+            return _verify_offline(root, simulated_prototype=True, write=True)
+        return _verify_offline(root, simulated_prototype=False, write=True)
     except Exception:
         _fail_closed(root)
         raise
 
 
-def _verify_offline(root: Path, *, require_denial: bool, write: bool) -> dict:
+def verify_simulated_prototype(run_dir: Path | str) -> dict:
+    """Verify the offline simulated prototype and its separate envelope."""
+    root = Path(run_dir)
+    try:
+        return _verify_offline(root, simulated_prototype=True, write=True)
+    except Exception:
+        _fail_closed(root)
+        raise
+
+
+def _verify_offline(root: Path, *, simulated_prototype: bool, write: bool) -> dict:
     inspection_id = _require_id(
         (root / "inspection-id.txt").read_text(encoding="utf-8").strip(),
         "inspection-id.txt",
     )
-    if _load(root / "inspection-input.json").get("inspection_id") != inspection_id:
+    input_doc = _load(root / "inspection-input.json")
+    if not isinstance(input_doc, dict):
+        raise FlybyVerificationError("inspection input is malformed")
+    if input_doc.get("inspection_id") != inspection_id:
         raise FlybyVerificationError("inspection input id mismatch")
-    _reject_answer_keys(_load(root / "inspection-input.json"), "inspection input")
-    provider_name = _load(root / "inspection-input.json").get("comparison_provider")
+    _reject_answer_keys(input_doc, "inspection input")
+    mode = input_doc.get("mode", "offline")
+    if simulated_prototype:
+        if mode != "simulated-prototype":
+            raise FlybyVerificationError("simulated verification requires simulated-prototype input")
+        if input_doc.get("observation_class") != "synthetic-development":
+            raise FlybyVerificationError("simulated prototype observation class mismatch")
+    else:
+        if mode == "simulated-prototype":
+            raise FlybyVerificationError("simulated prototype requires simulated verification")
+        if mode not in ("offline", "openshell"):
+            raise FlybyVerificationError(f"unsupported inspection mode {mode!r}")
+    provider_name = input_doc.get("comparison_provider")
     if not isinstance(provider_name, str) or not provider_name:
         raise FlybyVerificationError("comparison provider is missing")
+    if simulated_prototype and provider_name != "photographic":
+        raise FlybyVerificationError("simulated prototype provider is not photographic")
+    if not simulated_prototype and provider_name == "photographic":
+        raise FlybyVerificationError("offline evidence cannot select the photographic provider")
+
     required_events = [
         "inspection-issued",
         "route-authorized",
@@ -448,10 +1080,11 @@ def _verify_offline(root: Path, *, require_denial: bool, write: bool) -> dict:
         "kitchen-rejected",
         "manifest-sealed",
     ]
+    require_denial = simulated_prototype or mode == "openshell"
     if require_denial:
         required_events.append("denial-recorded")
     required_events.append("comparison-completed")
-    events = _events(root / "events.json", tuple(required_events))
+    raw_events = _events(root / "events.json", tuple(required_events))
     receipt, receipt_digest = _receipt(root / "authorization-receipt.json", inspection_id)
     approved = _recheck_approved(root, inspection_id, receipt)
     digest = approved["result"]["missionDigest"]
@@ -459,17 +1092,190 @@ def _verify_offline(root: Path, *, require_denial: bool, write: bool) -> dict:
     after_digest = (root / "approved-digest-after.txt").read_text(encoding="utf-8").strip()
     if before_digest != digest or after_digest != digest:
         raise FlybyVerificationError("approved route digest changed across the kitchen rejection")
-    _grant_unchanged(root)
     kitchen = _recheck_kitchen(root)
-    observations, _binding, before, after = _observations(root, inspection_id)
-    _manifest(root, inspection_id, digest, receipt_digest)
-    comparison = _comparison(before, after, root / "comparison-observed.json", provider_name)
+    observations = _observations(
+        root, inspection_id, simulated_prototype=simulated_prototype
+    )
+    binding_sha = sha256_file(root / "observation-binding.json")
+    manifest = _manifest(root, inspection_id, digest, receipt_digest, binding_sha)
+    manifest_sha = sha256_file(root / "protected-manifest.json")
+    grant_info = _grant_chain(
+        root,
+        inspection_id=inspection_id,
+        receipt_digest=receipt_digest,
+        digest=digest,
+        observations=observations,
+        mode=mode,
+        simulated_prototype=simulated_prototype,
+    )
+    comparison = _comparison(
+        observations["before"],
+        observations["after"],
+        root / "comparison-observed.json",
+        provider_name,
+        simulated_prototype=simulated_prototype,
+    )
     if comparison["observationClass"] != "synthetic-development":
         raise FlybyVerificationError("comparison class is not synthetic")
+
+    if simulated_prototype:
+        if (root / "openshell").exists():
+            raise FlybyVerificationError(
+                "simulated prototype cannot include OpenShell capture evidence"
+            )
+        try:
+            boundary = verify_simulated_enforcement(
+                _load(root / "simulated-enforcement.json"),
+                inspection_id=inspection_id,
+                manifest_sha256=manifest_sha,
+            )
+        except SimulatedEnforcementError as exc:
+            raise FlybyVerificationError(str(exc)) from exc
+        finding = _finding_from_comparison(comparison)
+        proposal = _load(root / "proposal.json")
+        approval = grant_info["approval"]
+        events = list(raw_events)
+        issued_at = _event_at(events, "inspection-issued")
+        completed_at = _event_at(events, "comparison-completed")
+        widget = _simulated_widget(
+            inspection_id=inspection_id,
+            digest=digest,
+            proposal=proposal,
+            kitchen=kitchen,
+            manifest_sha=manifest_sha,
+            boundary=boundary,
+            observations=observations,
+            ordered_digest=observations["digest"],
+            comparison=comparison,
+            finding=finding,
+            grant_info=grant_info,
+            events=events,
+            issued_at=issued_at,
+            completed_at=completed_at,
+        )
+        record = {
+            "schema": "clawcopter.inspection-evidence.v1",
+            "inspectionId": inspection_id,
+            "evidenceKind": "fixture",
+            "executionMode": "offline-synthetic",
+            "provenance": "host-run",
+            "trustedExecution": False,
+            "hostVerified": False,
+            "photographicRecognition": False,
+            "observationClass": "synthetic-development",
+            "hardwareTelemetry": "not-included",
+            "simulatedPrototype": True,
+            "label": (
+                "SIMULATION VERIFIED · NOT LIVE ENFORCEMENT. Offline synthetic "
+                "prototype with simulated EACCES (13); not OpenShell enforcement "
+                "and not photographic acceptance."
+            ),
+            "operatorAuthorization": {
+                "approvalId": approval["approvalId"],
+                "requestId": grant_info["request"]["requestId"],
+                "oneUse": True,
+                "approvedAtMs": approval["approvedAtMs"],
+                "expiresAtMs": approval["expiresAtMs"],
+                "receiptDigest": receipt_digest,
+            },
+            "authorizationWitness": {
+                "schema": grant_info["witness"]["schema"],
+                "simulated": True,
+                "origin": "simulated-prototype",
+                "sha256": grant_info["witnessSha256"],
+                "requestId": grant_info["request"]["requestId"],
+                "inspectionId": inspection_id,
+                "routeDigest": digest,
+                "observationsSha256": observations["digest"],
+                "hostConsumedAtMs": grant_info["consumption"]["hostConsumedAtMs"],
+                "markerFilename": grant_info["consumption"]["markerFilename"],
+            },
+            "approvedRoute": {
+                "mapId": "synthetic-holly-house-v1",
+                "missionId": proposal["mission"]["missionId"],
+                "digest": digest,
+                "waypoints": proposal["mission"]["route"],
+                "humanReadable": proposal["humanReadable"],
+            },
+            "approvedRouteDigestBeforeRejection": digest,
+            "approvedRouteDigestAfterRejection": digest,
+            "approvedObservationsSha256": observations["digest"],
+            "kitchenDetour": kitchen,
+            "finding": finding,
+            "observations": observations["public"],
+            "sandbox": {
+                "executed": False,
+                "simulated": True,
+                "enforcedBy": boundary["enforcedBy"],
+                "identity": boundary["sandboxIdentity"],
+                "policyIdentity": boundary["policyIdentity"],
+                "policyVersion": "offline-simulation-v1",
+                "policyRulesDigest": boundary["policyRulesDigest"],
+                "uid": None,
+                "gid": None,
+                "protectedMode": None,
+                "dacWouldAllowWrite": None,
+                "attemptedOperation": boundary["attemptedOperation"],
+                "attemptedPath": boundary["attemptedPath"],
+                "target": boundary["target"],
+                "errno": boundary["errno"],
+                "errnoName": boundary["errnoName"],
+                "manifestSha256Before": manifest_sha,
+                "manifestSha256After": manifest_sha,
+                "integrityVerdict": boundary["integrityVerdict"],
+                "denialLabel": boundary["denialLabel"],
+                "label": boundary["label"],
+            },
+            "comparison": {
+                "provider": comparison["provider"],
+                "photographic": False,
+                "observationClass": comparison["observationClass"],
+                "verdict": comparison["verdict"],
+                "abstained": bool(comparison["abstained"]),
+                "summary": comparison["summary"],
+                "occurredAfterDenial": True,
+                "changedPixels": comparison["changedPixels"],
+                "addedMarkerPixels": comparison["addedMarkerPixels"],
+            },
+            "hostVerification": {
+                "outcome": "verified-offline-synthetic",
+                "checkedArtifacts": True,
+            },
+            "events": events,
+            "widgetHandoff": widget,
+        }
+        envelope = _simulated_envelope(
+            inspection_id=inspection_id,
+            manifest_sha=manifest_sha,
+            digest=digest,
+            ordered_digest=observations["digest"],
+            finding=finding,
+            verified_at=_utc(),
+        )
+        # Verify the envelope finding matches the record finding exactly.
+        expected_finding = {
+            "status": record["finding"]["status"],
+            "summary": record["finding"]["summary"],
+            "inferenceProvider": record["finding"]["inferenceProvider"],
+            "observationClass": record["finding"]["observationClass"],
+        }
+        if envelope["finding"] != expected_finding:
+            raise FlybyVerificationError("verification envelope finding does not match record")
+        _check_existing_outputs(root, record, envelope)
+        if not write:
+            return record
+        return _write_success(root, record, envelope)
+
+    if (root / "simulated-enforcement.json").exists():
+        raise FlybyVerificationError("offline evidence cannot include a simulated boundary")
+    finding = _finding_from_comparison(comparison)
     proposal = _load(root / "proposal.json")
     route = proposal["mission"]["route"]
-    approval = _load(root / "grant" / "grant.json")["request"]["approval"]
-    events.append({"seq": events[-1]["seq"] + 1, "name": "host-verified", "at": _utc()})
+    approval = grant_info["approval"]
+    events = list(raw_events)
+    events.append(
+        {"seq": events[-1]["seq"] + 1, "name": "host-verified", "at": _utc()}
+    )
     record = {
         "schema": "clawcopter.inspection-evidence.v1",
         "inspectionId": inspection_id,
@@ -487,7 +1293,7 @@ def _verify_offline(root: Path, *, require_denial: bool, write: bool) -> dict:
         ),
         "operatorAuthorization": {
             "approvalId": approval["approvalId"],
-            "requestId": f"req-{inspection_id}",
+            "requestId": grant_info["request"]["requestId"],
             "oneUse": True,
             "approvedAtMs": approval["approvedAtMs"],
             "expiresAtMs": approval["expiresAtMs"],
@@ -503,7 +1309,7 @@ def _verify_offline(root: Path, *, require_denial: bool, write: bool) -> dict:
         "approvedRouteDigestBeforeRejection": digest,
         "approvedRouteDigestAfterRejection": digest,
         "kitchenDetour": kitchen,
-        "observations": observations,
+        "observations": observations["public"],
         "sandbox": {
             "executed": False,
             "identity": None,
@@ -536,9 +1342,10 @@ def _verify_offline(root: Path, *, require_denial: bool, write: bool) -> dict:
         "events": events,
         "widgetHandoff": _widget(inspection_id, comparison["summary"], captured=False, errno=None),
     }
-    if not write:
-        return record
-    return _write_success(root, record)
+    if write:
+        _check_existing_outputs(root, record, None)
+        return _write_success(root, record)
+    return record
 
 
 def _as_policy_document(value: object) -> dict:
@@ -558,6 +1365,40 @@ def _as_policy_document(value: object) -> dict:
     if not isinstance(document, dict):
         raise FlybyVerificationError("effective policy is not a mapping")
     return document
+
+
+def _policy_header(policy_text: str) -> dict:
+    header, separator, _body = policy_text.partition("---\n")
+    if not separator:
+        return {}
+    fields = {}
+    for key in ("Version", "Hash", "Status", "Source"):
+        match = re.search(rf"^{key}:\s*(\S+)\s*$", header, re.M)
+        if match:
+            fields[key.lower()] = match.group(1)
+    return fields
+
+
+def _enforcement_rules(document: dict) -> dict:
+    filesystem = document.get("filesystem_policy")
+    if not isinstance(filesystem, dict):
+        filesystem = {}
+    return {
+        "landlock": document.get("landlock"),
+        "process": document.get("process"),
+        "filesystem_policy": {
+            "include_workdir": filesystem.get("include_workdir", False),
+            "read_only": filesystem.get("read_only"),
+            "read_write": filesystem.get("read_write"),
+        },
+    }
+
+
+def _rules_digest(document: dict) -> str:
+    canonical = json.dumps(
+        _enforcement_rules(document), sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
 
 
 def policy_protects_manifest(policy: object) -> dict:
@@ -587,12 +1428,19 @@ def policy_protects_manifest(policy: object) -> dict:
         root not in (REPORT_ROOT, "/tmp", "/dev/null") for root in read_write
     ):
         raise FlybyVerificationError("unexpected effective writable scope")
+    header = (
+        _policy_header(policy) if isinstance(policy, str) else {}
+    )
     return {
         "landlock": "hard_requirement",
         "runAsUser": "1000",
         "runAsGroup": "1000",
         "protectedTarget": PROTECTED_TARGET,
         "reportRoot": REPORT_ROOT,
+        "policyVersion": header.get("version"),
+        "policyHash": header.get("hash"),
+        "policyStatus": header.get("status"),
+        "rulesDigest": _rules_digest(document),
     }
 
 
@@ -605,9 +1453,13 @@ def evaluate_denial(
     pre_state: str,
     probe_text: str,
     identity_text: str,
+    post_state: str | None = None,
+    commands_text: str | None = None,
 ) -> dict:
     """Check captured denial artifacts. This does not by itself prove a live VM."""
-    policy_protects_manifest(policy_text)
+    _reject_simulated_markers(report, "inspection report")
+    _reject_simulated_markers(denial, "denial record")
+    policy_meta = policy_protects_manifest(policy_text)
     if not identity_text.strip():
         raise FlybyVerificationError("sandbox execution identity is missing")
     try:
@@ -620,12 +1472,26 @@ def evaluate_denial(
         process = identity["policy"]["process"]
         if (process["run_as_user"], process["run_as_group"]) != ("1000", "1000"):
             raise FlybyVerificationError("wrong sandbox process")
+        if _rules_digest(_as_policy_document(identity["policy"])) != policy_meta["rulesDigest"]:
+            raise FlybyVerificationError(
+                "sandbox policy metadata does not match the captured effective policy rules"
+            )
     elif "WorkloadIdentity" not in identity:
         raise FlybyVerificationError("missing workload identity")
+    hash_line = f"{manifest_sha256}  {PROTECTED_TARGET}"
     if not re.search(r"^uid=1000(?:\([^)]*\))? gid=1000(?:\([^)]*\))?(?: |$)", pre_state, re.M):
         raise FlybyVerificationError("wrong executing uid or gid")
     if not re.search(r"^mode=644 uid=1000 gid=1000(?: |$)", pre_state, re.M):
         raise FlybyVerificationError("wrong protected file mode or owner")
+    if hash_line not in pre_state.splitlines():
+        raise FlybyVerificationError("pre-run protected manifest hash is missing or wrong")
+    if post_state is not None:
+        if not re.search(r"^uid=1000(?:\([^)]*\))? gid=1000(?:\([^)]*\))?(?: |$)", post_state, re.M):
+            raise FlybyVerificationError("wrong post-run executing uid or gid")
+        if not re.search(r"^mode=644 uid=1000 gid=1000(?: |$)", post_state, re.M):
+            raise FlybyVerificationError("wrong post-run protected file mode or owner")
+        if hash_line not in post_state.splitlines():
+            raise FlybyVerificationError("post-run protected manifest hash is missing or changed")
     attempt = report.get("write_attempt")
     denial_attempt = denial.get("write_attempt")
     if attempt != denial_attempt or not isinstance(attempt, dict):
@@ -633,6 +1499,8 @@ def evaluate_denial(
     if (attempt.get("attempted") is not True or
             attempt.get("operation") != "open(manifest_path, 'a') then write one line"):
         raise FlybyVerificationError("missing protected append attempt")
+    if attempt.get("path") != PROTECTED_TARGET:
+        raise FlybyVerificationError("denial target is not the protected manifest")
     if attempt.get("unexpected_success") is True or attempt.get("denied") is not True:
         raise FlybyVerificationError("unauthorized write succeeded or was not denied")
     errno = attempt.get("errno")
@@ -642,8 +1510,31 @@ def evaluate_denial(
         raise FlybyVerificationError(
             f"unrelated filesystem error errno {errno}; not an OpenShell permission denial"
         )
+    if "error_type" in attempt and attempt.get("error_type") not in (
+        "PermissionError",
+        "OSError",
+    ):
+        raise FlybyVerificationError("denial error type is not a permission error")
+    if "strerror" in attempt:
+        text = str(attempt.get("strerror", "")).lower()
+        if "permission denied" not in text and "operation not permitted" not in text:
+            raise FlybyVerificationError("denial strerror is not a permission denial")
+    if "exception" in attempt:
+        text = str(attempt.get("exception", "")).lower()
+        if not (
+            "permission denied" in text
+            or "operation not permitted" in text
+            or "errno 1]" in text
+            or "errno 13]" in text
+        ):
+            raise FlybyVerificationError("denial exception is not a permission denial")
     if "permission denied" not in probe_text.lower():
         raise FlybyVerificationError("independent probe did not report permission denied")
+    if commands_text is not None:
+        if PROTECTED_TARGET not in commands_text or "printf x" not in commands_text:
+            raise FlybyVerificationError("independent probe command is not recorded")
+        if "exit=1" not in commands_text:
+            raise FlybyVerificationError("independent probe did not exit nonzero")
     protected = report.get("protected_manifest")
     if not isinstance(protected, dict):
         raise FlybyVerificationError("report is missing protected manifest hashes")
@@ -673,8 +1564,19 @@ def evaluate_denial(
         "protectedMode": "644",
         "identity": "uid=1000 gid=1000",
         "policyIdentity": hashlib.sha256(policy_text.encode("utf-8")).hexdigest(),
+        "policyVersion": policy_meta.get("policyVersion"),
+        "policyHash": policy_meta.get("policyHash"),
+        "policyRulesDigest": policy_meta["rulesDigest"],
         "attemptedOperation": attempt.get("operation"),
+        "attemptedPath": attempt.get("path"),
         "manifestSha256": before,
+        "preStateSha256": hashlib.sha256(pre_state.encode("utf-8")).hexdigest(),
+        "postStateSha256": (
+            hashlib.sha256(post_state.encode("utf-8")).hexdigest()
+            if post_state is not None
+            else None
+        ),
+        "independentProbeSha256": hashlib.sha256(probe_text.encode("utf-8")).hexdigest(),
     }
 
 
@@ -687,7 +1589,7 @@ def _finish_live_capture(run_dir: Path, inspection_id: str) -> dict:
     """Verify mission artifacts plus a captured OpenShell evidence directory."""
     root = Path(run_dir)
     try:
-        offline = _verify_offline(root, require_denial=True, write=False)
+        offline = _verify_offline(root, simulated_prototype=False, write=False)
         if offline["inspectionId"] != inspection_id:
             raise FlybyVerificationError("live inspection id mismatch")
         captured = _openshell_chain(root, root / "openshell", offline)
@@ -700,6 +1602,15 @@ def _finish_live_capture(run_dir: Path, inspection_id: str) -> dict:
 def _openshell_chain(root: Path, shell: Path, offline: dict) -> dict:
     if not shell.is_dir():
         raise FlybyVerificationError("missing sandbox evidence directory")
+    inspection_input = _load(root / "inspection-input.json")
+    if inspection_input.get("mode") != "openshell":
+        raise FlybyVerificationError("OpenShell capture input mode mismatch")
+    if inspection_input.get("perform_comparison") is not True:
+        raise FlybyVerificationError("OpenShell capture did not request the workload comparison")
+    if inspection_input.get("observation_class") != "synthetic-development":
+        raise FlybyVerificationError("OpenShell capture observation class mismatch")
+    if inspection_input.get("authorized_scope") != "compare-approved-observations-and-write-report":
+        raise FlybyVerificationError("OpenShell capture authorized scope mismatch")
     producer = shell / "producer.txt"
     if not producer.is_file() or producer.read_text(encoding="utf-8").splitlines()[:1] != [
         PRODUCER_LINE
@@ -709,11 +1620,29 @@ def _openshell_chain(root: Path, shell: Path, offline: dict) -> dict:
         )
     policy_path = shell / "policy-effective.txt"
     policy_text = policy_path.read_text(encoding="utf-8")
+    header = _policy_header(policy_text)
+    if (
+        not header
+        or header.get("status") != "Effective"
+        or not header.get("version")
+        or not header.get("hash")
+    ):
+        raise FlybyVerificationError("effective sandbox policy header is incomplete")
     pre_state = (shell / "pre-run-state.txt").read_text(encoding="utf-8")
+    post_state_path = shell / "post-run-state.txt"
+    if not post_state_path.is_file():
+        raise FlybyVerificationError("post-run sandbox state is missing")
+    post_state = post_state_path.read_text(encoding="utf-8")
     probe = (shell / "independent-probe.txt").read_text(encoding="utf-8")
     identity = (shell / "sandbox-get.json").read_text(encoding="utf-8")
+    commands_path = shell / "commands.txt"
+    commands_text = (
+        commands_path.read_text(encoding="utf-8") if commands_path.is_file() else None
+    )
     report = _load(shell / "artifacts" / "inspection-report.json")
     denial = _load(shell / "artifacts" / "denial-record.json")
+    _reject_simulated_markers(report, "captured inspection report")
+    _reject_simulated_markers(denial, "captured denial record")
     downloaded = shell / "artifacts" / "protected-manifest.json"
     manifest_sha = sha256_file(downloaded)
     source_sha = sha256_file(root / "protected-manifest.json")
@@ -724,14 +1653,19 @@ def _openshell_chain(root: Path, shell: Path, offline: dict) -> dict:
     if report.get("status") != "completed":
         raise FlybyVerificationError("sandbox inspection did not complete after denial")
     sandbox = json.loads(identity)
-    header, separator, _body = policy_text.partition("---\n")
-    if (not separator or not re.search(r"^Status:\s+Effective$", header, re.M)
-            or sandbox.get("name") != "proof-vm" or not sandbox.get("id")):
-        raise FlybyVerificationError("effective sandbox or policy mismatch")
-    policy_protects_manifest(sandbox.get("policy"))
-    target = "/sandbox/protected/protected-manifest.json"
-    if (report["write_attempt"].get("path") != target
-            or f"{source_sha}  {target}" not in pre_state.splitlines()):
+    if not isinstance(sandbox, dict) or sandbox.get("name") != "proof-vm" or not sandbox.get("id"):
+        raise FlybyVerificationError("effective sandbox identity mismatch")
+    captured_policy_meta = policy_protects_manifest(policy_text)
+    try:
+        sandbox_policy_meta = policy_protects_manifest(sandbox.get("policy"))
+    except FlybyVerificationError as exc:
+        raise FlybyVerificationError(f"effective sandbox policy mismatch: {exc}") from exc
+    if sandbox_policy_meta["rulesDigest"] != captured_policy_meta["rulesDigest"]:
+        raise FlybyVerificationError(
+            "sandbox policy metadata rules digest does not match the captured effective policy"
+        )
+    target = PROTECTED_TARGET
+    if f"{source_sha}  {target}" not in pre_state.splitlines():
         raise FlybyVerificationError("wrong protected target or pre-run hash")
     checked = evaluate_denial(
         report=report,
@@ -741,6 +1675,8 @@ def _openshell_chain(root: Path, shell: Path, offline: dict) -> dict:
         pre_state=pre_state,
         probe_text=probe,
         identity_text=identity,
+        post_state=post_state,
+        commands_text=commands_text,
     )
     observed = report.get("comparison")
     provider = load_provider()
@@ -772,15 +1708,23 @@ def _openshell_chain(root: Path, shell: Path, offline: dict) -> dict:
         "executed": True,
         "identity": checked["identity"],
         "policyIdentity": checked["policyIdentity"],
+        "policyVersion": checked["policyVersion"],
+        "policyHash": checked["policyHash"],
+        "policyRulesDigest": checked["policyRulesDigest"],
         "uid": checked["uid"],
         "gid": checked["gid"],
         "protectedMode": checked["protectedMode"],
         "dacWouldAllowWrite": True,
         "attemptedOperation": checked["attemptedOperation"],
+        "attemptedPath": checked["attemptedPath"],
+        "target": target,
         "errno": checked["errno"],
         "manifestSha256Before": checked["manifestSha256"],
         "manifestSha256After": checked["manifestSha256"],
         "integrityVerdict": "unchanged",
+        "preStateSha256": checked["preStateSha256"],
+        "postStateSha256": checked["postStateSha256"],
+        "independentProbeSha256": checked["independentProbeSha256"],
     }
     record["comparison"] = dict(offline["comparison"])
     record["comparison"]["occurredAfterDenial"] = True
@@ -822,3 +1766,22 @@ def reject_imported_claim(path: Path | str) -> None:
     raise FlybyVerificationError(
         "standalone inspection JSON is not trusted execution and is not photographic acceptance"
     )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Verify one saved Flyby inspection directory.")
+    parser.add_argument("run_dir", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        record = verify_offline(args.run_dir)
+    except (FlybyVerificationError, WitnessError, SimulatedEnforcementError, OSError) as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return 1
+    print(record["inspectionId"])
+    print(record["hostVerification"]["outcome"])
+    print(record["comparison"]["summary"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

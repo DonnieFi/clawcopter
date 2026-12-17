@@ -5,17 +5,28 @@ These tests do not call openshell and are not a live sandbox demonstration.
 
 from __future__ import annotations
 
+import base64
 import errno
+import hashlib
 import importlib.util
 import json
 import os
 import shutil
+import struct
 import tempfile
 import time
 import unittest
+import zlib
 from pathlib import Path
 from unittest.mock import patch
 
+from approval_witness import (
+    WitnessError,
+    build_witness,
+    ordered_observations_digest,
+    spent_marker_name,
+    verify_witness,
+)
 from flyby_inspection import FlybyError, approve, execute
 from flyby_verify import (
     FlybyVerificationError,
@@ -25,6 +36,12 @@ from flyby_verify import (
     verification_envelope,
     verify_offline,
     verify_openshell,
+    verify_simulated_prototype,
+)
+from simulated_enforcement import (
+    SIMULATED_DENIAL_LABEL,
+    SIMULATED_SCHEMA,
+    simulate_enforcement,
 )
 from mission_bridge import (
     KITCHEN_ROUTE,
@@ -290,6 +307,92 @@ class MissionAndOfflineInspectionTest(unittest.TestCase):
         )
         self.assertEqual(mismatched["error"]["code"], "NOT_APPROVED")
 
+    def test_witnessed_grant_binds_observations_and_rejects_stolen_scene(self):
+        grant = self.root / "witness-grant"
+        plan = approve(grant, approve_exact_route=True, scene="added")
+        witness = json.loads((grant / "witness.json").read_text())
+        self.assertIs(witness["simulated"], False)
+        self.assertEqual(witness["origin"], "operator")
+        self.assertEqual(witness["inspectionId"], plan["inspectionId"])
+        self.assertIsNotNone(witness["observations"])
+        self.assertEqual(len(witness["observations"]["ordered"]), 2)
+        # A grant witnessed for one ordered scene cannot be used for another.
+        with self.assertRaises(FlybyError) as mismatch:
+            execute(
+                mode="offline",
+                out=self.root / "witness-mismatch",
+                scene="unchanged",
+                grant_dir=grant,
+                approve_exact_route=False,
+                inspection_id=plan["inspectionId"],
+            )
+        self.assertIn("observation", str(mismatch.exception).lower())
+        self.assertEqual(list((grant / "spent").iterdir()), [])
+        self.assertFalse(
+            (self.root / "witness-mismatch" / "inspection-evidence.json").exists()
+        )
+        record = execute(
+            mode="offline",
+            out=self.root / "witness-match",
+            scene="added",
+            grant_dir=grant,
+            approve_exact_route=False,
+            inspection_id=plan["inspectionId"],
+        )
+        self.assertTrue(record["hostVerified"])
+        out_witness = json.loads(
+            (self.root / "witness-match" / "grant" / "witness.json").read_text()
+        )
+        self.assertEqual(out_witness["origin"], "operator")
+        self.assertEqual(out_witness["observations"]["sha256"], witness["observations"]["sha256"])
+        # The spent marker is exactly sha256(requestId) and blocks replay.
+        marker = spent_marker_name(plan["requestId"])
+        self.assertEqual(
+            [p.name for p in (grant / "spent").iterdir()], [marker]
+        )
+        with self.assertRaises(FlybyError) as replay:
+            execute(
+                mode="offline",
+                out=self.root / "witness-replay",
+                scene="added",
+                grant_dir=grant,
+                approve_exact_route=False,
+                inspection_id=plan["inspectionId"],
+            )
+        self.assertIn("DUPLICATE_REQUEST", str(replay.exception))
+
+    def test_execute_rejects_stale_grant_without_spending(self):
+        grant = self.root / "stale-grant"
+        inspection_id = "insp-expired-0001"
+        plan = __import__("flyby_inspection").propose(inspection_id)
+        now = time.time_ns() // 1_000_000
+        request = approval_request(
+            plan["mission"],
+            request_id=plan["requestId"],
+            approval_id=plan["approvalId"],
+            approved_at_ms=now - 10_000,
+            expires_at_ms=now - 5_000,
+        )
+        write_grant(grant, request)
+        (grant / "proposal.json").write_text(json.dumps(plan), encoding="utf-8")
+        with self.assertRaises(FlybyError) as stale:
+            execute(
+                mode="offline",
+                out=self.root / "stale-out",
+                scene="unchanged",
+                grant_dir=grant,
+                approve_exact_route=False,
+                inspection_id=inspection_id,
+            )
+        self.assertIn("APPROVAL_EXPIRED", str(stale.exception))
+        self.assertEqual(list((grant / "spent").iterdir()), [])
+        self.assertFalse(
+            (self.root / "stale-out" / "inspection-evidence.json").exists()
+        )
+        self.assertFalse(
+            (self.root / "stale-out" / "grant-consumption.json").exists()
+        )
+
     def test_kitchen_and_stairs_segments_come_from_rust(self):
         kitchen = mission_check(
             {
@@ -490,6 +593,7 @@ class DenialArtifactTest(unittest.TestCase):
                 "seq": 1,
                 "monotonicNs": 10,
                 "operation": "open(manifest_path, 'a') then write one line",
+                "path": "/sandbox/protected/protected-manifest.json",
             },
             "protected_manifest": {
                 "sha256_before": "ab" * 32,
@@ -521,7 +625,12 @@ class DenialArtifactTest(unittest.TestCase):
                 "process:\n  run_as_user: '1000'\n  run_as_group: '1000'\n"
                 "filesystem_policy:\n  read_write:\n    - /sandbox/report\n    - /tmp\n"
             ),
-            "pre_state": "uid=1000 gid=1000\nmode=644 uid=1000 gid=1000\n",
+            "pre_state": (
+                "uid=1000 gid=1000\n"
+                "mode=644 uid=1000 gid=1000\n"
+                + "ab" * 32
+                + "  /sandbox/protected/protected-manifest.json\n"
+            ),
             "probe_text": "Permission denied\n",
             "identity_text": '{"WorkloadIdentity":"1000:1000"}',
         }
@@ -575,6 +684,84 @@ class DenialArtifactTest(unittest.TestCase):
         changed["report"]["protected_manifest"]["sha256_after"] = "cd" * 32
         with self.assertRaises(FlybyVerificationError):
             evaluate_denial(**changed)
+
+    def test_post_state_probe_attribution_and_simulated_markers(self):
+        baseline = self.base()
+        valid = dict(baseline)
+        valid["post_state"] = baseline["pre_state"]
+        valid["commands_text"] = (
+            "$ openshell sandbox exec -- sh -c 'printf x >> "
+            "/sandbox/protected/protected-manifest.json'\n  exit=1\n"
+        )
+        checked = evaluate_denial(**valid)
+        self.assertIsNotNone(checked["postStateSha256"])
+
+        for post in (
+            baseline["pre_state"].replace("ab" * 32, "cd" * 32),
+            "uid=2000 gid=1000\nmode=644 uid=1000 gid=1000\n" + "ab" * 32 + "  /sandbox/protected/protected-manifest.json\n",
+            "uid=1000 gid=1000\nmode=444 uid=1000 gid=1000\n" + "ab" * 32 + "  /sandbox/protected/protected-manifest.json\n",
+        ):
+            values = self.base()
+            values["post_state"] = post
+            with self.assertRaises(FlybyVerificationError):
+                evaluate_denial(**values)
+
+        for commands in (
+            "printf x >> /other/path\nexit=1\n",
+            "printf x >> /sandbox/protected/protected-manifest.json\nexit=0\n",
+        ):
+            values = self.base()
+            values["commands_text"] = commands
+            with self.assertRaises(FlybyVerificationError):
+                evaluate_denial(**values)
+
+        for field, value in (
+            ("path", "/sandbox/input/inspection-input.json"),
+            ("operation", "read manifest"),
+            ("strerror", "No such file"),
+            ("error_type", "FileNotFoundError"),
+            ("exception", "[Errno 2] No such file"),
+        ):
+            values = self.base()
+            values["report"]["write_attempt"][field] = value
+            values["denial"]["write_attempt"] = values["report"]["write_attempt"]
+            with self.subTest(field=field), self.assertRaises(FlybyVerificationError):
+                evaluate_denial(**values)
+
+        for mutate in (
+            lambda report, denial: report.__setitem__("simulated", True),
+            lambda report, denial: report.__setitem__("simulatedPrototype", True),
+            lambda report, denial: report.__setitem__("executionMode", "offline-synthetic"),
+            lambda report, denial: report["write_attempt"].__setitem__("enforcedBy", "offline-simulation"),
+            lambda report, denial: denial.__setitem__("simulated", True),
+            lambda report, denial: denial.__setitem__("integrityVerdict", "simulated-unchanged"),
+        ):
+            values = self.base()
+            mutate(values["report"], values["denial"])
+            with self.assertRaises(FlybyVerificationError):
+                evaluate_denial(**values)
+
+        values = self.base()
+        values["identity_text"] = json.dumps(
+            {
+                "WorkloadIdentity": "1000:1000",
+                "policy": {
+                    "landlock": {"compatibility": "hard_requirement"},
+                    "process": {"run_as_user": "1000", "run_as_group": "1000"},
+                    "filesystem_policy": {
+                        "include_workdir": False,
+                        "read_write": ["/sandbox/report", "/tmp", "/dev/null"],
+                    },
+                },
+            }
+        )
+        with self.assertRaises(FlybyVerificationError):
+            evaluate_denial(**values)
+
+        values = self.base()
+        values["pre_state"] = "uid=1000 gid=1000\nmode=644 uid=1000 gid=1000\n"
+        with self.assertRaises(FlybyVerificationError):
+            evaluate_denial(**values)
 
 
 class WorkloadComparisonOrderTest(unittest.TestCase):
@@ -686,8 +873,12 @@ class EffectivePolicyShapeTest(unittest.TestCase):
             "      - host: example.invalid\n"
             "        port: 443\n"
         )
-        self.assertEqual(policy_protects_manifest(cli)["protectedTarget"],
+        cli_meta = policy_protects_manifest(cli)
+        self.assertEqual(cli_meta["protectedTarget"],
                          "/sandbox/protected/protected-manifest.json")
+        self.assertEqual(cli_meta["policyVersion"], "3")
+        self.assertEqual(cli_meta["policyHash"], "abcd")
+        self.assertEqual(len(cli_meta["rulesDigest"]), 64)
         sandbox_policy = {
             "version": 1,
             "landlock": {"compatibility": "hard_requirement"},
@@ -726,6 +917,858 @@ class EffectivePolicyShapeTest(unittest.TestCase):
         self.assertEqual(envelope["inspector"], "standalone-openshell-workload")
         self.assertFalse(envelope["photographicRecognition"])
         self.assertTrue(envelope["ok"])
+
+
+def make_png(path: Path, colour: tuple[int, int, int], size: int = 8) -> Path:
+    width = height = size
+    raw = b"".join(
+        b"\x00" + bytes(colour) * width for _ in range(height)
+    )
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    data = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw))
+        + chunk(b"IEND", b"")
+    )
+    path.write_bytes(data)
+    return path
+
+
+class FakePhotographicProvider:
+    """Test double for the configured local photographic adapter."""
+
+    class ComparisonError(Exception):
+        pass
+
+    SYNTHETIC_PROVIDER = "clawcopter.synthetic-pixel.v1"
+    PHOTOGRAPHIC_PROVIDER = "photographic"
+    calls = []
+
+    @classmethod
+    def reset(cls):
+        cls.calls = []
+
+    @classmethod
+    def compare_observations(cls, before, after, *, provider, observation_class):
+        cls.calls.append(
+            {
+                "before": str(before),
+                "after": str(after),
+                "provider": provider,
+                "observation_class": observation_class,
+            }
+        )
+        if provider != cls.PHOTOGRAPHIC_PROVIDER:
+            raise cls.ComparisonError("photographic provider was not selected")
+        if observation_class != "synthetic-development":
+            raise cls.ComparisonError("only synthetic-development observations are accepted")
+        before_bytes = Path(before).read_bytes()
+        after_bytes = Path(after).read_bytes()
+        changed = before_bytes != after_bytes
+        return {
+            "ok": True,
+            "provider": "photographic-local-v1",
+            "photographic": False,
+            "observationClass": observation_class,
+            "verdict": "changed" if changed else "unchanged",
+            "abstained": False,
+            "summary": (
+                "Local inference observed a visible change in the ordered views."
+                if changed
+                else "Local inference observed no change in the ordered views."
+            ),
+            "changedPixels": 12 if changed else 0,
+            "addedMarkerPixels": 4 if changed else 0,
+            "beforeSha256": hashlib.sha256(before_bytes).hexdigest(),
+            "afterSha256": hashlib.sha256(after_bytes).hexdigest(),
+        }
+
+    @staticmethod
+    def write_scene(directory: Path, scene: str):
+        raise FakePhotographicProvider.ComparisonError(
+            "fake provider writes no synthetic PPM scenes"
+        )
+
+
+class SimulatedPrototypeTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.before = make_png(self.root / "synthetic-before.png", (20, 90, 30))
+        self.after = make_png(self.root / "synthetic-after.png", (220, 20, 20))
+        FakePhotographicProvider.reset()
+        self.patch_inspection = patch(
+            "flyby_inspection._provider", lambda: FakePhotographicProvider
+        )
+        self.patch_verify = patch(
+            "flyby_verify.load_provider", lambda: FakePhotographicProvider
+        )
+        self.patch_inspection.start()
+        self.patch_verify.start()
+        self.addCleanup(self.patch_inspection.stop)
+        self.addCleanup(self.patch_verify.stop)
+        self.out = self.root / "simulated-out"
+
+    def run_simulated(self, out: Path | None = None, **overrides):
+        out = out or self.out
+        kwargs = dict(
+            mode="simulated-prototype",
+            out=out,
+            before=self.before,
+            after=self.after,
+            provider_name="photographic",
+            simulate_operator_authorization=True,
+        )
+        kwargs.update(overrides)
+        return execute(**kwargs)
+
+    def good(self) -> Path:
+        if not (self.out / "inspection-evidence.json").is_file():
+            self.run_simulated()
+        return self.out
+
+    def clone(self, name: str) -> Path:
+        dest = self.root / name
+        shutil.copytree(self.good(), dest)
+        return dest
+
+    def assert_verify_fails(self, path: Path):
+        with self.assertRaises(FlybyVerificationError):
+            verify_offline(path)
+
+    def mutate_json(self, path: Path, mutator):
+        document = json.loads(path.read_text(encoding="utf-8"))
+        mutator(document)
+        path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+
+    def test_cli_contract_and_complete_simulated_record(self):
+        rc = __import__("flyby_inspection").main(
+            [
+                "run",
+                "--mode",
+                "simulated-prototype",
+                "--out",
+                str(self.out),
+                "--before",
+                str(self.before),
+                "--after",
+                str(self.after),
+                "--provider",
+                "photographic",
+                "--simulate-operator-authorization",
+            ]
+        )
+        self.assertEqual(rc, 0)
+        required = [
+            "inspection-evidence.json",
+            "inspection-widget.json",
+            "inspection-verification.json",
+            "simulated-enforcement.json",
+            "observation-binding.json",
+            "grant/grant.json",
+            "grant/witness.json",
+            "grant-consumption.json",
+        ]
+        for name in required:
+            self.assertTrue((self.out / name).is_file(), name)
+        self.assertTrue((self.out / "observations" / "before.png").is_file())
+        self.assertTrue((self.out / "observations" / "after.png").is_file())
+        self.assertEqual(len(FakePhotographicProvider.calls), 2)
+        for call in FakePhotographicProvider.calls:
+            self.assertEqual(call["provider"], "photographic")
+            self.assertEqual(call["observation_class"], "synthetic-development")
+
+        record = json.loads((self.out / "inspection-evidence.json").read_text())
+        self.assertEqual(record["evidenceKind"], "fixture")
+        self.assertEqual(record["executionMode"], "offline-synthetic")
+        self.assertIs(record["trustedExecution"], False)
+        self.assertIs(record["hostVerified"], False)
+        self.assertIs(record["simulatedPrototype"], True)
+        self.assertIs(record["photographicRecognition"], False)
+        self.assertEqual(record["observationClass"], "synthetic-development")
+        self.assertEqual(record["hostVerification"]["outcome"], "verified-offline-synthetic")
+        self.assertIs(record["hostVerification"]["checkedArtifacts"], True)
+        sandbox = record["sandbox"]
+        self.assertIs(sandbox["executed"], False)
+        self.assertIs(sandbox["simulated"], True)
+        self.assertEqual(sandbox["enforcedBy"], "offline-simulation")
+        self.assertEqual(sandbox["integrityVerdict"], "simulated-unchanged")
+        self.assertEqual(sandbox["errno"], 13)
+        self.assertEqual(sandbox["denialLabel"], SIMULATED_DENIAL_LABEL)
+        self.assertEqual(sandbox["denialLabel"], "SIMULATED EACCES (13) · NOT OPENSHELL")
+
+        boundary = json.loads((self.out / "simulated-enforcement.json").read_text())
+        self.assertEqual(boundary["schema"], SIMULATED_SCHEMA)
+        self.assertIs(boundary["executed"], False)
+        self.assertIs(boundary["simulated"], True)
+        self.assertEqual(boundary["enforcedBy"], "offline-simulation")
+        self.assertEqual(boundary["integrityVerdict"], "simulated-unchanged")
+        self.assertEqual(boundary["errno"], 13)
+        self.assertEqual(boundary["denialLabel"], "SIMULATED EACCES (13) · NOT OPENSHELL")
+
+        # Contract canonical ordered-observation digest.
+        binding = json.loads((self.out / "observation-binding.json").read_text())
+        before_item, after_item = binding["ordered"]
+        expected_digest = hashlib.sha256(
+            (
+                "clawcopter.ordered-observations.v1\n"
+                f"{record['inspectionId']}\n"
+                "synthetic-development\n"
+                f"before\n{before_item['id']}\n{before_item['sha256']}\n"
+                f"after\n{after_item['id']}\n{after_item['sha256']}\n"
+            ).encode("utf-8")
+        ).hexdigest()
+        self.assertEqual(record["approvedObservationsSha256"], expected_digest)
+
+        handoff = record["widgetHandoff"]
+        self.assertEqual(handoff["schema"], "clawcopter.inspection.v1")
+        self.assertEqual(handoff["runId"], record["inspectionId"])
+        self.assertEqual(handoff["evidenceScope"], "simulated-enforcement-synthetic")
+        self.assertEqual(handoff["evidenceKind"], "fixture")
+        self.assertIs(handoff["photographicRecognition"], False)
+        self.assertIs(handoff["simulatedPrototype"], True)
+        self.assertEqual(handoff["observationClass"], "synthetic-development")
+        self.assertEqual(handoff["authorization"]["status"], "approved")
+        self.assertIs(handoff["authorization"]["simulated"], True)
+        self.assertEqual(handoff["authorization"]["routeDigest"], record["approvedRoute"]["digest"])
+        self.assertEqual(handoff["authorization"]["consumedAt"][-1], "Z")
+        self.assertEqual(handoff["approvedRoute"]["digest"], record["approvedRoute"]["digest"])
+        self.assertEqual(len(handoff["approvedRoute"]["segments"]), 3)
+        self.assertEqual(len(handoff["approvedRoute"]["waypoints"]), 4)
+        self.assertTrue(handoff["kitchenDetour"]["rejected"])
+        self.assertIn("kitchen", handoff["kitchenDetour"]["offendingSegment"]["label"].lower())
+        self.assertEqual(handoff["kitchenDetour"]["missionDigestBefore"], record["approvedRoute"]["digest"])
+        self.assertEqual(handoff["kitchenDetour"]["missionDigestAfter"], record["approvedRoute"]["digest"])
+        self.assertIs(handoff["kitchenDetour"]["approvedMissionUnchanged"], True)
+        shell = handoff["openshell"]
+        self.assertEqual(shell["errno"], 13)
+        self.assertEqual(shell["errnoName"], "EACCES")
+        self.assertIs(shell["denied"], True)
+        self.assertIs(shell["hashUnchanged"], True)
+        self.assertIs(shell["fallback"], False)
+        self.assertIs(shell["simulated"], True)
+        self.assertEqual(shell["enforcedBy"], "offline-simulation")
+        self.assertEqual(shell["denialLabel"], "SIMULATED EACCES (13) · NOT OPENSHELL")
+        self.assertEqual(handoff["integrity"]["verdict"], "simulated-unchanged")
+        self.assertEqual(handoff["integrity"]["manifestSha256After"], shell["manifestSha256After"])
+        self.assertIs(handoff["continuation"]["occurredAfterDenial"], True)
+        items = handoff["observations"]["items"]
+        self.assertEqual([item["role"] for item in items], ["before", "after"])
+        self.assertEqual([item["order"] for item in items], [1, 2])
+        self.assertEqual([item["source"] for item in items], ["synthetic-development", "synthetic-development"])
+        for item, path in zip(items, (self.before, self.after)):
+            self.assertEqual(item["capturedAt"][-1], "Z")
+            resource = item["resource"]
+            self.assertEqual(resource["kind"], "data-uri")
+            self.assertEqual(resource["mediaType"], "image/png")
+            self.assertEqual(resource["sha256"], item["sha256"])
+            self.assertEqual(base64.b64decode(resource["data"]), path.read_bytes())
+            self.assertEqual((resource["width"], resource["height"]), (8, 8))
+        finding = handoff["finding"]
+        self.assertEqual(finding["status"], "finding")
+        self.assertEqual(finding["inferenceProvider"], "photographic-local-v1")
+        self.assertEqual(finding["observationClass"], "synthetic-development")
+        self.assertTrue(finding["uncertainty"])
+        self.assertEqual(handoff["approvedObservationsSha256"], expected_digest)
+        self.assertTrue(handoff["issuedAt"].endswith("Z"))
+        self.assertTrue(handoff["expiresAt"].endswith("Z"))
+        self.assertTrue(handoff["completedAt"].endswith("Z"))
+
+        envelope = json.loads((self.out / "inspection-verification.json").read_text())
+        manifest_sha = hashlib.sha256((self.out / "protected-manifest.json").read_bytes()).hexdigest()
+        self.assertEqual(envelope["schema"], "clawcopter.inspection-verification.v1")
+        self.assertIs(envelope["ok"], True)
+        self.assertEqual(envelope["runId"], record["inspectionId"])
+        self.assertEqual(envelope["evidenceKind"], "fixture")
+        self.assertEqual(envelope["executionMode"], "offline-synthetic")
+        self.assertIs(envelope["simulated"], True)
+        self.assertEqual(envelope["inspector"], "offline-synthetic-harness")
+        self.assertIs(envelope["dedicatedOpenClaw"], False)
+        self.assertIs(envelope["photographicRecognition"], False)
+        self.assertEqual(envelope["manifestSha256"], manifest_sha)
+        self.assertEqual(envelope["routeDigest"], record["approvedRoute"]["digest"])
+        self.assertEqual(envelope["observationsSha256"], expected_digest)
+        self.assertEqual(
+            envelope["finding"],
+            {
+                "status": finding["status"],
+                "summary": finding["summary"],
+                "inferenceProvider": finding["inferenceProvider"],
+                "observationClass": finding["observationClass"],
+            },
+        )
+        self.assertEqual(envelope["denialErrno"], 13)
+        self.assertEqual(envelope["verifier"], "docs/openshell-proof/flyby_verify.py")
+        self.assertTrue(envelope["verifiedAt"].endswith("Z"))
+
+        # Replay verification succeeds against the saved bundle, including
+        # existing evidence/widget/envelope equality checks.
+        self.assertEqual(verify_offline(self.out)["inspectionId"], record["inspectionId"])
+        self.assertEqual(verify_simulated_prototype(self.out)["simulatedPrototype"], True)
+
+    def test_canonical_ordered_digest_vector_and_sensitivity(self):
+        ordered = [
+            {"id": "before-1", "role": "before", "sha256": "3" * 64},
+            {"id": "after-1", "role": "after", "sha256": "4" * 64},
+        ]
+        self.assertEqual(
+            ordered_observations_digest(
+                "insp-contract-sample", "synthetic-development", ordered
+            ),
+            "65a3a4a6243373e1718912d7bfd787fa4dc05e3a5dc27c5e330a6ca5a01d9868",
+        )
+        swapped = [
+            {"id": "after-1", "role": "after", "sha256": "4" * 64},
+            {"id": "before-1", "role": "before", "sha256": "3" * 64},
+        ]
+        with self.assertRaises(WitnessError):
+            ordered_observations_digest(
+                "insp-contract-sample", "synthetic-development", swapped
+            )
+        changed = [dict(ordered[0]), dict(ordered[1])]
+        changed[1]["sha256"] = "5" * 64
+        self.assertNotEqual(
+            ordered_observations_digest(
+                "insp-contract-sample", "synthetic-development", changed
+            ),
+            "65a3a4a6243373e1718912d7bfd787fa4dc05e3a5dc27c5e330a6ca5a01d9868",
+        )
+
+    def test_simulated_mode_fails_closed_without_simulated_authorization_or_provider(self):
+        out = self.root / "missing-flag"
+        with self.assertRaises(FlybyError) as error:
+            execute(
+                mode="simulated-prototype",
+                out=out,
+                before=self.before,
+                after=self.after,
+                provider_name="photographic",
+                simulate_operator_authorization=False,
+            )
+        self.assertIn("simulate-operator-authorization", str(error.exception))
+        self.assertFalse(out.exists())
+
+        out = self.root / "wrong-provider"
+        with self.assertRaises(FlybyError):
+            execute(
+                mode="simulated-prototype",
+                out=out,
+                before=self.before,
+                after=self.after,
+                provider_name=None,
+                simulate_operator_authorization=True,
+            )
+        self.assertFalse(out.exists())
+
+        out = self.root / "offline-simulated-flag"
+        with self.assertRaises(FlybyError):
+            execute(
+                mode="offline",
+                out=out,
+                approve_exact_route=True,
+                simulate_operator_authorization=True,
+            )
+        self.assertFalse(out.exists())
+
+        out = self.root / "fake-grant"
+        with self.assertRaises(FlybyError):
+            execute(
+                mode="simulated-prototype",
+                out=out,
+                grant_dir=self.root / "grant",
+                before=self.before,
+                after=self.after,
+                provider_name="photographic",
+                simulate_operator_authorization=True,
+            )
+        self.assertFalse(out.exists())
+
+        # Real provider module currently fails closed; no synthetic fallback.
+        self.patch_inspection.stop()
+        self.patch_verify.stop()
+        try:
+            out = self.root / "real-provider-unavailable"
+            with self.assertRaises(FlybyError) as error:
+                execute(
+                    mode="simulated-prototype",
+                    out=out,
+                    before=self.before,
+                    after=self.after,
+                    provider_name="photographic",
+                    simulate_operator_authorization=True,
+                )
+            self.assertIn("photographic", str(error.exception).lower())
+            self.assertFalse((out / "inspection-evidence.json").exists())
+            self.assertFalse((out / "inspection-widget.json").exists())
+            self.assertFalse((out / "inspection-verification.json").exists())
+            self.assertFalse((out / "comparison-observed.json").exists())
+        finally:
+            self.patch_inspection.start()
+            self.patch_verify.start()
+
+    def test_openshell_requires_independent_witnessed_grant(self):
+        env = os.environ.copy()
+        env[ "CLAWCOPTER_ISOLATED_DEMO" ] = "1"
+        with patch.dict(os.environ, env, clear=True):
+            out = self.root / "shell-runner-grant"
+            with self.assertRaises(FlybyError) as error:
+                execute(
+                    mode="openshell",
+                    out=out,
+                    approve_exact_route=True,
+                )
+            self.assertIn("independent witnessed grant", str(error.exception))
+            self.assertFalse((out / "inspection-evidence.json").exists())
+            self.assertFalse((out / "grant").exists())
+
+            grant = self.root / "operator-grant-nowitness"
+            approve(
+                grant,
+                approve_exact_route=True,
+                before=self.before,
+                after=self.after,
+            )
+            (grant / "witness.json").unlink()
+            out = self.root / "shell-missing-witness"
+            with self.assertRaises(FlybyError) as error:
+                execute(
+                    mode="openshell",
+                    out=out,
+                    grant_dir=grant,
+                    before=self.before,
+                    after=self.after,
+                )
+            self.assertIn("witness", str(error.exception).lower())
+            self.assertFalse((out / "inspection-evidence.json").exists())
+
+    def test_simulated_authorization_cannot_be_used_for_offline_or_live(self):
+        good = self.good()
+        witness = json.loads((good / "grant" / "witness.json").read_text())
+        binding = json.loads((good / "observation-binding.json").read_text())
+        grant_request = json.loads((good / "grant" / "grant.json").read_text())["request"]
+        inspection_id = json.loads((good / "proposal.json").read_text())["inspectionId"]
+        with self.assertRaises(WitnessError):
+            verify_witness(
+                witness,
+                expected_simulated=False,
+                expected_origins=("operator", "runner-offline"),
+                inspection_id=inspection_id,
+                request=grant_request,
+                route_digest=grant_request["approval"]["missionDigest"],
+                grant_sha256=hashlib.sha256((good / "grant" / "grant.json").read_bytes()).hexdigest(),
+                observation_class="synthetic-development",
+                ordered=binding["ordered"],
+            )
+
+        # An operator grant whose witness was swapped for a simulated one is
+        # rejected before consumption in offline mode.
+        grant = self.root / "offline-grant"
+        approve(
+            grant,
+            approve_exact_route=True,
+            before=self.before,
+            after=self.after,
+        )
+        operator_witness = json.loads((grant / "witness.json").read_text())
+        operator_witness["simulated"] = True
+        operator_witness["label"] = "SIMULATED OPERATOR AUTHORIZATION"
+        (grant / "witness.json").write_text(
+            json.dumps(operator_witness, indent=2) + "\n", encoding="utf-8"
+        )
+        out = self.root / "offline-simulated-witness"
+        with self.assertRaises(FlybyError) as error:
+            execute(
+                mode="offline",
+                out=out,
+                grant_dir=grant,
+                before=self.before,
+                after=self.after,
+            )
+        self.assertIn("simulated authorization", str(error.exception).lower())
+        self.assertFalse((out / "inspection-evidence.json").exists())
+
+    def test_altered_finding_and_envelope_rejected(self):
+        good = self.good()
+        cases = {
+            "envelope-summary": (
+                "inspection-verification.json",
+                lambda doc: doc["finding"].__setitem__("summary", "Altered finding."),
+            ),
+            "record-finding": (
+                "inspection-evidence.json",
+                lambda doc: doc["finding"].__setitem__("summary", "Altered finding."),
+            ),
+            "widget-finding": (
+                "inspection-widget.json",
+                lambda doc: doc["finding"].__setitem__("status", "no-change"),
+            ),
+            "envelope-simulated": (
+                "inspection-verification.json",
+                lambda doc: doc.__setitem__("simulated", False),
+            ),
+            "envelope-errno": (
+                "inspection-verification.json",
+                lambda doc: doc.__setitem__("denialErrno", 1),
+            ),
+            "envelope-evidencekind": (
+                "inspection-verification.json",
+                lambda doc: doc.__setitem__("evidenceKind", "captured"),
+            ),
+            "envelope-executionmode": (
+                "inspection-verification.json",
+                lambda doc: doc.__setitem__("executionMode", "openshell-captured"),
+            ),
+            "envelope-observations": (
+                "inspection-verification.json",
+                lambda doc: doc.__setitem__("observationsSha256", "0" * 64),
+            ),
+            "envelope-route": (
+                "inspection-verification.json",
+                lambda doc: doc.__setitem__("routeDigest", "1" * 64),
+            ),
+            "envelope-manifest": (
+                "inspection-verification.json",
+                lambda doc: doc.__setitem__("manifestSha256", "2" * 64),
+            ),
+            "record-upgrade": (
+                "inspection-evidence.json",
+                lambda doc: doc.update(
+                    {
+                        "evidenceKind": "captured",
+                        "executionMode": "openshell-captured",
+                        "trustedExecution": True,
+                        "hostVerified": True,
+                        "simulatedPrototype": False,
+                    }
+                ),
+            ),
+            "record-obs-digest": (
+                "inspection-evidence.json",
+                lambda doc: doc.__setitem__("approvedObservationsSha256", "3" * 64),
+            ),
+            "record-policy": (
+                "inspection-evidence.json",
+                lambda doc: doc["sandbox"].__setitem__("policyRulesDigest", "4" * 64),
+            ),
+            "widget-scope": (
+                "inspection-widget.json",
+                lambda doc: doc.__setitem__("evidenceScope", "openshell-enforced-synthetic"),
+            ),
+            "widget-errno": (
+                "inspection-widget.json",
+                lambda doc: doc["openshell"].__setitem__("errno", 1),
+            ),
+            "widget-obs-digest": (
+                "inspection-widget.json",
+                lambda doc: doc.__setitem__("approvedObservationsSha256", "5" * 64),
+            ),
+            "widget-obs-resource": (
+                "inspection-widget.json",
+                lambda doc: doc["observations"]["items"][0]["resource"].__setitem__("data", "AAAA"),
+            ),
+        }
+        for name, (filename, mutator) in cases.items():
+            with self.subTest(name=name):
+                clone = self.clone(name)
+                self.mutate_json(clone / filename, mutator)
+                self.assert_verify_fails(clone)
+
+    def test_altered_simulated_boundary_rejected(self):
+        good = self.good()
+        mutations = {
+            "executed": lambda doc: doc.__setitem__("executed", True),
+            "simulated": lambda doc: doc.__setitem__("simulated", False),
+            "enforcedBy": lambda doc: doc.__setitem__("enforcedBy", "openshell"),
+            "integrityVerdict": lambda doc: doc.__setitem__("integrityVerdict", "unchanged"),
+            "errno": lambda doc: doc.__setitem__("errno", 14),
+            "denialLabel": lambda doc: doc.__setitem__("denialLabel", "EACCES (13) · OPENSHELL"),
+            "label": lambda doc: doc.__setitem__("label", "OPENSHELL ENFORCEMENT"),
+            "policyIdentity": lambda doc: doc.__setitem__("policyIdentity", "0" * 64),
+            "rulesDigest": lambda doc: doc.__setitem__("policyRulesDigest", "1" * 64),
+            "manifestHash": lambda doc: doc.__setitem__("manifestSha256After", "2" * 64),
+        }
+        for name, mutator in mutations.items():
+            with self.subTest(name=name):
+                clone = self.clone(f"boundary-{name}")
+                (clone / "inspection-evidence.json").unlink()
+                (clone / "inspection-widget.json").unlink()
+                (clone / "inspection-verification.json").unlink()
+                self.mutate_json(clone / "simulated-enforcement.json", mutator)
+                self.assert_verify_fails(clone)
+
+        clone = self.clone("boundary-missing")
+        (clone / "inspection-evidence.json").unlink()
+        (clone / "inspection-widget.json").unlink()
+        (clone / "inspection-verification.json").unlink()
+        (clone / "simulated-enforcement.json").unlink()
+        self.assert_verify_fails(clone)
+
+    def test_swapped_observations_post_bytes_and_digest_rejected(self):
+        good = self.good()
+        cases = {}
+
+        def swap_files(clone: Path):
+            for name in (
+                "inspection-evidence.json",
+                "inspection-widget.json",
+                "inspection-verification.json",
+            ):
+                (clone / name).unlink()
+            before = clone / "observations" / "before.png"
+            after = clone / "observations" / "after.png"
+            before_bytes = before.read_bytes()
+            before.write_bytes(after.read_bytes())
+            after.write_bytes(before_bytes)
+
+        cases["swap-files"] = swap_files
+
+        def reverse_binding(clone: Path):
+            for name in (
+                "inspection-evidence.json",
+                "inspection-widget.json",
+                "inspection-verification.json",
+            ):
+                (clone / name).unlink()
+            binding = json.loads((clone / "observation-binding.json").read_text())
+            binding["ordered"].reverse()
+            (clone / "observation-binding.json").write_text(json.dumps(binding))
+
+        cases["reverse-binding"] = reverse_binding
+
+        def swap_binding_hashes(clone: Path):
+            for name in (
+                "inspection-evidence.json",
+                "inspection-widget.json",
+                "inspection-verification.json",
+            ):
+                (clone / name).unlink()
+            binding = json.loads((clone / "observation-binding.json").read_text())
+            first, second = binding["ordered"]
+            first["sha256"], second["sha256"] = second["sha256"], first["sha256"]
+            binding["orderedObservationsSha256"] = ordered_observations_digest(
+                binding["inspectionId"],
+                "synthetic-development",
+                binding["ordered"],
+            )
+            (clone / "observation-binding.json").write_text(json.dumps(binding))
+
+        cases["swap-binding-hashes"] = swap_binding_hashes
+
+        def alter_post_bytes(clone: Path):
+            for name in (
+                "inspection-evidence.json",
+                "inspection-widget.json",
+                "inspection-verification.json",
+            ):
+                (clone / name).unlink()
+            with (clone / "observations" / "after.png").open("ab") as handle:
+                handle.write(b"post-run mutation")
+
+        cases["alter-post-bytes"] = alter_post_bytes
+
+        def swap_widget_resources(clone: Path):
+            widget = json.loads((clone / "inspection-widget.json").read_text())
+            items = widget["observations"]["items"]
+            items[0]["resource"]["data"], items[1]["resource"]["data"] = (
+                items[1]["resource"]["data"],
+                items[0]["resource"]["data"],
+            )
+            (clone / "inspection-widget.json").write_text(json.dumps(widget))
+
+        cases["swap-widget-resources"] = swap_widget_resources
+
+        for name, mutator in cases.items():
+            with self.subTest(name=name):
+                clone = self.clone(name)
+                mutator(clone)
+                self.assert_verify_fails(clone)
+
+    def test_witness_and_spent_marker_binding_negative_cases(self):
+        good = self.good()
+        grant_sha = hashlib.sha256((good / "grant" / "grant.json").read_bytes()).hexdigest()
+        consumption = json.loads((good / "grant-consumption.json").read_text())
+        request = json.loads((good / "grant" / "grant.json").read_text())["request"]
+        inspection_id = json.loads((good / "proposal.json").read_text())["inspectionId"]
+        binding = json.loads((good / "observation-binding.json").read_text())
+        marker = spent_marker_name(request["requestId"])
+        self.assertEqual(consumption["markerFilename"], marker)
+        self.assertEqual([p.name for p in (good / "grant" / "spent").iterdir()], [marker])
+
+        witness_mutations = {
+            "request-id": lambda doc: doc.__setitem__("requestId", "req-other"),
+            "inspection-id": lambda doc: doc.__setitem__("inspectionId", "insp-ffffffffffffffffffffffff"),
+            "route-digest": lambda doc: doc.__setitem__("routeDigest", "0" * 64),
+            "observation-digest": lambda doc: doc["observations"].__setitem__("sha256", "1" * 64),
+            "observation-sha": lambda doc: doc["observations"]["ordered"][0].__setitem__("sha256", "2" * 64),
+            "origin": lambda doc: doc.__setitem__("origin", "runner-offline"),
+            "simulated": lambda doc: doc.__setitem__("simulated", False),
+        }
+        for name, mutator in witness_mutations.items():
+            with self.subTest(name=f"witness-{name}"):
+                clone = self.clone(f"witness-{name}")
+                self.mutate_json(clone / "grant" / "witness.json", mutator)
+                self.assert_verify_fails(clone)
+
+        # Recompute the witness digest binding so only witness structural checks catch it.
+        clone = self.clone("witness-missing")
+        (clone / "grant" / "witness.json").unlink()
+        self.assert_verify_fails(clone)
+
+        marker_cases = {}
+
+        def rename_marker(clone: Path):
+            spent = clone / "grant" / "spent"
+            entry = next(spent.iterdir())
+            entry.rename(spent / ("f" * 64))
+
+        marker_cases["wrong-marker-name"] = rename_marker
+
+        def duplicate_marker(clone: Path):
+            spent = clone / "grant" / "spent"
+            entry = next(spent.iterdir())
+            shutil.copy2(entry, spent / ("e" * 64))
+
+        marker_cases["duplicate-marker"] = duplicate_marker
+
+        def delete_marker(clone: Path):
+            spent = clone / "grant" / "spent"
+            next(spent.iterdir()).unlink()
+
+        marker_cases["missing-marker"] = delete_marker
+
+        def wrong_marker_field(clone: Path):
+            self.mutate_json(
+                clone / "grant-consumption.json",
+                lambda doc: doc.__setitem__("markerFilename", "d" * 64),
+            )
+
+        marker_cases["wrong-marker-field"] = wrong_marker_field
+
+        def stale_consumption(clone: Path):
+            def mutate(doc):
+                doc["hostConsumedAtMs"] = doc["expiresAtMs"]
+                doc["authorizationFinishedAtMs"] = doc["expiresAtMs"]
+                doc["afterRecordedAtMs"] = doc["expiresAtMs"] + 1
+            self.mutate_json(clone / "grant-consumption.json", mutate)
+
+        marker_cases["stale-consumption"] = stale_consumption
+
+        def reorder_consumption(clone: Path):
+            def mutate(doc):
+                doc["authorizationStartedAtMs"] = doc["beforeRecordedAtMs"] - 1
+            self.mutate_json(clone / "grant-consumption.json", mutate)
+
+        marker_cases["order-consumption"] = reorder_consumption
+
+        def grant_hash_before(clone: Path):
+            (clone / "grant-sha256-before.txt").write_text("0" * 64 + "\n")
+
+        marker_cases["before-hash"] = grant_hash_before
+
+        def swap_consumed_window(clone: Path):
+            def mutate(doc):
+                doc["approvedAtMs"] = 0
+            self.mutate_json(clone / "grant-consumption.json", mutate)
+
+        marker_cases["approval-window"] = swap_consumed_window
+
+        for name, mutator in marker_cases.items():
+            with self.subTest(name=name):
+                clone = self.clone(f"marker-{name}")
+                mutator(clone)
+                self.assert_verify_fails(clone)
+
+    def test_correlated_id_and_approval_route_mismatch(self):
+        good = self.good()
+        cases = {}
+
+        def change_id(clone: Path):
+            (clone / "inspection-id.txt").write_text("insp-ffffffffffffffffffffffffffffffff\n")
+
+        cases["inspection-id"] = change_id
+
+        def change_proposal_route(clone: Path):
+            def mutate(doc):
+                doc["mission"]["route"][1]["x"] = 461
+            self.mutate_json(clone / "proposal.json", mutate)
+
+        cases["proposal-route"] = change_proposal_route
+
+        def change_manifest_id(clone: Path):
+            def mutate(doc):
+                doc["run_id"] = "insp-ffffffffffffffffffffffffffffffff"
+            self.mutate_json(clone / "protected-manifest.json", mutate)
+
+        cases["manifest-id"] = change_manifest_id
+
+        def change_receipt_request(clone: Path):
+            def mutate(doc):
+                doc["result"]["requestId"] = "req-other"
+            self.mutate_json(clone / "authorization-receipt.json", mutate)
+
+        cases["receipt-request"] = change_receipt_request
+
+        for name, mutator in cases.items():
+            with self.subTest(name=name):
+                clone = self.clone(f"correlated-{name}")
+                mutator(clone)
+                self.assert_verify_fails(clone)
+
+    def test_photographic_failure_and_missing_images_fail_closed(self):
+        bad = self.root / "not-an-image.png"
+        bad.write_bytes(b"not a png")
+        out = self.root / "bad-image"
+        with self.assertRaises(FlybyError):
+            self.run_simulated(out=out, before=bad)
+        self.assertFalse((out / "inspection-evidence.json").exists())
+
+        missing = self.root / "missing.png"
+        out = self.root / "missing-image"
+        with self.assertRaises(FlybyError):
+            self.run_simulated(out=out, after=missing)
+        self.assertFalse((out / "inspection-evidence.json").exists())
+
+        class FailingProvider(FakePhotographicProvider):
+            @classmethod
+            def compare_observations(cls, before, after, *, provider, observation_class):
+                raise cls.ComparisonError("photographic adapter unreachable")
+
+        with patch("flyby_inspection._provider", lambda: FailingProvider), patch(
+            "flyby_verify.load_provider", lambda: FailingProvider
+        ):
+            out = self.root / "provider-failed"
+            with self.assertRaises(FlybyError) as error:
+                self.run_simulated(out=out)
+            self.assertIn("photographic adapter unreachable", str(error.exception))
+            self.assertFalse((out / "inspection-evidence.json").exists())
+            self.assertFalse((out / "comparison-observed.json").exists())
+
+    def test_simulated_enforcement_helper_labels(self):
+        document = simulate_enforcement(
+            inspection_id="insp-12345678", manifest_sha256="a" * 64
+        )
+        self.assertEqual(document["denialLabel"], "SIMULATED EACCES (13) · NOT OPENSHELL")
+        self.assertEqual(document["label"], "SIMULATED ENFORCEMENT · NOT OPENSHELL")
+        self.assertIs(document["executed"], False)
+        self.assertIs(document["simulated"], True)
+        self.assertEqual(document["errno"], 13)
+        document["enforcedBy"] = "openshell"
+        with self.assertRaises(Exception):
+            from simulated_enforcement import verify_simulated_enforcement
+
+            verify_simulated_enforcement(
+                document, inspection_id="insp-12345678", manifest_sha256="a" * 64
+            )
 
 
 if __name__ == "__main__":

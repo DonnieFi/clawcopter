@@ -17,12 +17,18 @@ prints the route and writes nothing.
 ```bash
 docs/openshell-proof/run-flyby.sh approve \
   --approve-exact-route \
+  --scene added \
   --out /tmp/flyby-grant
 ```
 
-That writes a one-use grant for the dining-room table to the bay-window tree.
-The grant expires 15 minutes after approval. A second successful run with the
-same grant fails with `DUPLICATE_REQUEST`.
+That writes a one-use grant plus an operator `witness.json` for the dining-room
+table to the bay-window tree, bound to the exact request, route digest and
+ordered observation identity/digest (`--scene added` or `--before/--after`). The
+grant expires 15 minutes after approval. A second successful run with the same
+grant fails with `DUPLICATE_REQUEST`, and runner-created grants are refused in
+OpenShell mode. Host consumption time inside the approval window, the exact
+`spent/<sha256(requestId)>` marker and before/authorization/after ordering are
+recorded in `grant-consumption.json` and rechecked by the host verifier.
 
 ## 2. Choose a mode
 
@@ -62,6 +68,28 @@ after the host recomputes the manifest hash, the Rust decisions, and the
 comparison. The widget handoff then uses `openshell-enforced-synthetic` and
 keeps `photographicRecognition: false`.
 
+Offline simulated prototype (no OpenShell claim):
+
+```bash
+docs/openshell-proof/run-flyby.sh run \
+  --mode simulated-prototype \
+  --out /tmp/flyby-simulated \
+  --before /tmp/synthetic-before.png \
+  --after /tmp/synthetic-after.png \
+  --provider photographic \
+  --simulate-operator-authorization
+```
+
+This generates a simulated operator witness outside the output directory. The
+boundary is deterministic and labelled `SIMULATED ENFORCEMENT · NOT OPENSHELL`
+(`executed: false`, `simulated: true`, errno `13`). It emits
+`inspection-evidence.json`, `inspection-widget.json` and the separate
+`inspection-verification.json` with `simulated: true`, `trustedExecution: false`
+and `hostVerified: false`. It calls the configured photographic provider on the
+synthetic PNG/JPEG bytes and fails closed if that provider is unavailable; it
+never substitutes the synthetic pixel provider or a fixture. Do not supply
+development, sealed or real photographs.
+
 Recorded photographs:
 
 ```bash
@@ -93,7 +121,12 @@ a directory that already contains a run.
 
 `inspection-widget.json` in a flyby output directory is the narrow handoff for
 the current native widget. The full record is `inspection-evidence.json`
-(`clawcopter.inspection-evidence.v1`). The committed file
+(`clawcopter.inspection-evidence.v1`). A simulated-prototype output also has
+`simulated-enforcement.json`, `grant/witness.json`, `grant-consumption.json` and
+`inspection-verification.json`; verification re-runs the declared provider,
+recomputes the ordered observation digest and rejects altered finding,
+observations, policy, witness, spent marker, errno, image bytes or any attempt
+to upgrade the simulated fixture labels. The committed file
 `docs/contract/fixtures/inspection/representative-synthetic.json` is only a
 shape sample. It is not a live run.
 

@@ -159,8 +159,10 @@ class ProtectedInspectionHostChecksTest(unittest.TestCase):
                 "denied": True,
                 "error_type": "PermissionError",
                 "errno": code,
-                "strerror": "Permission denied",
-                "exception": "denied",
+                "strerror": "Permission denied" if code == errno.EACCES else "Operation not permitted",
+                "exception": "[Errno 13] Permission denied" if code == errno.EACCES else "[Errno 1] Operation not permitted",
+                "path": "/sandbox/protected/protected-manifest.json",
+                "operation": "open(manifest_path, 'a') then write one line",
             }
             self._write_core(attempt=attempt)
             self.assertEqual(self.verify()["denial_errno"], code)
@@ -294,6 +296,76 @@ class ProtectedInspectionHostChecksTest(unittest.TestCase):
         self._write_core(report_status="failed")
         with self.assertRaises(VerificationError):
             self.verify()
+
+    def test_rejects_simulated_boundary_upgrades(self):
+        for kind in ("fixture", "captured"):
+            self._write_core(evidence_kind=kind)
+            path = self.artifacts / "inspection-report.json"
+            report = json.loads(path.read_text())
+            report["simulated"] = True
+            report["enforcedBy"] = "offline-simulation"
+            path.write_text(json.dumps(report))
+            with self.subTest(kind=kind), self.assertRaises(VerificationError):
+                self.verify()
+        self._write_core(evidence_kind="captured")
+        path = self.artifacts / "denial-record.json"
+        denial = json.loads(path.read_text())
+        denial["write_attempt"]["integrityVerdict"] = "simulated-unchanged"
+        path.write_text(json.dumps(denial))
+        with self.assertRaises(VerificationError):
+            self.verify()
+
+    def test_rejects_weak_denial_attribution(self):
+        base = {
+            "attempted": True,
+            "denied": True,
+            "error_type": "PermissionError",
+            "errno": errno.EACCES,
+            "strerror": "Permission denied",
+            "exception": "[Errno 13] Permission denied",
+            "path": "/sandbox/protected/protected-manifest.json",
+            "operation": "open(manifest_path, 'a') then write one line",
+        }
+        for field, value in (
+            ("path", "/sandbox/input/inspection-input.json"),
+            ("operation", "read the manifest"),
+            ("strerror", "No such file"),
+            ("error_type", "FileNotFoundError"),
+            ("exception", "[Errno 2] No such file"),
+        ):
+            attempt = dict(base)
+            attempt[field] = value
+            self._write_core(attempt=attempt)
+            with self.subTest(field=field), self.assertRaises(DenialVerificationError):
+                self.verify()
+
+    def test_rejects_scope_and_target_mismatch(self):
+        self._write_core()
+        path = self.artifacts / "inspection-report.json"
+        report = json.loads(path.read_text())
+        report["protected_manifest"]["approved_scope"] = {
+            "route": "tree",
+            "tree_path": "/approved/tree/different",
+        }
+        path.write_text(json.dumps(report))
+        with self.assertRaises(VerificationError):
+            self.verify()
+
+        self._write_core()
+        path = self.artifacts / "denial-record.json"
+        denial = json.loads(path.read_text())
+        denial["protected_manifest"] = "/sandbox/input/inspection-input.json"
+        path.write_text(json.dumps(denial))
+        with self.assertRaises(VerificationError):
+            self.verify()
+
+    def test_ground_station_record_rejects_simulated_summary(self):
+        from protected_inspection import ground_station_record
+
+        summary = self.verify()
+        summary["simulated"] = True
+        with self.assertRaises(VerificationError):
+            ground_station_record(summary)
 
 
 if __name__ == "__main__":

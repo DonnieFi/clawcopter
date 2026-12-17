@@ -2,12 +2,53 @@
 
 The integrated non-photographic inspection is `run-flyby.sh`. It uses the Rust
 mission authority for the approved route and the kitchen-segment rejection,
-then either stops at a labelled offline synthetic run or runs this OpenShell
-workload and asks the host verifier to recompute the result. Operator steps,
-mode boundaries, and the later photograph handoff are in [OPERATOR.md](OPERATOR.md).
+then either stops at a labelled offline synthetic run, runs the deterministic
+`simulated-prototype` path, or runs this OpenShell workload and asks the host
+verifier to recompute the result. Operator steps, mode boundaries, and the
+later photograph handoff are in [OPERATOR.md](OPERATOR.md).
 The shared record is `clawcopter.inspection-evidence.v1`
 ([docs/contract/inspection-evidence-v1.md](../contract/inspection-evidence-v1.md)).
 Synthetic output is never photographic acceptance.
+
+## Approval witness and one-use consumption
+
+`approve` writes `grant.json` plus an operator `witness.json` bound to the exact
+inspection id, request id, route digest, approval window, grant SHA-256 and (when
+`--scene` or `--before/--after` is supplied) the ordered observation identity and
+digest. `run` records host consumption time inside the approval window, verifies
+the exact `spent/<sha256(requestId)>` marker created by Rust `mission-authorize`,
+and records before/authorization/after ordering in `grant-consumption.json`.
+Stolen, mismatched, replayed, stale or simulated witnesses are rejected.
+OpenShell mode refuses runner-created grants and requires an independent
+operator-witnessed grant whose ordered observations match the run.
+
+The offline `simulated-prototype` mode generates an explicitly simulated
+operator witness outside the run output (`simulated: true`), snapshots it with
+the simulated grant and spent marker, and is the only mode that accepts it.
+
+## Offline simulated prototype
+
+```bash
+docs/openshell-proof/run-flyby.sh run \
+  --mode simulated-prototype \
+  --out <fresh-directory> \
+  --before <synthetic-before.png> \
+  --after <synthetic-after.png> \
+  --provider photographic \
+  --simulate-operator-authorization
+```
+
+This mode labels the deterministic local write boundary `executed: false`,
+`simulated: true`, `enforcedBy: "offline-simulation"`, `errno: 13`,
+`denialLabel: "SIMULATED EACCES (13) · NOT OPENSHELL"`. The host emits
+`evidenceKind: "fixture"`, `executionMode: "offline-synthetic"`,
+`trustedExecution: false`, `hostVerified: false`, `simulatedPrototype: true`
+and a widget handoff with `evidenceScope: "simulated-enforcement-synthetic"`.
+The separate `inspection-verification.json` has `simulated: true`. It never
+claims OpenShell enforcement, authentic host verification or photographic
+acceptance. The configured photographic provider is invoked on the supplied
+synthetic images; a missing, unavailable or malformed provider fails closed and
+no synthetic-pixel, fixture or canned answer is substituted.
 
 This directory also contains a reproducible, isolated demonstration of **real NVIDIA
 OpenShell sandbox enforcement** for the ClawCopter inspection workload. It is
@@ -143,6 +184,12 @@ the `--out` path. The captured files are:
 - `independent-probe.txt` — separate `openshell sandbox exec` append attempt
   exiting nonzero with `Permission denied`.
 - `commands.txt` — exact commands and exit codes used by the run.
+- `grant/`, `witness.json`, `grant-consumption.json`, `grant-sha256-before.txt`,
+  `grant-sha256-after.txt` — one-use grant snapshot, witnessed approval binding,
+  exact `sha256(requestId)` spent marker and before/authorization/after order.
+- `simulated-enforcement.json` — deterministic offline simulated boundary for
+  `simulated-prototype` (`executed: false`, `simulated: true`, errno `13`,
+  `SIMULATED EACCES (13) · NOT OPENSHELL`), never OpenShell evidence.
 - `host-verification.txt`, `host-verification-module.txt` — host-side SHA-256
   comparison and `protected_inspection.py` verification.
 - `assertions.txt` — host-side assertions over the report and denial record.
