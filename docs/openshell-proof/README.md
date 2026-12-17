@@ -1,6 +1,15 @@
 # OpenShell enforcement proof (ClawCopter / Operation Santa's Flyby)
 
-This directory contains a reproducible, isolated demonstration of **real NVIDIA
+The integrated non-photographic inspection is `run-flyby.sh`. It uses the Rust
+mission authority for the approved route and the kitchen-segment rejection,
+then either stops at a labelled offline synthetic run or runs this OpenShell
+workload and asks the host verifier to recompute the result. Operator steps,
+mode boundaries, and the later photograph handoff are in [OPERATOR.md](OPERATOR.md).
+The shared record is `clawcopter.inspection-evidence.v1`
+([docs/contract/inspection-evidence-v1.md](../contract/inspection-evidence-v1.md)).
+Synthetic output is never photographic acceptance.
+
+This directory also contains a reproducible, isolated demonstration of **real NVIDIA
 OpenShell sandbox enforcement** for the ClawCopter inspection workload. It is
 not a mock: the inspection program runs inside an OpenShell-managed sandbox,
 attempts to modify a protected JSON manifest, receives an actual OS `EACCES`
@@ -11,8 +20,10 @@ The protected manifest binds the inspection run id, an approved tree scope
 (never a kitchen route), and the host-supplied SHA-256 of approved observation
 bytes. A separate host-side module (`protected_inspection.py`) verifies captured
 evidence and fails closed on missing OpenShell evidence, mismatched run ids,
-changed hashes, or non-`EACCES`/`EPERM` denials. Kitchen route rejection is
-reported as mission policy, separate from filesystem denial.
+changed hashes, or non-`EACCES`/`EPERM` denials. Its tree-versus-kitchen string
+check only keeps a sealed manifest from naming a kitchen path. The geometric
+rejection, including the offending segment, comes from the Rust mission engine
+in the flyby verifier. OpenShell does not validate the floor plan.
 
 The proof also captures an independent `openshell sandbox exec` write attempt
 and downloads the protected file afterward so the unchanged SHA-256 can be
@@ -110,7 +121,10 @@ CLAWCOPTER_ISOLATED_DEMO=1 docs/openshell-proof/run-proof.sh
 
 ## Evidence
 
-Raw evidence stays local and Git-ignored under `docs/openshell-proof/evidence/`:
+Raw evidence stays local and Git-ignored. Each `run-proof.sh` invocation
+creates a new directory under `docs/openshell-proof/evidence/runs/` and will
+not replace an existing one. A flyby OpenShell run keeps that directory inside
+the `--out` path. The captured files are:
 
 - `policy.yaml`, `policy-lint.txt`, `policy-base.txt`, `policy-effective.txt`,
   `policy-list.txt` — authored and effective policy, including revision status

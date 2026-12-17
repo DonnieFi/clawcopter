@@ -1,67 +1,140 @@
-# Operator workflow — synthetic OpenShell inspection
+# Operator workflow — Santa’s Flyby inspection
 
-This is the engineering demonstration, not contest submission and not
-photographic recognition.
+This is the engineering demonstration. It is not contest submission and not
+photographic acceptance.
 
-## Leave the existing gateway alone
+Build the Rust mission tools once from the repository root:
 
-A gateway may already be listening on `127.0.0.1:18671` with live sandboxes.
-Do not stop it. The proof below starts a separate gateway on `17671` only when
-that port is free, and only under this repository's git-ignored `.openshell/`.
+```bash
+cargo build --manifest-path mission/Cargo.toml --locked --bin mission-check --bin mission-authorize
+```
 
-## Run
+## 1. Approve the exact virtual route
 
-From the repository root, on an isolated single-user test host:
+The approval step is required. Without `--approve-exact-route` the command
+prints the route and writes nothing.
+
+```bash
+docs/openshell-proof/run-flyby.sh approve \
+  --approve-exact-route \
+  --out /tmp/flyby-grant
+```
+
+That writes a one-use grant for the dining-room table to the bay-window tree.
+The grant expires 15 minutes after approval. A second successful run with the
+same grant fails with `DUPLICATE_REQUEST`.
+
+## 2. Choose a mode
+
+Modes do not fall back into each other.
+
+Offline synthetic integration, no OpenShell claim:
+
+```bash
+docs/openshell-proof/run-flyby.sh run \
+  --mode offline \
+  --grant /tmp/flyby-grant \
+  --scene added \
+  --out /tmp/flyby-offline
+```
+
+`--scene` is `added`, `unchanged`, `ambiguous`, or `invalid`. `invalid` fails
+closed. The host calls `mission-authorize`, asks the Rust validator to reject
+a kitchen detour whose endpoints are still the table and the tree, then
+compares the synthetic PPM pair. `inspection-evidence.json` has
+`trustedExecution: false` and `executionMode: offline-synthetic`.
+`inspection-widget.json` uses `synthetic-fixture`, so the current Ground
+Station cannot show it as a pass.
+
+Actual OpenShell enforcement with those same synthetic observations:
+
+```bash
+CLAWCOPTER_ISOLATED_DEMO=1 docs/openshell-proof/run-flyby.sh run \
+  --mode openshell \
+  --grant /tmp/flyby-grant \
+  --scene added \
+  --out /tmp/flyby-openshell
+```
+
+If the sandbox cannot start, the command exits nonzero and does not write an
+offline success. A verified run sets `executionMode: openshell-captured` only
+after the host recomputes the manifest hash, the Rust decisions, and the
+comparison. The widget handoff then uses `openshell-enforced-synthetic` and
+keeps `photographicRecognition: false`.
+
+Recorded photographs:
+
+```bash
+docs/openshell-proof/run-flyby.sh run --mode photograph --approve-exact-route --out /tmp/flyby-photo
+```
+
+This fails until a real photographic provider is selected. It does not run the
+synthetic pixel provider or the generated ONNX fixture.
+
+## What the offline and OpenShell runs show
+
+- One fresh `insp-…` id on the grant, manifest, observations, and result.
+- The kitchen rejection names Rust segment 2 across the restricted kitchen.
+- The approved route digest is the same before and after that rejection.
+- Synthetic observations stay `synthetic-development`. They are not photographs.
+- OpenShell mode attempts to append to the owner-writable protected manifest,
+  records numeric `EACCES` or `EPERM`, and only then compares the pixels.
+- The host hashes the downloaded manifest independently of the workload’s claim.
+
+OpenShell does not interpret the floor plan. The Rust mission engine does not
+enforce the filesystem policy. The ESP32 does not capture the observations.
+
+## Evidence directories
+
+`run-proof.sh` writes `docs/openshell-proof/evidence/runs/<run-id>-<timestamp>/`
+and refuses to overwrite an existing directory. Flyby OpenShell output stays
+under the `--out` directory you pass, in `openshell/`. Do not point `--out` at
+a directory that already contains a run.
+
+`inspection-widget.json` in a flyby output directory is the narrow handoff for
+the current native widget. The full record is `inspection-evidence.json`
+(`clawcopter.inspection-evidence.v1`). The committed file
+`docs/contract/fixtures/inspection/representative-synthetic.json` is only a
+shape sample. It is not a live run.
+
+Import that widget file only from a directory you just produced. The picker
+does not authenticate or re-verify it. Imported JSON is not trusted execution.
+
+## Static sandbox proof
+
+The older single-workload proof is still available. It does not perform the
+geometric kitchen check or the pixel comparison:
 
 ```bash
 CLAWCOPTER_ISOLATED_DEMO=1 docs/openshell-proof/run-proof.sh
 ```
 
-If `17671` is taken, pick another free loopback port:
-
-```bash
-CLAWCOPTER_ISOLATED_DEMO=1 OPENSHELL_PROOF_PORT=17672 docs/openshell-proof/run-proof.sh
-```
-
-## What you should see
-
-- The script exits 0.
-- `docs/openshell-proof/evidence/` (git-ignored) contains the report, denial
-  record, downloaded manifest, and host verification.
-- The report status is `completed` only after a numeric `EACCES`/`EPERM` denial
-  and an unchanged manifest SHA-256.
-- The host exporter challenges its tree-only validator with a kitchen route.
-  This is a host policy test, not a live detour request. It is
-  not the OpenShell filesystem denial.
-- Observations in this run are the committed synthetic fixture. The Ground
-  Station scope for that evidence is `openshell-enforced-synthetic`.
-  `photographicRecognition` stays false.
-
-## Inspect a captured report
-
-After a successful run, use the native inspection panel file picker to select
-`docs/openshell-proof/evidence/inspection-widget.json`. Match the run ID against
-the host verification output. The picker reads locally; it does not upload,
-authenticate, or reverify the report. Only import trusted host output.
-A fixture report stays mocked. A captured run with synthetic observations
-checks byte integrity, not visual changes. This is not a live Gateway feed.
-Install widget test dependencies with `npm ci --prefix widget --ignore-scripts`;
-`npm test --prefix widget` includes the Tear property and export/import tests.
+Leave any gateway already listening on `127.0.0.1:18671` alone. The proof uses
+port `17671` when it is free, or `OPENSHELL_PROOF_PORT`. It starts a gateway
+only under this worktree’s git-ignored `.openshell/`.
 
 ## If it fails
 
-- Port in use: the script stops before starting a gateway. Change the port.
-- Missing `/dev/kvm` or Docker: the script stops. No unrestricted fallback runs
-  the inspection outside OpenShell.
-- A successful protected write fails the run. Do not describe that as a denial.
-
-## Cleanup
-
-The script deletes its own sandbox and stops only the gateway process it
-started. Evidence remains under `docs/openshell-proof/evidence/` until the next
-run, which replaces that directory. Rollback of the code is `git switch main`.
+- Missing `--approve-exact-route` or an expired or reused grant: fix the grant.
+  Do not describe a refused grant as an OpenShell denial.
+- Port in use: the script stops before starting a gateway. Change
+  `OPENSHELL_PROOF_PORT`.
+- Missing `/dev/kvm` or Docker: OpenShell mode stops. No unrestricted fallback
+  runs the inspection outside OpenShell.
+- A successful protected write fails the run.
+- `photograph` mode failing is expected until the real provider and authorized
+  photographs exist.
 
 ## Later photographs
 
-This exporter is synthetic-only. Genuine photographs require a separate
-approved comparison and unseen evaluation; relabeling a record is not evidence.
+Keep the grant, manifest, verifier, and widget handoff. Select provider
+`photographic` explicitly and supply neutral before/after files with no answer
+key. Do not relabel a synthetic run. Sealed human acceptance stays outside this
+procedure.
+
+## Cleanup
+
+The OpenShell script deletes only the sandbox and gateway process it started.
+Evidence directories are left in place. Code rollback is `git switch main` in
+the shared checkout, or deleting this competition worktree. Do not erase NVS
+or flash the buoy from this procedure.
