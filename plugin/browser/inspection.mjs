@@ -1290,6 +1290,9 @@ export function summarizeInspection(record, options = {}) {
   const observations = parseObservations(record, photo, issues, requiredSections);
   const findingDetail = parseFinding(record, photo, issues, requiredSections);
   const continuation = parseContinuation(record, shellView, issues, requiredSections);
+  if (requiredSections && !isIsoTimestamp(record.issuedAt)) {
+    issues.push("Inspection issued timestamp is missing.");
+  }
 
   // Core legacy-compatible checks: a complete record must show a kitchen
   // rejection, a numeric OpenShell denial, an unchanged hash and a finding.

@@ -22,7 +22,7 @@ the read-only bridge backend and the native dashboard gallery widget.
     (`javascript` default or `typescript`), `workerPath` and `workerTimeoutMs`
     keep the JavaScript bridge default
   - `controlUi.entry` points at the immutable built asset
-    `dist/control-ui/7e5e5f74b61967f0d9be9ade2e7a6ea4aa88fd1de803bb10f53454b23c80ac62/index.js`.
+    `dist/control-ui/6829e904e8226abada48be086d813920c22255124e8738b6ad5f27946b1eb367/index.js`.
 - `dist/control-ui/<hash>/index.js` — generated, minified browser bundle.
 - `adapter/src/*.cts` — strict TypeScript opt-in adapter source; `tsconfig.json`
   checks and builds it.
@@ -63,7 +63,7 @@ Verified in the current tree:
   `OK: 6 valid payloads, 5 rejected invalid payloads, 7 RPC envelopes, 8 freshness cases`.
 - The Control UI bundle was rebuilt twice from the synced browser source; both
   builds produced the same generation directory
-  `dist/control-ui/7e5e5f74b61967f0d9be9ade2e7a6ea4aa88fd1de803bb10f53454b23c80ac62/`
+  `dist/control-ui/6829e904e8226abada48be086d813920c22255124e8738b6ad5f27946b1eb367/`
   and identical `index.js` bytes. The older generation directory was retired;
   only the manifest-referenced generation remains.
 
