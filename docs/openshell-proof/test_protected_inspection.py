@@ -53,9 +53,13 @@ class ProtectedInspectionHostChecksTest(unittest.TestCase):
             "inspection-exec.txt",
             "independent-probe.txt",
         ):
-            (self.root / name).write_text(
-                f"fixture OpenShell evidence: {name}\n", encoding="utf-8"
-            )
+            markers = {
+                "policy-effective.txt": "landlock compatibility: hard_requirement\n",
+                "sandbox-get.json": "{\"sandbox\": \"proof\"}\n",
+                "inspection-exec.txt": "denied: true\nerrno: 13\nPermission denied\n",
+                "independent-probe.txt": "Permission denied\n",
+            }
+            (self.root / name).write_text(markers[name], encoding="utf-8")
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -179,6 +183,19 @@ class ProtectedInspectionHostChecksTest(unittest.TestCase):
         (self.root / "policy-effective.txt").unlink()
         with self.assertRaises(MissingEvidenceError):
             self.verify()
+
+    def test_nonempty_log_without_denial_marker_is_not_proof(self):
+        (self.root / "inspection-exec.txt").write_text("sandbox started\n", encoding="utf-8")
+        with self.assertRaises(MissingEvidenceError):
+            self.verify()
+
+    def test_ground_station_record_stays_synthetic(self):
+        from protected_inspection import ground_station_record
+
+        record = ground_station_record(self.verify())
+        self.assertEqual(record["evidenceScope"], "openshell-enforced-synthetic")
+        self.assertIs(record["photographicRecognition"], False)
+        self.assertIs(type(record["openshell"]["errno"]), int)
 
     def test_fails_closed_when_openshell_evidence_empty(self):
         (self.root / "sandbox-get.json").write_text(" \n", encoding="utf-8")

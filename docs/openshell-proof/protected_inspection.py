@@ -127,7 +127,27 @@ def require_openshell_evidence(paths) -> list[Path]:
             ) from exc
         if not content.strip():
             raise MissingEvidenceError(f"empty OpenShell evidence: {path}")
+        _require_enforcement_marker(path.name, content)
     return path_list
+
+
+def _require_enforcement_marker(name: str, content: str) -> None:
+    """A nonempty log is not enforcement. Require the marker for that file."""
+    lowered = content.lower()
+    if name == "policy-effective.txt" and "landlock" not in lowered:
+        raise MissingEvidenceError(
+            "policy-effective.txt does not mention landlock; nonempty is not proof"
+        )
+    if name == "inspection-exec.txt" and not (
+        "permission denied" in lowered and ("errno" in lowered or "denied" in lowered)
+    ):
+        raise MissingEvidenceError(
+            "inspection-exec.txt has no permission-denied marker"
+        )
+    if name == "independent-probe.txt" and "permission denied" not in lowered:
+        raise MissingEvidenceError(
+            "independent-probe.txt has no permission-denied marker"
+        )
 
 
 def validate_mission_scope(manifest: dict) -> dict:
@@ -367,6 +387,48 @@ def verify_evidence_dir(
         expected_run_id=expected_run_id,
         expected_manifest_sha256=expected_manifest_sha256,
     )
+
+
+def ground_station_record(summary: dict) -> dict:
+    """Build the widget record from a verifier summary. Never upgrades a fixture."""
+    if summary.get("ok") is not True:
+        raise VerificationError("refusing a ground-station record for a failed verification")
+    kind = summary.get("evidence_kind")
+    if kind == "fixture":
+        scope = "openshell-enforced-synthetic"
+        finding = (
+            "Synthetic observations were processed after the denial. "
+            "This is not photographic recognition."
+        )
+        photo = False
+    elif kind == "captured":
+        scope = "openshell-enforced-synthetic"
+        finding = (
+            "Captured OpenShell enforcement used the approved synthetic observations. "
+            "This is not photographic recognition."
+        )
+        photo = False
+    else:
+        raise VerificationError(f"unsupported evidence_kind for ground station: {kind!r}")
+    errno_value = summary.get("denial_errno")
+    if type(errno_value) is not int or errno_value not in ALLOWED_DENIAL_ERRNOS:
+        raise DenialVerificationError("ground-station record requires a numeric permission errno")
+    return {
+        "schema": "clawcopter.inspection.v1",
+        "runId": summary["run_id"],
+        "evidenceScope": scope,
+        "photographicRecognition": photo,
+        "kitchenDecision": "rejected",
+        "openshell": {
+            "denied": True,
+            "errno": errno_value,
+            "hashUnchanged": True,
+            "fallback": False,
+        },
+        "finding": {"summary": finding},
+        "approvedRoute": "Christmas tree",
+        "observationClass": "synthetic-fixture",
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

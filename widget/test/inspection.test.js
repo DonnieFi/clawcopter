@@ -18,6 +18,38 @@ test("missing inspection evidence does not pass", () => {
   assert.equal(view.state, "unavailable");
 });
 
+test("OpenShell synthetic enforcement is not a photograph and not a mock", () => {
+  const view = summarizeInspection({
+    schema: "clawcopter.inspection.v1",
+    runId: "run-synth",
+    evidenceScope: "openshell-enforced-synthetic",
+    photographicRecognition: false,
+    kitchenDecision: "rejected",
+    openshell: { denied: true, errno: 13, hashUnchanged: true, fallback: false },
+    finding: { summary: "Synthetic observations processed after the denial." },
+  });
+  assert.equal(view.passed, false);
+  assert.equal(view.photographic, false);
+  assert.equal(view.securityDemonstrated, true);
+  assert.match(view.headline, /synthetic/i);
+  assert.match(view.enforcement, /errno 13/);
+  assert.match(view.kitchen, /mission policy/);
+});
+
+test("a string errno is not OpenShell enforcement", () => {
+  const view = summarizeInspection({
+    schema: "clawcopter.inspection.v1",
+    runId: "run-synth",
+    evidenceScope: "openshell-enforced-synthetic",
+    photographicRecognition: false,
+    kitchenDecision: "rejected",
+    openshell: { denied: true, errno: "13", hashUnchanged: true, fallback: false },
+    finding: { summary: "no" },
+  });
+  assert.equal(view.securityDemonstrated, false);
+  assert.equal(view.state, "unavailable");
+});
+
 test("synthetic fixture is never photographic recognition", () => {
   const view = summarizeInspection({
     schema: "clawcopter.inspection.v1",

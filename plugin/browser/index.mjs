@@ -669,18 +669,46 @@ function updateInstruments(instruments, data) {
   }
 }
 
+function inspectionRecordFrom(context) {
+  const props = context?.props?.widget?.props;
+  return props && Object.prototype.hasOwnProperty.call(props, "inspection")
+    ? props.inspection
+    : undefined;
+}
+
+function updateInspection(inspection, record) {
+  const view = summarizeInspection(record);
+  inspection.panel.setAttribute("data-inspection-state", view.state);
+  inspection.panel.setAttribute("data-inspection-passed", view.passed ? "true" : "false");
+  inspection.panel.setAttribute(
+    "data-photographic",
+    view.photographic === true ? "true" : "false",
+  );
+  inspection.headline.textContent = view.headline;
+  inspection.detail.textContent = view.detail;
+  inspection.route.textContent = "Approved route: Christmas tree";
+  inspection.kitchen.textContent = view.kitchen;
+  inspection.enforcement.textContent = view.enforcement;
+  inspection.integrity.textContent = view.integrity;
+  inspection.finding.textContent = view.finding;
+}
+
 function createInspection(doc, titleId) {
-  const view = summarizeInspection(undefined);
   const panel = element(doc, "section", "cc-telemetry__inspection");
   panel.setAttribute("aria-labelledby", titleId);
-  panel.setAttribute("data-inspection-state", view.state);
-  panel.setAttribute("data-inspection-passed", "false");
   const head = element(doc, "h4", null, "INSPECTION RECORD");
   head.id = titleId;
-  const headline = element(doc, "p", null, view.headline);
-  const detail = element(doc, "p", null, view.detail);
-  panel.append(head, headline, detail);
-  return { panel, headline, detail };
+  const headline = element(doc, "p", null, "");
+  const detail = element(doc, "p", null, "");
+  const route = element(doc, "p", null, "");
+  const kitchen = element(doc, "p", null, "");
+  const enforcement = element(doc, "p", null, "");
+  const integrity = element(doc, "p", null, "");
+  const finding = element(doc, "p", null, "");
+  panel.append(head, headline, detail, route, kitchen, enforcement, integrity, finding);
+  const inspection = { panel, headline, detail, route, kitchen, enforcement, integrity, finding };
+  updateInspection(inspection, undefined);
+  return inspection;
 }
 
 function createCamera(doc, titleId) {
@@ -1078,6 +1106,7 @@ function mountFixtureWidget(container, context, doc, layout, requestedFixture) {
     layout.note.textContent = `${view.scenarioLabel}. ${view.note}`;
     layout.meta.textContent = `Fixture sample age: ${view.ageLabel} · Sample timestamp: ${view.sampleTimestampLabel} · No live telemetry requested`;
     layout.footer.textContent = view.footer;
+    updateInspection(layout.inspection, inspectionRecordFrom(context));
     layout.root.setAttribute("data-state", view.state);
   };
 
@@ -1165,6 +1194,7 @@ function mountLiveWidget(container, context, doc, layout) {
           : "Live response fields: online, info, status, wifi, estimator, diagnostics. Each payload must be an object or null.";
     layout.meta.textContent = `Freshness window: ${LIVE_FRESHNESS_TTL_MS / 1000} s (fresh through the inclusive boundary) · Poll: ${LIVE_POLL_INTERVAL_MS / 1000} s · Request deadline: ${REQUEST_TIMEOUT_MS / 1000} s · Sample age: ${view.sampleAgeLabel}`;
     layout.footer.textContent = view.footer;
+    updateInspection(layout.inspection, inspectionRecordFrom(currentContext));
     layout.root.setAttribute("data-state", view.state);
   };
 
