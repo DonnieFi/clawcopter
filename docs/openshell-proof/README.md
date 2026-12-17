@@ -149,10 +149,14 @@ This proof demonstrates enforcement for the deterministic inspection workload
 against an OpenShell VM sandbox with the captured policy on this host. It does
 not configure the running OpenClaw Gateway to use the OpenShell sandbox backend,
 and it does not change plugin permissions; those remain separate operator
-actions. A real OpenClaw Gateway sandbox integration would still require
-configuring `agents.defaults.sandbox` / the `openshell` plugin entry (with the
-OpenShell CLI visible to the Gateway process), restarting the Gateway under
-approval, and verifying that OpenClaw's own exec/file tools route through the
-sandbox. The inspection report and denial evidence are structured as JSON so the
-Ground Station integration task can label this as captured sandbox evidence
-separately from mission decisions.
+actions.
+
+A separate dedicated Gateway run is component evidence only. This script
+does not compare photos. For the planned workflow require a dedicated
+OpenClaw inspector through OpenShell, with no unrestricted fallback.
+Record one run ID, effective policy, identity and permission-specific error
+for a controlled edit of the owner-writable manifest actually used to select
+the observations. Independently compare host and downloaded SHA-256 before
+accepting the subsequent report. Reject mismatched runs or missing evidence.
+Kitchen route rejection belongs to the host, not OpenShell. Manifest integrity
+does not establish confidentiality for other files.

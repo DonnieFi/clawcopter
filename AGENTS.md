@@ -13,6 +13,11 @@ fixture for missing live data. A connected board does not prove estimator
 progress. Report compile, host test, board boot, Gateway response, rendered
 widget and physical LCD inspection as distinct evidence.
 
+Follow the README demo contract. Prioritize the NVIDIA North Pole Security
+Award. Preserve the same-chip bench. Defer flight, streaming, model training,
+further Rust or TypeScript migration, UI redesign and broader security work.
+Never publish private photos, raw proof or local planning material.
+
 ## Architecture and language choices
 
 - firmware/: C with ESP-IDF 5.5.x. Keep upstream revisions explicit, adapters
@@ -22,7 +27,7 @@ widget and physical LCD inspection as distinct evidence.
   compiled to a loader-compatible JS entry. Only this adapter owns OpenClaw
   lifecycle, node binding, permissions and read-only node invocation. Never
   discover an arbitrary fallback board, queue requests or replay on reconnect.
-- Rust is the proposed host core, not a replacement for ESP-IDF or the Gateway.
+- Rust supplies an opt-in telemetry core, not a replacement for ESP-IDF or the Gateway.
   Start with pure telemetry validation and state transitions. Use versioned,
   size-limited local stdio, explicit deadlines, stderr logs and deterministic
   clocks. No credentials in IPC. Fail visibly if the worker dies. Keep JS
@@ -37,15 +42,14 @@ widget and physical LCD inspection as distinct evidence.
 ## Work, branches and publication
 
 1. Check git status -sb, git worktree list, git branch -avv and the task base.
-   Local master carries development; main is the publication line. Verify
+   Use main alone for development and publication. Verify
    ancestry before integration: historical branches may contain private Beads
    records. Never merge private history into the publication line. Apply only
    reviewed paths or clean commits based on the intended target.
 2. Run bd prime, bd ready, bd show ID and bd update ID --claim. Record measurable
    acceptance criteria and blockers. Use bd dep add CHILD PREREQUISITE. Keep
    Beads local; no tracker sync, exports or planning files in published Git.
-3. Reuse the checkout. For isolated work use git worktree add -b
-   feat/ID-short-name WORKTREE_ROOT/ID BASE (or fix/ or docs/).
+3. Reuse the checkout. Use a temporary detached worktree only if needed.
    Never clone another copy. Assign non-overlapping paths; when delegated,
    use opencode-go/deepseek-v4.1-flash unless Donnie specifies otherwise.
    Review each diff independently. Stop on conflicting edits or scope changes.

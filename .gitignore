@@ -25,3 +25,7 @@
 # Local OpenShell proof toolchain, state and credentials
 .openshell/
 /docs/openshell-proof/evidence/
+
+# Local session state and alternate artwork
+/.openclaw/
+/docs/flyby.png

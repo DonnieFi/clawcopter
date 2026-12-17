@@ -100,7 +100,7 @@ exact gift counts, 10 abstentions all match expected abstentions, with 0 errors
 and 0 false or missed abstentions. These numbers measure the pipeline on
 synthetic fixtures only, not real camera recognition.
 
-## Limitations and next steps
+## Limitations and post-contest detector research
 
 - Replace the generated fixture model with a licensed ONNX detector and record
   its license/checksum provenance first. The detector adapter and metadata

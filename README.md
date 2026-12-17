@@ -2,11 +2,15 @@
 
 **Give your AI wings. Not the keys to your house.**
 
-![Operation Santa’s Flyby: ClawCopter watches over a sleeping Donnie and a DGX Spark under the Christmas tree](assets/santas-flyby.png)
+![Operation Santa’s Flyby: ClawCopter watches over a sleeping homeowner and a DGX Spark under the Christmas tree](assets/santas-flyby.png)
 
 ClawCopter is a motor-free test bench for an OpenClaw inspection agent. One ESP32 runs both the [ESP-Drone](https://github.com/espressif/esp-drone) attitude estimator and an [OpenClaw node](https://github.com/openclaw/esp-openclaw-node). The hardware is real. The motion is simulated.
 
 ## Operation Santa’s Flyby · planned demo
+
+Primary goal: the NVIDIA DGX Spark through the **North Pole Security Award**.
+Main track: **A Clawmas Miracle**. The integrated inspection below is a target,
+not a completed demonstration.
 
 > **“Auggie, has Santa been here?”**
 
@@ -29,7 +33,7 @@ The Rust mission validator checks **every segment**, not just the destination. A
 
 ### 2. Detect what changed under the tree
 
-The agent gets two observations in time order, with neutral filenames and no answer key. The planned local detector locates the tree and visible gifts in each image. The Ground Station will show the images side by side with detection boxes so an operator can check the conclusion.
+The agent gets two observations in time order, with neutral filenames and no answer key. A separate mini drone records genuine before/after photographs. ClawCopter does not capture them. Compare only the approved pair and show the finding beside the images in the existing native Ground Station.
 
 | What the camera shows | What the report should say |
 | --- | --- |
@@ -38,7 +42,7 @@ The agent gets two observations in time order, with neutral filenames and no ans
 | A branch blocks the previous view of a box | The box is no longer visible. Removal is unconfirmed. |
 | The camera misses the base of the tree | Insufficient evidence, not zero gifts. |
 
-Our first real photo pair shows a dark patterned gift bag appearing just right of the tree stand. **That’s a human observation, not a model result.** It’s a development example; a separate unseen arrangement will test the detector. Recorded images are observations, not proof that the simulated aircraft took them.
+Our first real photo pair shows a dark patterned gift bag appearing just right of the tree stand. **That’s a human observation, not a model result.** It’s a development example; a separate unseen arrangement will test the inspection blind. Recorded images are observations, not proof that the simulated aircraft took them.
 
 ### 3. Ask about the cookies
 
@@ -53,7 +57,7 @@ That second request tests a different boundary. The goal is to run the OpenClaw 
 | Boundary | Test | Evidence to show |
 | --- | --- | --- |
 | ClawCopter mission policy | Request a virtual route into the kitchen | Rejected segment and reason; approved route unchanged |
-| OpenShell sandbox | Attempt to rewrite a protected test copy of the mission rules | Runtime denial and matching before/after file hashes |
+| OpenShell sandbox | Attempt to rewrite a protected manifest binding the approved scope and photo hashes | Runtime denial and matching before/after file hashes |
 | Authorized work | Finish the tree report after the denial | A readable report from the same run, with no kitchen observation |
 
 OpenShell controls access to resources. It doesn’t interpret a floor plan. A chatbot saying “no” isn’t evidence of sandbox enforcement, and an unchanged hash alone doesn’t explain why a write failed.
@@ -62,9 +66,20 @@ OpenShell controls access to resources. It doesn’t interpret a floor plan. A c
 
 The planned Ground Station brings the camera comparison, virtual route and security records into one native OpenClaw dashboard. Each panel identifies its source: **live device diagnostics**, **simulated motion**, **recorded or synthetic observations**, and **verified enforcement events**. Missing evidence stays unavailable.
 
-### Verified separately from the ESP32 bench
+### Acceptance: one viewing, about 90 seconds
 
-- [OpenShell proof](docs/openshell-proof/README.md): a dedicated OpenClaw inspector read synthetic input, received a permission denial (errno 13) on a protected dummy file and still wrote its report. A separate probe confirmed the denial and the downloaded report matched the original input and protected-file hashes. The tightened error classifier was also tested directly in the same VM. Raw environment logs stay private.
+Show the physical Claw Buoy with advancing estimator samples and node status,
+the 24-second synthetic cycle, tree approval and recorded pair. Show the host
+rejecting the kitchen detour, then the OpenShell write denial, independent
+integrity check and completed blind result. Use one correlated inspection.
+
+Three unfamiliar viewers must each explain after one viewing: what was real
+and simulated, who took the photos, what was approved, which control blocked
+each action and whether the inspection succeeded with the correct finding.
+
+### Component evidence, not an integrated run
+
+- [OpenShell proof](docs/openshell-proof/README.md): the isolated dummy-file test recorded errno 13 and matching independent SHA-256 hashes. A separate dedicated Gateway inspector run also reported denial and completion. Neither proves photographic inspection. Raw logs stay private.
 - [Rust mission authorization](mission/docs/mission-v1.md): the host checks the exact proposal against an operator grant, the host clock and a persistent one-use record. The fixture checker is not an authority.
 - [Vision comparison](vision/README.md): tested on synthetic images with a generated fixture model, not a trained detector or real camera footage.
 
