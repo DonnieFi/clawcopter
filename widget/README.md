@@ -153,9 +153,18 @@ never calls it in fixture mode.
 - `src/live.js` — live response validation, retained-source state model,
   per-source freshness, live view model.
 - `src/telemetry.js` — explicit fixture scenarios and fixture view model.
+- `src/inspection.js` — inspection evidence view model, trust/provenance
+  separation, additive field validation, observation resource checks.
+- `src/inspection-fixtures.js` — deterministic synthetic rehearsal records and
+  images (never photographic or host-verified).
 - `test/control-ui.test.js` — mount/lifecycle, live default, failure, reconnect,
   explicit fixture isolation, no-overlap polling, graphic attributes, flight
   instruments, connection health, reserved camera viewport.
+- `test/inspection.test.js` — positive and negative inspection evidence cases.
+- `test/inspection-presentation.test.js` — native DOM presentation, import
+  isolation, observation images, rehearsal states and negative states.
+- `test/live-cycle.test.js` — two complete 24-second synthetic cycles and
+  frozen equal-sample detection.
 - `test/live.test.js` — schema validation, 2000/2001 ms freshness boundary,
   offline/reconnect rules, malformed payload handling, timeout wrapper.
 - `test/telemetry.test.js` — fixture labeling and states.

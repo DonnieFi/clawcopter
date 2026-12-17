@@ -17,7 +17,16 @@ import {
   buildLiveView,
   createTelemetryModel,
 } from "./live.js";
-import { summarizeInspection } from "./inspection.js";
+import {
+  INSPECTION_PROVENANCE,
+  MAX_INSPECTION_IMPORT_BYTES,
+  summarizeInspection,
+  verifyObservationResourceHash,
+} from "./inspection.js";
+import {
+  INSPECTION_REHEARSAL_STAGES,
+  buildSyntheticInspectionRecord,
+} from "./inspection-fixtures.js";
 
 export const PLUGIN_ID = "clawcopter";
 export const WIDGET_ID = "clawcopter-telemetry";
@@ -430,6 +439,259 @@ const WIDGET_CSS = `
   color: var(--cc-hud-fg, #d1fae5);
 }
 .cc-telemetry__camera-sub { font-size: 0.68rem; max-width: 34ch; }
+.cc-telemetry__inspection {
+  border: 1px solid var(--cc-border);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--cc-soft);
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.cc-telemetry__inspection[data-inspection-state="unavailable"],
+.cc-telemetry__inspection[data-inspection-state="incomplete"] {
+  border-style: dashed;
+}
+.cc-telemetry__inspection[data-inspection-state="recorded"] {
+  border-color: #15803d;
+}
+.cc-telemetry__inspection[data-inspection-state="fixture"] {
+  border-color: #b45309;
+}
+.cc-telemetry__inspection[data-host-verified="false"] .cc-telemetry__inspection-badge {
+  color: #92400e;
+  border-color: #b45309;
+  background: #fffbeb;
+}
+.cc-telemetry__inspection-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.cc-telemetry__inspection-head h4 { margin: 0; font-size: 0.9rem; letter-spacing: 0.02em; }
+.cc-telemetry__inspection-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  color: var(--cc-muted);
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.cc-telemetry__inspection-headline { margin: 0; font-size: 0.92rem; font-weight: 800; }
+.cc-telemetry__inspection-detail { margin: 0; font-size: 0.78rem; color: var(--cc-muted); }
+.cc-telemetry__provenance { display: flex; flex-wrap: wrap; gap: 5px; }
+.cc-telemetry__provenance-chip {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--cc-border);
+  background: var(--cc-bg);
+  color: var(--cc-muted);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.cc-telemetry__inspection-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+  gap: 10px;
+}
+.cc-telemetry__decision {
+  border: 1px solid var(--cc-border);
+  border-radius: 8px;
+  padding: 10px;
+  background: var(--cc-bg);
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.cc-telemetry__decision[data-decision="rejected"],
+.cc-telemetry__decision[data-decision="denied"] { border-left: 4px solid #b45309; }
+.cc-telemetry__decision[data-decision="unchanged"],
+.cc-telemetry__decision[data-decision="approved"] { border-left: 4px solid #15803d; }
+.cc-telemetry__decision[data-decision="not-rejected"],
+.cc-telemetry__decision[data-decision="not-denied"],
+.cc-telemetry__decision[data-decision="invalid-denial"] { border-left: 4px solid #b91c1c; }
+.cc-telemetry__decision-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+.cc-telemetry__decision-title {
+  margin: 0;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  color: var(--cc-muted);
+}
+.cc-telemetry__decision-badge {
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: var(--cc-fg);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.cc-telemetry__decision-list { margin: 0; display: grid; gap: 4px; }
+.cc-telemetry__decision-row { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.cc-telemetry__decision-row dt { color: var(--cc-muted); font-size: 0.72rem; }
+.cc-telemetry__decision-row dd {
+  margin: 0;
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.cc-telemetry__continuation {
+  border: 1px solid #15803d;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #f0fdf4;
+  color: #14532d;
+  display: grid;
+  gap: 2px;
+}
+.cc-telemetry__continuation[data-occurred="false"] {
+  border-color: var(--cc-border);
+  background: var(--cc-bg);
+  color: var(--cc-muted);
+}
+.cc-telemetry__continuation-title { font-size: 0.68rem; font-weight: 800; letter-spacing: 0.06em; }
+.cc-telemetry__continuation-detail { font-size: 0.74rem; }
+.cc-telemetry__observations {
+  border: 1px solid var(--cc-border);
+  border-radius: 8px;
+  padding: 10px;
+  background: var(--cc-bg);
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.cc-telemetry__observations-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+}
+.cc-telemetry__observations-title { margin: 0; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.05em; }
+.cc-telemetry__observations-badge {
+  font-size: 0.64rem;
+  font-weight: 800;
+  color: var(--cc-muted);
+  text-align: right;
+}
+.cc-telemetry__observations-detail { margin: 0; font-size: 0.72rem; color: var(--cc-muted); }
+.cc-telemetry__observation-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 560px) {
+  .cc-telemetry__observation-grid { grid-template-columns: 1fr; }
+}
+.cc-telemetry__observation {
+  border: 1px solid var(--cc-border);
+  border-radius: 8px;
+  padding: 8px;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.cc-telemetry__observation[data-valid="false"] { border-color: #b91c1c; }
+.cc-telemetry__observation-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--cc-muted);
+}
+.cc-telemetry__observation-frame {
+  aspect-ratio: 4 / 3;
+  border: 1px solid var(--cc-border);
+  border-radius: 6px;
+  background: #0b1220;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  min-height: 110px;
+}
+.cc-telemetry__observation-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.cc-telemetry__observation-missing {
+  padding: 10px;
+  text-align: center;
+  font-size: 0.68rem;
+  color: #fecaca;
+  display: grid;
+  gap: 4px;
+}
+.cc-telemetry__observation-meta { margin: 0; display: grid; gap: 2px; font-size: 0.68rem; color: var(--cc-muted); }
+.cc-telemetry__observation-meta div { display: flex; justify-content: space-between; gap: 8px; }
+.cc-telemetry__observation-meta dd { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.cc-telemetry__observation-hash { font-size: 0.66rem; color: var(--cc-muted); }
+.cc-telemetry__observation-hash[data-verified="true"] { color: #15803d; }
+.cc-telemetry__observation-hash[data-verified="false"] { color: #b91c1c; font-weight: 700; }
+.cc-telemetry__finding {
+  border: 1px solid var(--cc-border);
+  border-radius: 8px;
+  padding: 10px;
+  background: var(--cc-bg);
+  display: grid;
+  gap: 6px;
+}
+.cc-telemetry__finding[data-status="abstention"] { border-left: 4px solid #b45309; }
+.cc-telemetry__finding[data-status="finding"],
+.cc-telemetry__finding[data-status="no-change"] { border-left: 4px solid #15803d; }
+.cc-telemetry__finding-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: baseline;
+}
+.cc-telemetry__finding-title { margin: 0; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.05em; }
+.cc-telemetry__finding-badge { font-size: 0.68rem; font-weight: 800; }
+.cc-telemetry__finding-summary { margin: 0; font-size: 0.86rem; font-weight: 700; }
+.cc-telemetry__finding-list { margin: 0; display: grid; gap: 3px; font-size: 0.7rem; color: var(--cc-muted); }
+.cc-telemetry__finding-list div { display: flex; justify-content: space-between; gap: 8px; }
+.cc-telemetry__finding-list dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.cc-telemetry__verification {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--cc-border);
+  background: var(--cc-bg);
+  font-size: 0.74rem;
+}
+.cc-telemetry__verification[data-status="verified"] { border-color: #15803d; background: #f0fdf4; color: #14532d; }
+.cc-telemetry__verification[data-status="mismatch"] { border-color: #b91c1c; background: #fef2f2; color: #7f1d1d; }
+.cc-telemetry__verification strong { letter-spacing: 0.04em; }
+.cc-telemetry__evidence-details {
+  border-top: 1px solid var(--cc-border);
+  padding-top: 8px;
+  font-size: 0.72rem;
+}
+.cc-telemetry__evidence-details summary { cursor: pointer; font-weight: 800; color: var(--cc-muted); }
+.cc-telemetry__evidence-details h5 { margin: 10px 0 4px; font-size: 0.68rem; letter-spacing: 0.05em; color: var(--cc-muted); }
+.cc-telemetry__evidence-list { margin: 0; display: grid; gap: 3px; }
+.cc-telemetry__evidence-list div { display: flex; justify-content: space-between; gap: 10px; }
+.cc-telemetry__evidence-list dt { color: var(--cc-muted); }
+.cc-telemetry__evidence-list dd { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; text-align: right; }
+.cc-telemetry__event-list { margin: 0; padding-left: 18px; display: grid; gap: 3px; }
+.cc-telemetry__event-list li { overflow-wrap: anywhere; }
+.cc-telemetry__inspection-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.cc-telemetry__inspection-control { display: grid; gap: 3px; font-size: 0.7rem; color: var(--cc-muted); }
 `;
 
 function element(doc, tag, className, text) {
@@ -669,69 +931,470 @@ function updateInstruments(instruments, data) {
   }
 }
 
-function inspectionRecordFrom(context) {
+function inspectionPropsFrom(context) {
   const props = context?.props?.widget?.props;
-  return props && Object.prototype.hasOwnProperty.call(props, "inspection")
-    ? props.inspection
-    : undefined;
+  return props && typeof props === "object" ? props : {};
 }
 
-function updateInspection(inspection, record) {
-  if (inspection.importing) record = inspection.record;
-  const view = summarizeInspection(record);
-  inspection.panel.setAttribute("data-inspection-state", view.state);
-  inspection.panel.setAttribute("data-inspection-passed", view.passed ? "true" : "false");
-  inspection.panel.setAttribute(
-    "data-photographic",
-    view.photographic === true ? "true" : "false",
+function inspectionRequestFrom(context) {
+  const props = inspectionPropsFrom(context);
+  const hasInspection = Object.prototype.hasOwnProperty.call(props, "inspection");
+  const verification = props.inspectionVerification;
+  return {
+    record: hasInspection ? props.inspection : undefined,
+    verification:
+      verification && typeof verification === "object" && !Array.isArray(verification)
+        ? verification
+        : undefined,
+    replay: props.inspectionReplay === true,
+  };
+}
+
+function createDecisionCard(doc, title, extraClass) {
+  const card = element(doc, "section", `cc-telemetry__decision ${extraClass ?? ""}`.trim());
+  const head = element(doc, "div", "cc-telemetry__decision-head");
+  const titleNode = element(doc, "h5", "cc-telemetry__decision-title", title);
+  const badge = element(doc, "span", "cc-telemetry__decision-badge", "—");
+  head.append(titleNode, badge);
+  const list = element(doc, "dl", "cc-telemetry__decision-list");
+  card.append(head, list);
+  return { card, badge, list };
+}
+
+function updateDecisionCard(card, data) {
+  card.card.setAttribute("data-decision", data.decision ?? "unavailable");
+  card.badge.textContent = data.label ?? "Unavailable";
+  const doc = card.list.ownerDocument;
+  const rows = (data.rows ?? []).map((row) => {
+    const label = Array.isArray(row) ? row[0] : row.label;
+    const value = Array.isArray(row) ? row[1] : row.value;
+    const line = element(doc, "div", "cc-telemetry__decision-row");
+    line.append(element(doc, "dt", null, label), element(doc, "dd", null, value));
+    return line;
+  });
+  card.list.replaceChildren(...rows);
+}
+
+function createObservationsPanel(doc) {
+  const panel = element(doc, "section", "cc-telemetry__observations");
+  const head = element(doc, "div", "cc-telemetry__observations-head");
+  const title = element(doc, "h5", "cc-telemetry__observations-title", "ORDERED OBSERVATIONS — BEFORE / AFTER");
+  const badge = element(doc, "span", "cc-telemetry__observations-badge", "NO OBSERVATIONS");
+  head.append(title, badge);
+  const detail = element(doc, "p", "cc-telemetry__observations-detail");
+  const grid = element(doc, "div", "cc-telemetry__observation-grid");
+  panel.append(head, detail, grid);
+  return { panel, badge, detail, grid };
+}
+
+function observationMetaRow(doc, label, value) {
+  const row = element(doc, "div");
+  row.append(element(doc, "dt", null, label), element(doc, "dd", null, value));
+  return row;
+}
+
+function renderObservationItem(doc, item) {
+  const card = element(doc, "article", "cc-telemetry__observation");
+  card.setAttribute("data-observation-id", item.id);
+  card.setAttribute("data-role", item.role);
+  card.setAttribute("data-valid", item.valid ? "true" : "false");
+  card.setAttribute("data-sha256", item.sha256 ?? "invalid");
+
+  const head = element(doc, "div", "cc-telemetry__observation-head");
+  head.append(
+    element(doc, "span", null, item.roleLabel),
+    element(doc, "span", null, item.sourceLabel),
   );
-  inspection.headline.textContent = view.state === "unavailable" ? view.headline
-    : (inspection.importing ? "Imported record" : "Supplied record") + " · " + record.runId + " · " + view.headline;
-  inspection.detail.textContent = view.detail;
-  inspection.route.textContent = view.securityDemonstrated ? "Approved route: Christmas tree" : "";
-  inspection.kitchen.textContent = view.kitchen;
-  inspection.enforcement.textContent = view.enforcement;
-  inspection.integrity.textContent = view.integrity;
-  inspection.finding.textContent = view.finding;
+
+  const frame = element(doc, "div", "cc-telemetry__observation-frame");
+  if (item.resource?.ok) {
+    const image = doc.createElement("img");
+    image.setAttribute("src", item.resource.dataUri);
+    image.setAttribute(
+      "alt",
+      `${item.roleLabel} observation ${item.id}; ${item.sourceLabel}`,
+    );
+    image.setAttribute("loading", "lazy");
+    image.setAttribute("decoding", "async");
+    if (item.resource.width) image.setAttribute("width", String(item.resource.width));
+    if (item.resource.height) image.setAttribute("height", String(item.resource.height));
+    frame.append(image);
+  } else {
+    const missing = element(doc, "div", "cc-telemetry__observation-missing");
+    missing.append(
+      element(
+        doc,
+        "strong",
+        null,
+        item.resource?.reason === "missing-resource"
+          ? "OBSERVATION IMAGE UNAVAILABLE"
+          : "INVALID OBSERVATION RESOURCE",
+      ),
+      element(doc, "span", null, item.resource?.message ?? "No approved image resource was supplied."),
+    );
+    frame.append(missing);
+  }
+
+  const meta = element(doc, "dl", "cc-telemetry__observation-meta");
+  meta.append(
+    observationMetaRow(doc, "ID", item.id),
+    observationMetaRow(doc, "SHA-256", item.sha256Short),
+    observationMetaRow(doc, "Source", item.source),
+    observationMetaRow(doc, "Captured", item.capturedAt ?? "Not recorded"),
+  );
+  const hashStatus = element(doc, "div", "cc-telemetry__observation-hash", "");
+  hashStatus.setAttribute("data-verified", "pending");
+  if (!item.valid) {
+    hashStatus.textContent = `Invalid observation: ${item.error ?? "unknown error"}`;
+    hashStatus.setAttribute("data-verified", "false");
+  } else if (item.resource?.ok) {
+    hashStatus.textContent = "Checking image bytes against SHA-256…";
+    verifyObservationResourceHash(item)
+      .then((result) => {
+        hashStatus.textContent = result.verified
+          ? "SHA-256 matches image bytes"
+          : `SHA-256 check failed: ${result.message ?? result.reason}`;
+        hashStatus.setAttribute("data-verified", result.verified ? "true" : "false");
+        card.setAttribute("data-hash-verified", result.verified ? "true" : "false");
+      })
+      .catch(() => {
+        hashStatus.textContent = "SHA-256 check failed: verification error";
+        hashStatus.setAttribute("data-verified", "false");
+        card.setAttribute("data-hash-verified", "false");
+      });
+  }
+  card.append(head, frame, meta, hashStatus);
+  return card;
+}
+
+function updateObservationsPanel(panel, view) {
+  const observations = view.observations;
+  panel.panel.setAttribute("data-class", observations.class);
+  panel.panel.setAttribute("data-complete", observations.complete ? "true" : "false");
+  panel.badge.textContent = observations.label;
+  panel.detail.textContent = observations.detail;
+  const doc = panel.grid.ownerDocument;
+  if (!observations.items.length) {
+    panel.grid.replaceChildren(
+      element(doc, "p", "cc-telemetry__observations-detail", "No ordered observations in this record."),
+    );
+    return;
+  }
+  panel.grid.replaceChildren(
+    ...observations.items.map((item) => renderObservationItem(doc, item)),
+  );
+}
+
+function createFindingCard(doc) {
+  const panel = element(doc, "section", "cc-telemetry__finding");
+  const head = element(doc, "div", "cc-telemetry__finding-head");
+  const title = element(doc, "h5", "cc-telemetry__finding-title", "STRUCTURED FINDING");
+  const badge = element(doc, "span", "cc-telemetry__finding-badge", "NO STRUCTURED FINDING");
+  head.append(title, badge);
+  const summary = element(doc, "p", "cc-telemetry__finding-summary");
+  const list = element(doc, "dl", "cc-telemetry__finding-list");
+  panel.append(head, summary, list);
+  return { panel, badge, summary, list };
+}
+
+function formatChange(change) {
+  if (typeof change === "string") return change;
+  if (change && typeof change === "object") {
+    if (typeof change.label === "string" && change.label.trim()) return change.label.trim();
+    if (typeof change.detail === "string" && change.detail.trim()) return change.detail.trim();
+  }
+  return "Recorded change";
+}
+
+function updateFindingCard(card, view) {
+  const finding = view.findingDetail;
+  card.panel.setAttribute("data-status", finding.status);
+  card.badge.textContent = finding.label;
+  card.summary.textContent = finding.summary;
+  const doc = card.list.ownerDocument;
+  const rows = [
+    ["Inference provider", finding.inferenceProvider],
+    ["Observation class", finding.observationClass],
+    ["Uncertainty", finding.uncertainty || "Not stated"],
+  ];
+  if (finding.confidence) rows.push(["Confidence", finding.confidence]);
+  if (finding.changes.length) {
+    rows.push(["Changes", finding.changes.map(formatChange).join("; ")]);
+  }
+  card.list.replaceChildren(
+    ...rows.map(([label, value]) => {
+      const row = element(doc, "div");
+      row.append(element(doc, "dt", null, label), element(doc, "dd", null, value));
+      return row;
+    }),
+  );
 }
 
 function createInspection(doc, titleId) {
   const panel = element(doc, "section", "cc-telemetry__inspection");
   panel.setAttribute("aria-labelledby", titleId);
-  const head = element(doc, "h4", null, "INSPECTION RECORD");
-  head.id = titleId;
-  const headline = element(doc, "p", null, "");
-  const detail = element(doc, "p", null, "");
-  const route = element(doc, "p", null, "");
-  const kitchen = element(doc, "p", null, "");
-  const enforcement = element(doc, "p", null, "");
-  const integrity = element(doc, "p", null, "");
-  const finding = element(doc, "p", null, "");
-  panel.append(head, headline, detail, route, kitchen, enforcement, integrity, finding);
-  const inspection = { panel, headline, detail, route, kitchen, enforcement, integrity, finding };
+  const head = element(doc, "div", "cc-telemetry__inspection-head");
+  const title = element(doc, "h4", null, "INSPECTION RECORD");
+  title.id = titleId;
+  const badge = element(doc, "span", "cc-telemetry__inspection-badge", "UNAVAILABLE");
+  head.append(title, badge);
+  const headline = element(doc, "p", "cc-telemetry__inspection-headline", "Inspection evidence unavailable");
+  const detail = element(doc, "p", "cc-telemetry__inspection-detail", "");
+  const provenance = element(doc, "div", "cc-telemetry__provenance");
+  provenance.setAttribute("aria-label", "Evidence provenance");
+
+  const grid = element(doc, "div", "cc-telemetry__inspection-grid");
+  const routeCard = createDecisionCard(doc, "HOST ROUTE POLICY · VIRTUAL MISSION");
+  const shellCard = createDecisionCard(doc, "OPENSHELL FILESYSTEM POLICY");
+  grid.append(routeCard.card, shellCard.card);
+
+  const continuation = element(doc, "div", "cc-telemetry__continuation");
+  const continuationTitle = element(doc, "div", "cc-telemetry__continuation-title", "AUTHORIZED CONTINUATION");
+  const continuationDetail = element(doc, "div", "cc-telemetry__continuation-detail", "");
+  continuation.append(continuationTitle, continuationDetail);
+
+  const observations = createObservationsPanel(doc);
+  const finding = createFindingCard(doc);
+  const verification = element(doc, "p", "cc-telemetry__verification");
+
+  const details = element(doc, "details", "cc-telemetry__evidence-details");
+  const summary = element(doc, "summary", null, "Evidence details");
+  const routeHeading = element(doc, "h5", null, "EXACT APPROVED VIRTUAL ROUTE");
+  const routeList = element(doc, "ol", "cc-telemetry__event-list");
+  const evidenceHeading = element(doc, "h5", null, "HASHES AND EXECUTION IDENTITY");
+  const evidenceList = element(doc, "dl", "cc-telemetry__evidence-list");
+  const eventHeading = element(doc, "h5", null, "EVENT ORDER");
+  const eventList = element(doc, "ol", "cc-telemetry__event-list");
+  const issueHeading = element(doc, "h5", null, "VERIFICATION ISSUES");
+  const issueList = element(doc, "ul", "cc-telemetry__event-list");
+  details.append(
+    summary,
+    routeHeading,
+    routeList,
+    evidenceHeading,
+    evidenceList,
+    eventHeading,
+    eventList,
+    issueHeading,
+    issueList,
+  );
+
+  const controls = element(doc, "div", "cc-telemetry__inspection-controls");
   const input = element(doc, "input");
   input.setAttribute("type", "file");
   input.setAttribute("accept", ".json");
   input.setAttribute("aria-label", "Import captured inspection JSON");
+  controls.append(input);
+
+  panel.append(
+    head,
+    headline,
+    detail,
+    provenance,
+    grid,
+    continuation,
+    observations.panel,
+    finding.panel,
+    verification,
+    details,
+    controls,
+  );
+
+  const inspection = {
+    panel,
+    badge,
+    headline,
+    detail,
+    provenance,
+    routeCard,
+    shellCard,
+    continuation,
+    continuationTitle,
+    continuationDetail,
+    observations,
+    finding,
+    verification,
+    details,
+    routeList,
+    evidenceList,
+    eventList,
+    issueList,
+    controls,
+    context: undefined,
+  };
   input.addEventListener("change", async () => {
     const file = input.files?.[0];
     const token = {};
     inspection.importing = token;
     inspection.record = undefined;
-    updateInspection(inspection);
-    if (!file || file.size > 16384) return;
+    updateInspection(inspection, inspection.context);
+    if (!file || file.size > MAX_INSPECTION_IMPORT_BYTES) return;
     try {
       const record = JSON.parse(await file.text());
       if (inspection.importing !== token) return;
       inspection.record = record;
-      updateInspection(inspection);
+      updateInspection(inspection, inspection.context);
     } catch {
       // Invalid or unreadable imports stay unavailable.
     }
   });
-  panel.append(input);
   updateInspection(inspection, undefined);
   return inspection;
+}
+
+function formatEvidenceRows(view) {
+  const rows = [
+    ["Inspection ID", view.inspectionId ?? "Not recorded"],
+    ["Scope", view.scopeLabel ?? "unavailable"],
+    ["Route digest", view.route.digest ?? "not recorded"],
+    ["Authorization receipt", view.authorization.receiptId ?? "not recorded"],
+    ["Mission digest before", view.kitchenDetail.missionDigestBefore ?? "not recorded"],
+    ["Mission digest after", view.kitchenDetail.missionDigestAfter ?? "not recorded"],
+    ["OpenShell manifest before", view.enforcementDetail.manifestSha256Before ?? "not recorded"],
+    ["OpenShell manifest after", view.enforcementDetail.manifestSha256After ?? "not recorded"],
+    ["Independent manifest before", view.integrityDetail.manifestSha256Before ?? "not recorded"],
+    ["Independent manifest after", view.integrityDetail.manifestSha256After ?? "not recorded"],
+    ["Sandbox identity", view.enforcementDetail.sandboxId ?? "not recorded"],
+    ["Execution identity", view.enforcementDetail.executionIdentity ?? "not recorded"],
+    ["Effective policy", view.enforcementDetail.effectivePolicyId ?? view.enforcementDetail.policySha256 ?? "not recorded"],
+    ["Attempted operation", view.enforcementDetail.protectedOperationLabel],
+    ["Verification envelope", view.hostVerification.detail],
+  ];
+  for (const item of view.observations.items) {
+    rows.push([`Observation ${item.roleLabel}`, `${item.id} · ${item.sha256 ?? "invalid"}`]);
+  }
+  return rows;
+}
+
+function updateInspection(inspection, context) {
+  if (context !== undefined) inspection.context = context;
+  let record;
+  let provenance = INSPECTION_PROVENANCE.HOST_SUPPLIED;
+  let verification;
+  if (inspection.importing) {
+    record = inspection.record;
+    provenance = INSPECTION_PROVENANCE.IMPORTED;
+  } else if (inspection.rehearsalActive) {
+    record = inspection.rehearsalRecord;
+    provenance = INSPECTION_PROVENANCE.FIXTURE;
+  } else {
+    const request = inspectionRequestFrom(inspection.context);
+    record = request.record;
+    verification = request.verification;
+    provenance = request.replay
+      ? INSPECTION_PROVENANCE.REPLAY
+      : verification
+        ? INSPECTION_PROVENANCE.HOST_VERIFIED
+        : INSPECTION_PROVENANCE.HOST_SUPPLIED;
+  }
+  const view = summarizeInspection(record, { provenance, verification, now: Date.now() });
+
+  inspection.panel.setAttribute("data-inspection-state", view.state);
+  inspection.panel.setAttribute("data-inspection-passed", view.passed ? "true" : "false");
+  inspection.panel.setAttribute("data-photographic", view.photographic ? "true" : "false");
+  inspection.panel.setAttribute("data-host-verified", view.hostVerified ? "true" : "false");
+  inspection.panel.setAttribute("data-provenance", view.provenance);
+  inspection.badge.textContent = view.provenanceLabel;
+  inspection.headline.textContent = view.headline;
+  inspection.detail.textContent = view.detail;
+
+  const doc = inspection.panel.ownerDocument;
+  inspection.provenance.replaceChildren(
+    ...view.labels.map((label) => {
+      const chip = element(doc, "span", "cc-telemetry__provenance-chip", label);
+      chip.setAttribute("data-label", label);
+      return chip;
+    }),
+  );
+
+  updateDecisionCard(inspection.routeCard, {
+    decision: view.kitchenDetail.decision,
+    label: view.kitchenDetail.label,
+    rows: [
+      ["Inspection ID", view.inspectionId ?? "Not recorded"],
+      ["Authorization", view.authorization.label],
+      ["Approved route", view.route.label],
+      ["Route digest", view.route.digestShort],
+      ["Approved mission", view.kitchenDetail.missionLabel],
+      ["Offending segment", view.kitchenDetail.offendingSegmentLabel],
+      ["Rejection reason", view.kitchenDetail.reasonLabel],
+      ["Decided by", view.kitchenDetail.decidedBy ?? "Not recorded"],
+    ],
+  });
+
+  updateDecisionCard(inspection.shellCard, {
+    decision: view.enforcementDetail.decision,
+    label: view.enforcementDetail.label,
+    rows: [
+      ["Enforcement", view.enforcementDetail.label],
+      [
+        "Errno",
+        view.enforcementDetail.errno !== null
+          ? `${view.enforcementDetail.errnoName ?? "errno"} (${view.enforcementDetail.errno})`
+          : "Not recorded",
+      ],
+      ["Protected operation", view.enforcementDetail.protectedOperationLabel],
+      ["Sandbox", view.enforcementDetail.sandboxId ?? "Not recorded"],
+      [
+        "Effective policy",
+        view.enforcementDetail.effectivePolicyId ?? view.enforcementDetail.policySha256 ?? "Not recorded",
+      ],
+      [
+        "Manifest SHA-256",
+        view.enforcementDetail.manifestSha256Before &&
+        view.enforcementDetail.manifestSha256Before === view.enforcementDetail.manifestSha256After
+          ? `${shortEvidenceHash(view.enforcementDetail.manifestSha256Before)} · match`
+          : `${shortEvidenceHash(view.enforcementDetail.manifestSha256Before)} → ${shortEvidenceHash(view.enforcementDetail.manifestSha256After)}`,
+      ],
+      ["Independent integrity", view.integrityDetail.label],
+      ["Verified by", view.integrityDetail.verifier ?? "Not recorded"],
+    ],
+  });
+
+  inspection.continuation.setAttribute("data-occurred", view.continuation.occurred ? "true" : "false");
+  inspection.continuationTitle.textContent = view.continuation.label;
+  inspection.continuationDetail.textContent = view.continuation.detail;
+
+  updateObservationsPanel(inspection.observations, view);
+  updateFindingCard(inspection.finding, view);
+
+  inspection.verification.setAttribute("data-status", view.hostVerification.status);
+  inspection.verification.textContent = `${view.hostVerification.label} · ${view.hostVerification.detail}`;
+
+  inspection.routeList.replaceChildren(
+    ...(view.route.segments.length
+      ? view.route.segments.map((segment) => element(doc, "li", null, segment.label))
+      : [element(doc, "li", null, view.route.label)]),
+  );
+  inspection.evidenceList.replaceChildren(
+    ...formatEvidenceRows(view).map(([label, value]) => {
+      const row = element(doc, "div");
+      row.append(element(doc, "dt", null, label), element(doc, "dd", null, value));
+      return row;
+    }),
+  );
+  inspection.eventList.replaceChildren(
+    ...(view.events.length
+      ? view.events.map((event) =>
+          element(
+            doc,
+            "li",
+            null,
+            `${event.at ?? "time not recorded"} · ${event.label}${event.detail ? ` — ${event.detail}` : ""}`,
+          ),
+        )
+      : [element(doc, "li", null, "No event timestamps recorded.")]),
+  );
+  inspection.issueList.replaceChildren(
+    ...(view.issues.length
+      ? view.issues.map((issue) => element(doc, "li", null, issue))
+      : [element(doc, "li", null, "No verification issues recorded.")]),
+  );
+}
+
+function shortEvidenceHash(value) {
+  if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) return "not recorded";
+  return `${value.slice(0, 12)}…${value.slice(-6)}`;
 }
 
 function createCamera(doc, titleId) {
@@ -1129,9 +1792,45 @@ function mountFixtureWidget(container, context, doc, layout, requestedFixture) {
     layout.note.textContent = `${view.scenarioLabel}. ${view.note}`;
     layout.meta.textContent = `Fixture sample age: ${view.ageLabel} · Sample timestamp: ${view.sampleTimestampLabel} · No live telemetry requested`;
     layout.footer.textContent = view.footer;
-    updateInspection(layout.inspection, inspectionRecordFrom(context));
+    updateInspection(layout.inspection, context);
     layout.root.setAttribute("data-state", view.state);
   };
+
+  const rehearsalProp = inspectionPropsFrom(context).inspectionRehearsal;
+  if (rehearsalProp) {
+    const rehearsalControl = element(
+      doc,
+      "label",
+      "cc-telemetry__inspection-control",
+      "Inspection rehearsal — synthetic test data only",
+    );
+    const rehearsalSelect = element(doc, "select", "cc-telemetry__select");
+    rehearsalSelect.setAttribute(
+      "aria-label",
+      "Inspection rehearsal stage — synthetic test data only",
+    );
+    for (const stage of INSPECTION_REHEARSAL_STAGES) {
+      const option = doc.createElement("option");
+      option.value = stage.id;
+      option.textContent = `${stage.label} — synthetic rehearsal`;
+      rehearsalSelect.append(option);
+    }
+    const requestedStage =
+      typeof rehearsalProp === "string" &&
+      INSPECTION_REHEARSAL_STAGES.some((stage) => stage.id === rehearsalProp)
+        ? rehearsalProp
+        : "complete";
+    rehearsalSelect.value = requestedStage;
+    rehearsalControl.append(rehearsalSelect);
+    layout.inspection.controls.append(rehearsalControl);
+    layout.inspection.rehearsalActive = true;
+    layout.inspection.rehearsalRecord = buildSyntheticInspectionRecord(requestedStage);
+    rehearsalSelect.addEventListener("change", () => {
+      if (disposed) return;
+      layout.inspection.rehearsalRecord = buildSyntheticInspectionRecord(rehearsalSelect.value);
+      render();
+    });
+  }
 
   const onSelect = () => {
     if (disposed) return;
@@ -1217,7 +1916,7 @@ function mountLiveWidget(container, context, doc, layout) {
           : "Live response fields: online, info, status, wifi, estimator, diagnostics. Each payload must be an object or null.";
     layout.meta.textContent = `Freshness window: ${LIVE_FRESHNESS_TTL_MS / 1000} s (fresh through the inclusive boundary) · Poll: ${LIVE_POLL_INTERVAL_MS / 1000} s · Request deadline: ${REQUEST_TIMEOUT_MS / 1000} s · Sample age: ${view.sampleAgeLabel}`;
     layout.footer.textContent = view.footer;
-    updateInspection(layout.inspection, inspectionRecordFrom(currentContext));
+    updateInspection(layout.inspection, currentContext);
     layout.root.setAttribute("data-state", view.state);
   };
 

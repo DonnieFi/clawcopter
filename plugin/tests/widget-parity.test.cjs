@@ -31,11 +31,17 @@ test('plugin/browser modules are in exact parity with widget/src sources', () =>
     read(path.join(widgetSrc, 'inspection.js')),
     'inspection.mjs must match widget/src/inspection.js',
   );
+  assert.equal(
+    read(path.join(browser, 'inspection-fixtures.mjs')),
+    read(path.join(widgetSrc, 'inspection-fixtures.js')),
+    'inspection-fixtures.mjs must match widget/src/inspection-fixtures.js',
+  );
 
   const expectedEntry = read(path.join(widgetSrc, 'control-ui.js'))
     .replace('from "./telemetry.js";', 'from "./telemetry.mjs";')
     .replace('from "./live.js";', 'from "./live.mjs";')
-    .replace('from "./inspection.js";', 'from "./inspection.mjs";');
+    .replace('from "./inspection.js";', 'from "./inspection.mjs";')
+    .replace('from "./inspection-fixtures.js";', 'from "./inspection-fixtures.mjs";');
   assert.equal(
     read(path.join(browser, 'index.mjs')),
     expectedEntry,
