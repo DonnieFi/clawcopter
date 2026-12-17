@@ -1,4 +1,5 @@
 import { buildSyntheticInspectionRecord } from "../src/inspection-fixtures.js";
+import { computeOrderedObservationsSha256 } from "../src/inspection.js";
 
 export const NOW = Date.parse("2026-12-20T18:01:00Z");
 
@@ -20,6 +21,11 @@ export function fullRecord({ photo = true } = {}) {
     uncertainty: "The contents of the new bag are not visible.",
     structured: { changes: [{ type: "added", label: "new bag" }] },
   };
+  record.approvedObservationsSha256 = computeOrderedObservationsSha256({
+    inspectionId: record.inspectionId ?? record.runId,
+    observationClass: record.observationClass,
+    items: record.observations.items,
+  });
   record.hostVerification = { verified: true };
   return record;
 }

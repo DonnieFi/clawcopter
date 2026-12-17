@@ -18,6 +18,7 @@ import {
   createTelemetryModel,
 } from "./live.js";
 import {
+  INSPECTION_DELIVERY_SCHEMA,
   INSPECTION_PROVENANCE,
   MAX_INSPECTION_IMPORT_BYTES,
   summarizeInspection,
@@ -35,8 +36,10 @@ import { mountHouseScene } from "./house/renderer.js";
 export const PLUGIN_ID = "clawcopter";
 export const WIDGET_ID = "clawcopter-telemetry";
 export const REQUEST_TIMEOUT_MS = 3_000;
+export const INSPECTION_POLL_INTERVAL_MS = 1_000;
 const TICK_INTERVAL_MS = 500;
 const TELEMETRY_METHOD = "clawcopter.telemetry";
+const INSPECTION_METHOD = "clawcopter.inspection";
 const STYLE_ATTRIBUTE = "data-clawcopter-widget-style";
 
 const WIDGET_CSS = `
@@ -57,8 +60,13 @@ const WIDGET_CSS = `
   gap: 12px;
   font: inherit;
   line-height: 1.4;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+  container-name: cc-telemetry;
 }
-.cc-telemetry * { box-sizing: border-box; }
+.cc-telemetry * { box-sizing: border-box; min-width: 0; }
+.cc-telemetry :is(button, input, select, img, svg) { max-width: 100%; }
 .cc-recordings { min-width: 0; overflow-wrap: anywhere; }
 .cc-recordings video:not([src]) { display: none !important; }
 .cc-house-host, .cc-local-pair, .cc-local-pair input { min-width: 0; max-width: 100%; }
@@ -113,7 +121,7 @@ const WIDGET_CSS = `
 .cc-telemetry__state-detail { display: block; margin-top: 2px; }
 .cc-telemetry__hero {
   display: grid;
-  grid-template-columns: minmax(190px, 0.9fr) minmax(190px, 1.1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
   gap: 12px;
   align-items: stretch;
 }
@@ -507,7 +515,9 @@ const WIDGET_CSS = `
   font-size: 0.66rem;
   font-weight: 800;
   letter-spacing: 0.04em;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }
 .cc-telemetry__inspection-headline { margin: 0; font-size: 0.92rem; font-weight: 800; }
 .cc-telemetry__inspection-detail { margin: 0; font-size: 0.78rem; color: var(--cc-muted); }
@@ -521,10 +531,12 @@ const WIDGET_CSS = `
   font-size: 0.62rem;
   font-weight: 700;
   letter-spacing: 0.04em;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .cc-telemetry__inspection-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
   gap: 10px;
 }
 .cc-telemetry__decision {
@@ -549,6 +561,7 @@ const WIDGET_CSS = `
   justify-content: space-between;
   align-items: baseline;
   gap: 6px;
+  min-width: 0;
 }
 .cc-telemetry__decision-title {
   margin: 0;
@@ -563,16 +576,18 @@ const WIDGET_CSS = `
   color: var(--cc-fg);
   text-align: right;
   overflow-wrap: anywhere;
+  max-width: 100%;
 }
 .cc-telemetry__decision-list { margin: 0; display: grid; gap: 4px; }
-.cc-telemetry__decision-row { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
-.cc-telemetry__decision-row dt { color: var(--cc-muted); font-size: 0.72rem; }
+.cc-telemetry__decision-row { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; min-width: 0; }
+.cc-telemetry__decision-row dt { color: var(--cc-muted); font-size: 0.72rem; min-width: 0; overflow-wrap: anywhere; }
 .cc-telemetry__decision-row dd {
   margin: 0;
   font-size: 0.76rem;
   font-weight: 700;
   text-align: right;
   overflow-wrap: anywhere;
+  min-width: 0;
 }
 .cc-telemetry__continuation {
   border: 1px solid #15803d;
@@ -633,12 +648,14 @@ const WIDGET_CSS = `
 .cc-telemetry__observation[data-valid="false"] { border-color: #b91c1c; }
 .cc-telemetry__observation-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 6px;
   font-size: 0.64rem;
   font-weight: 800;
   letter-spacing: 0.05em;
   color: var(--cc-muted);
+  overflow-wrap: anywhere;
 }
 .cc-telemetry__observation-frame {
   aspect-ratio: 4 / 3;
@@ -665,7 +682,7 @@ const WIDGET_CSS = `
   gap: 4px;
 }
 .cc-telemetry__observation-meta { margin: 0; display: grid; gap: 2px; font-size: 0.68rem; color: var(--cc-muted); }
-.cc-telemetry__observation-meta div { display: flex; justify-content: space-between; gap: 8px; }
+.cc-telemetry__observation-meta div { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
 .cc-telemetry__observation-meta dd { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 .cc-telemetry__observation-hash { font-size: 0.66rem; color: var(--cc-muted); }
 .cc-telemetry__observation-hash[data-verified="true"] { color: #15803d; }
@@ -692,7 +709,7 @@ const WIDGET_CSS = `
 .cc-telemetry__finding-badge { font-size: 0.68rem; font-weight: 800; }
 .cc-telemetry__finding-summary { margin: 0; font-size: 0.86rem; font-weight: 700; }
 .cc-telemetry__finding-list { margin: 0; display: grid; gap: 3px; font-size: 0.7rem; color: var(--cc-muted); }
-.cc-telemetry__finding-list div { display: flex; justify-content: space-between; gap: 8px; }
+.cc-telemetry__finding-list div { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
 .cc-telemetry__finding-list dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .cc-telemetry__verification {
   margin: 0;
@@ -713,13 +730,110 @@ const WIDGET_CSS = `
 .cc-telemetry__evidence-details summary { cursor: pointer; font-weight: 800; color: var(--cc-muted); }
 .cc-telemetry__evidence-details h5 { margin: 10px 0 4px; font-size: 0.68rem; letter-spacing: 0.05em; color: var(--cc-muted); }
 .cc-telemetry__evidence-list { margin: 0; display: grid; gap: 3px; }
-.cc-telemetry__evidence-list div { display: flex; justify-content: space-between; gap: 10px; }
+.cc-telemetry__evidence-list div { display: flex; justify-content: space-between; gap: 10px; min-width: 0; }
 .cc-telemetry__evidence-list dt { color: var(--cc-muted); }
 .cc-telemetry__evidence-list dd { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; text-align: right; }
 .cc-telemetry__event-list { margin: 0; padding-left: 18px; display: grid; gap: 3px; }
 .cc-telemetry__event-list li { overflow-wrap: anywhere; }
 .cc-telemetry__inspection-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
-.cc-telemetry__inspection-control { display: grid; gap: 3px; font-size: 0.7rem; color: var(--cc-muted); }
+.cc-telemetry__inspection-control { display: grid; gap: 3px; font-size: 0.7rem; color: var(--cc-muted); max-width: 100%; min-width: 0; }
+.cc-telemetry__inspection-controls input { min-width: 0; max-width: 100%; }
+.cc-house-route-status { margin: 0; font-size: 0.8rem; font-weight: 700; }
+.cc-house-route-status[data-route-approved="true"] { color: #14532d; }
+.cc-house-route-status[data-route-approved="false"] { color: #7f1d1d; }
+
+@container cc-telemetry (max-width: 420px) {
+  .cc-telemetry__hero,
+  .cc-telemetry__inspection-grid,
+  .cc-telemetry__observation-grid,
+  .cc-telemetry__instrument-grid,
+  .cc-telemetry__connection-list,
+  .cc-telemetry__groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cc-telemetry__inspection-head,
+  .cc-telemetry__decision-head,
+  .cc-telemetry__observations-head,
+  .cc-telemetry__finding-head,
+  .cc-telemetry__graphic-head,
+  .cc-telemetry__instruments-head,
+  .cc-telemetry__camera-head {
+    align-items: flex-start;
+  }
+  .cc-telemetry__inspection-badge,
+  .cc-telemetry__decision-badge,
+  .cc-telemetry__observations-badge,
+  .cc-telemetry__finding-badge,
+  .cc-telemetry__graphic-badge,
+  .cc-telemetry__instruments-badge,
+  .cc-telemetry__camera-badge {
+    white-space: normal;
+    text-align: left;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .cc-telemetry__decision-row,
+  .cc-telemetry__evidence-list div,
+  .cc-telemetry__finding-list div,
+  .cc-telemetry__observation-meta div,
+  .cc-telemetry__reading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .cc-telemetry__decision-row dt,
+  .cc-telemetry__decision-row dd,
+  .cc-telemetry__evidence-list dd,
+  .cc-telemetry__finding-list dd,
+  .cc-telemetry__observation-meta dd,
+  .cc-telemetry__reading dd {
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .cc-telemetry__inspection-controls > *,
+  .cc-telemetry__inspection-control,
+  .cc-telemetry__inspection-controls input,
+  .cc-telemetry__inspection-controls label,
+  .cc-house-controls button,
+  .cc-house-controls select,
+  .cc-house-controls input,
+  .cc-house-button,
+  .cc-house-speed,
+  .cc-house-view {
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 420px) {
+  .cc-telemetry__hero,
+  .cc-telemetry__inspection-grid,
+  .cc-telemetry__observation-grid,
+  .cc-telemetry__instrument-grid,
+  .cc-telemetry__connection-list,
+  .cc-telemetry__groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cc-telemetry__decision-row,
+  .cc-telemetry__evidence-list div,
+  .cc-telemetry__finding-list div,
+  .cc-telemetry__observation-meta div,
+  .cc-telemetry__reading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .cc-telemetry__decision-row dt,
+  .cc-telemetry__decision-row dd,
+  .cc-telemetry__evidence-list dd,
+  .cc-telemetry__finding-list dd,
+  .cc-telemetry__observation-meta dd,
+  .cc-telemetry__reading dd {
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+}
 `;
 
 function element(doc, tag, className, text) {
@@ -959,14 +1073,94 @@ function updateInstruments(instruments, data) {
   }
 }
 
+function isPlainRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isIsoTimestampString(value) {
+  if (typeof value !== "string" || !value.trim()) return false;
+  return Number.isFinite(Date.parse(value));
+}
+
+/**
+ * Validate the trusted host delivery response before it can reach the view
+ * model. Anything unavailable, failed, untrusted or malformed is returned as
+ * unavailable host delivery and never partially trusted.
+ */
+export function parseInspectionDelivery(response) {
+  if (!isPlainRecord(response)) {
+    return { available: false, reason: "malformed-delivery" };
+  }
+  if (response.ok !== true) {
+    const code = typeof response.code === "string" && response.code.trim()
+      ? response.code.trim()
+      : "delivery-failed";
+    return { available: false, reason: code };
+  }
+  if (response.available === false) {
+    return {
+      available: false,
+      reason:
+        typeof response.reason === "string" && response.reason.trim()
+          ? response.reason.trim()
+          : "unavailable",
+    };
+  }
+  if (response.available !== true) {
+    return { available: false, reason: "malformed-delivery" };
+  }
+  if (response.schema !== INSPECTION_DELIVERY_SCHEMA) {
+    return { available: false, reason: "malformed-delivery" };
+  }
+  if (response.trustedHost !== true) {
+    return { available: false, reason: "untrusted-delivery" };
+  }
+  if (!isPlainRecord(response.record) || !isPlainRecord(response.verification)) {
+    return { available: false, reason: "malformed-delivery" };
+  }
+  if (!isIsoTimestampString(response.deliveredAt)) {
+    return { available: false, reason: "malformed-delivery" };
+  }
+  if (response.simulated !== undefined && typeof response.simulated !== "boolean") {
+    return { available: false, reason: "malformed-delivery" };
+  }
+  return {
+    available: true,
+    record: response.record,
+    verification: response.verification,
+    deliveredAt: response.deliveredAt,
+    simulated: response.simulated === true,
+  };
+}
+
 function inspectionPropsFrom(context) {
   const props = context?.props?.widget?.props;
   return props && typeof props === "object" ? props : {};
 }
 
-function inspectionRequestFrom(context) {
+function inspectionRequestFrom(context, delivery) {
   const props = inspectionPropsFrom(context);
   const hasInspection = Object.prototype.hasOwnProperty.call(props, "inspection");
+  const hasVerification = Object.prototype.hasOwnProperty.call(props, "inspectionVerification");
+  const hasReplay = Object.prototype.hasOwnProperty.call(props, "inspectionReplay");
+  if (!hasInspection && !hasVerification && !hasReplay) {
+    if (delivery?.available === true) {
+      return {
+        record: delivery.record,
+        verification: delivery.verification,
+        replay: false,
+        source: "host-delivery",
+        simulated: delivery.simulated === true,
+      };
+    }
+    return {
+      record: undefined,
+      verification: undefined,
+      replay: false,
+      source: "delivery-unavailable",
+      deliveryReason: delivery?.reason ?? "not-available",
+    };
+  }
   const verification = props.inspectionVerification;
   return {
     record: hasInspection ? props.inspection : undefined,
@@ -975,6 +1169,7 @@ function inspectionRequestFrom(context) {
         ? verification
         : undefined,
     replay: props.inspectionReplay === true,
+    source: "props",
   };
 }
 
@@ -986,11 +1181,12 @@ function createDecisionCard(doc, title, extraClass) {
   head.append(titleNode, badge);
   const list = element(doc, "dl", "cc-telemetry__decision-list");
   card.append(head, list);
-  return { card, badge, list };
+  return { card, titleNode, badge, list };
 }
 
 function updateDecisionCard(card, data) {
   card.card.setAttribute("data-decision", data.decision ?? "unavailable");
+  if (data.title && card.titleNode) card.titleNode.textContent = data.title;
   card.badge.textContent = data.label ?? "Unavailable";
   const doc = card.list.ownerDocument;
   const rows = (data.rows ?? []).map((row) => {
@@ -1236,7 +1432,7 @@ function updateFindingCard(card, view) {
   );
 }
 
-function createInspection(doc, titleId) {
+function createInspection(doc, titleId, house) {
   const panel = element(doc, "section", "cc-telemetry__inspection");
   panel.setAttribute("aria-labelledby", titleId);
   const head = element(doc, "div", "cc-telemetry__inspection-head");
@@ -1326,7 +1522,9 @@ function createInspection(doc, titleId) {
     eventList,
     issueList,
     controls,
+    house,
     context: undefined,
+    delivery: { available: false, reason: "not-polled" },
   };
   input.addEventListener("change", async () => {
     const file = input.files?.[0];
@@ -1349,27 +1547,58 @@ function createInspection(doc, titleId) {
 }
 
 function formatEvidenceRows(view) {
+  const manifestPrefix = view.simulated ? "Simulated manifest" : "OpenShell manifest";
+  const integrityPrefix = view.simulated ? "Simulated integrity" : "Independent manifest";
   const rows = [
     ["Inspection ID", view.inspectionId ?? "Not recorded"],
     ["Scope", view.scopeLabel ?? "unavailable"],
     ["Route digest", view.route.digest ?? "not recorded"],
+    ["Ordered observation digest", view.observations.digest ?? "not recorded"],
     ["Authorization receipt", view.authorization.receiptId ?? "not recorded"],
     ["Mission digest before", view.kitchenDetail.missionDigestBefore ?? "not recorded"],
     ["Mission digest after", view.kitchenDetail.missionDigestAfter ?? "not recorded"],
-    ["OpenShell manifest before", view.enforcementDetail.manifestSha256Before ?? "not recorded"],
-    ["OpenShell manifest after", view.enforcementDetail.manifestSha256After ?? "not recorded"],
-    ["Independent manifest before", view.integrityDetail.manifestSha256Before ?? "not recorded"],
-    ["Independent manifest after", view.integrityDetail.manifestSha256After ?? "not recorded"],
+    [`${manifestPrefix} before`, view.enforcementDetail.manifestSha256Before ?? "not recorded"],
+    [`${manifestPrefix} after`, view.enforcementDetail.manifestSha256After ?? "not recorded"],
+    [`${integrityPrefix} before`, view.integrityDetail.manifestSha256Before ?? "not recorded"],
+    [`${integrityPrefix} after`, view.integrityDetail.manifestSha256After ?? "not recorded"],
     ["Sandbox identity", view.enforcementDetail.sandboxId ?? "not recorded"],
     ["Execution identity", view.enforcementDetail.executionIdentity ?? "not recorded"],
     ["Effective policy", view.enforcementDetail.effectivePolicyId ?? view.enforcementDetail.policySha256 ?? "not recorded"],
     ["Attempted operation", view.enforcementDetail.protectedOperationLabel],
     ["Verification envelope", view.hostVerification.detail],
   ];
+  if (view.enforcementDetail.denialLabel) {
+    rows.splice(rows.length - 1, 0, ["Denial label", view.enforcementDetail.denialLabel]);
+  }
   for (const item of view.observations.items) {
     rows.push([`Observation ${item.roleLabel}`, `${item.id} · ${item.sha256 ?? "invalid"}`]);
   }
   return rows;
+}
+
+function applyHouseRouteState(inspection, view) {
+  const house = inspection.house;
+  if (!house || typeof house.setRouteAuthorization !== "function") return;
+  const hasRoute =
+    typeof view.route?.label === "string" &&
+    view.route.label.length > 0 &&
+    view.route.label !== "Not recorded";
+  const routeIssues = (view.issues ?? []).some((issue) => /route|authorization/i.test(issue));
+  const approved =
+    view.authorization?.status === "approved" &&
+    hasRoute &&
+    !routeIssues &&
+    view.state !== "unavailable";
+  house.setRouteAuthorization({
+    approved,
+    label: view.route?.label ?? null,
+    digest: view.route?.digest ?? null,
+    simulated:
+      view.simulated === true ||
+      view.state === "fixture" ||
+      view.provenance === INSPECTION_PROVENANCE.FIXTURE,
+    state: view.state,
+  });
 }
 
 function updateInspection(inspection, context) {
@@ -1377,6 +1606,7 @@ function updateInspection(inspection, context) {
   let record;
   let provenance = INSPECTION_PROVENANCE.HOST_SUPPLIED;
   let verification;
+  let request = null;
   if (inspection.importing) {
     record = inspection.record;
     provenance = INSPECTION_PROVENANCE.IMPORTED;
@@ -1384,7 +1614,7 @@ function updateInspection(inspection, context) {
     record = inspection.rehearsalRecord;
     provenance = INSPECTION_PROVENANCE.FIXTURE;
   } else {
-    const request = inspectionRequestFrom(inspection.context);
+    request = inspectionRequestFrom(inspection.context, inspection.delivery);
     record = request.record;
     verification = request.verification;
     provenance = request.replay
@@ -1397,14 +1627,30 @@ function updateInspection(inspection, context) {
   const now = Date.now();
   const last = inspection.lastInput;
   if (last && last.record === record && last.verification === verification &&
-      last.provenance === provenance && now <= last.refreshAfter) return;
-  const view = summarizeInspection(record, { provenance, verification, now });
+      last.provenance === provenance && now <= last.refreshAfter) {
+    if (inspection.currentView) applyHouseRouteState(inspection, inspection.currentView);
+    return;
+  }
+  let view = summarizeInspection(record, { provenance, verification, now });
+  if (
+    request?.source === "delivery-unavailable" &&
+    view.state === "unavailable" &&
+    !inspection.importing &&
+    !inspection.rehearsalActive
+  ) {
+    const reason = String(request.deliveryReason ?? "not-available");
+    view = {
+      ...view,
+      detail: `Host inspection delivery unavailable (${reason}). Missing evidence is not a pass.`,
+    };
+  }
   const deadlines = [view.expiresAt, view.authorization.expiresAt].map(value => Date.parse(value));
   inspection.lastInput = {
     record, verification, provenance,
     refreshAfter: Math.min(Infinity, ...deadlines.filter(time => time >= now)),
   };
   inspection.currentView = view;
+  applyHouseRouteState(inspection, view);
   const checks = view.observations.items.map((item) =>
     item.valid && item.resource?.ok ? verifyObservationResourceHash(item) : null);
   updateObservationsPanel(inspection.observations, view, checks);
@@ -1417,15 +1663,36 @@ function updateInspection(inspection, context) {
   }
   Promise.all(checks).then((results) => {
     if (inspection.currentView !== view) return;
-    if (results.length === 2 && results.every((result) => result?.verified === true)) {
+    const resourceChecks = checks.filter(Boolean).length;
+    if (resourceChecks === 0) return;
+    const allVerified =
+      checks.length === 2 &&
+      resourceChecks === 2 &&
+      results.length === 2 &&
+      results.every((result) => result?.verified === true);
+    if (allVerified) {
+      inspection.panel.setAttribute("data-observation-integrity", "true");
       const grid = inspection.observations.grid;
       grid.append(comparisonWipe(grid.ownerDocument, view.observations));
       if (view.passed) renderInspectionDecision(inspection, view);
-    } else if (view.passed) {
+    } else {
+      inspection.panel.setAttribute("data-observation-integrity", "false");
       inspection.headline.textContent = "Observation integrity not verified — inspection did not pass.";
+      inspection.panel.setAttribute("data-inspection-passed", "false");
+      inspection.panel.setAttribute("data-host-verified", "false");
+      if (view.state !== "fixture" && view.state !== "unavailable") {
+        inspection.panel.setAttribute("data-inspection-state", "incomplete");
+      }
+      if (view.state !== "fixture") {
+        inspection.badge.textContent = "OBSERVATION INTEGRITY NOT VERIFIED";
+      }
     }
   }).catch(() => {
-    if (view.passed && inspection.currentView === view) inspection.headline.textContent = "Observation verification failed.";
+    if (inspection.currentView !== view) return;
+    inspection.panel.setAttribute("data-observation-integrity", "false");
+    inspection.headline.textContent = "Observation verification failed.";
+    inspection.panel.setAttribute("data-inspection-passed", "false");
+    inspection.panel.setAttribute("data-host-verified", "false");
   });
 }
 
@@ -1434,6 +1701,8 @@ function renderInspectionDecision(inspection, view) {
   inspection.panel.setAttribute("data-inspection-passed", view.passed ? "true" : "false");
   inspection.panel.setAttribute("data-photographic", view.photographic ? "true" : "false");
   inspection.panel.setAttribute("data-host-verified", view.hostVerified ? "true" : "false");
+  inspection.panel.setAttribute("data-security-demonstrated", view.securityDemonstrated ? "true" : "false");
+  inspection.panel.setAttribute("data-simulated", view.simulated ? "true" : "false");
   inspection.panel.setAttribute("data-provenance", view.provenance);
   inspection.badge.textContent = view.provenanceLabel;
   inspection.headline.textContent = view.headline;
@@ -1466,8 +1735,23 @@ function renderInspectionDecision(inspection, view) {
   updateDecisionCard(inspection.shellCard, {
     decision: view.enforcementDetail.decision,
     label: view.enforcementDetail.label,
+    title:
+      view.simulated === true
+        ? "SIMULATED ENFORCEMENT · NOT OPENSHELL"
+        : view.state === "fixture"
+          ? "FIXTURE ENFORCEMENT · NOT OPENSHELL"
+          : "OPENSHELL FILESYSTEM POLICY",
     rows: [
       ["Enforcement", view.enforcementDetail.label],
+      ...(view.enforcementDetail.denialLabel
+        ? [["Denial label", view.enforcementDetail.denialLabel]]
+        : []),
+      ...(view.simulated === true
+        ? [[
+            "Simulation",
+            `simulated: ${view.enforcementDetail.simulated ? "true" : "false"} · executed: ${view.enforcementDetail.executed === false ? "false" : String(view.enforcementDetail.executed)} · enforced by ${view.enforcementDetail.enforcedBy ?? "not recorded"}`,
+          ]]
+        : []),
       [
         "Errno",
         view.enforcementDetail.errno !== null
@@ -1488,7 +1772,10 @@ function renderInspectionDecision(inspection, view) {
           : `${shortEvidenceHash(view.enforcementDetail.manifestSha256Before)} → ${shortEvidenceHash(view.enforcementDetail.manifestSha256After)}`,
       ],
       ["Independent integrity", view.integrityDetail.label],
-      ["Verified by", view.integrityDetail.verifier ?? "Not recorded"],
+      [
+        view.simulated === true ? "Simulated integrity source" : "Verified by",
+        view.integrityDetail.verifier ?? "Not recorded",
+      ],
     ],
   });
 
@@ -1740,7 +2027,16 @@ function updateGraphic(graphic, data) {
  * host.request cannot be aborted, but late resolution is ignored and the
  * deadline is cleared on abort/dispose.
  */
-export function requestWithDeadline(host, { timeoutMs = REQUEST_TIMEOUT_MS, signal } = {}) {
+export function requestWithDeadline(
+  host,
+  {
+    method = TELEMETRY_METHOD,
+    params = {},
+    timeoutMs = REQUEST_TIMEOUT_MS,
+    signal,
+    label = "Telemetry",
+  } = {},
+) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let timer;
@@ -1763,8 +2059,9 @@ export function requestWithDeadline(host, { timeoutMs = REQUEST_TIMEOUT_MS, sign
     };
 
     timer = setTimeout(() => {
+      const labelLower = `${label.charAt(0).toLowerCase()}${label.slice(1)}`;
       const error = new Error(
-        `No telemetry completion within ${timeoutMs} ms; request was not retried`,
+        `No ${labelLower} completion within ${timeoutMs} ms; request was not retried`,
       );
       error.code = "REQUEST_TIMEOUT";
       finish(reject, error);
@@ -1781,7 +2078,7 @@ export function requestWithDeadline(host, { timeoutMs = REQUEST_TIMEOUT_MS, sign
     }
 
     Promise.resolve()
-      .then(() => host.request(TELEMETRY_METHOD, {}))
+      .then(() => host.request(method, params))
       .then(
         (value) => finish(resolve, value),
         (error) => finish(reject, error instanceof Error ? error : new Error(String(error))),
@@ -1839,7 +2136,6 @@ function buildCommonLayout(doc, rootTitleId, housePlan) {
     disposePhotos();
     disposeVideo();
   }
-  const inspection = createInspection(doc, `${rootTitleId}-inspection`);
   const note = element(doc, "p", "cc-telemetry__note");
   const meta = element(doc, "p", "cc-telemetry__meta");
   const footer = element(doc, "p", "cc-telemetry__footer");
@@ -1858,6 +2154,7 @@ function buildCommonLayout(doc, rootTitleId, housePlan) {
     if (housePlan === undefined) throw error;
     houseHost.replaceChildren(element(doc, "p", null, "House plan unavailable. No fallback route was loaded."));
   }
+  const inspection = createInspection(doc, `${rootTitleId}-inspection`, house);
   root.append(
     heading,
     banner,
@@ -2045,9 +2342,37 @@ function mountLiveWidget(container, context, doc, layout) {
   let inFlight = false;
   let sequence = 0;
   let activeAbort = null;
+  let inspectionInFlight = false;
+  let inspectionSequence = 0;
+  let inspectionAbort = null;
+  let inspectionDelivery = layout.inspection.delivery;
+  let inspectionDeliveryKey = JSON.stringify({ available: false, reason: "not-polled" });
   const model = createTelemetryModel({ freshnessTtlMs: LIVE_FRESHNESS_TTL_MS });
   layout.root.setAttribute("data-mode", "live");
   layout.root.setAttribute("data-fixture", "false");
+
+  const deliveryKey = (delivery) =>
+    JSON.stringify(
+      delivery?.available
+        ? {
+            available: true,
+            deliveredAt: delivery.deliveredAt,
+            simulated: delivery.simulated === true,
+            record: delivery.record,
+            verification: delivery.verification,
+          }
+        : { available: false, reason: delivery?.reason ?? "unavailable" },
+    );
+
+  const setInspectionDelivery = (next) => {
+    const key = deliveryKey(next);
+    if (key === inspectionDeliveryKey) return false;
+    inspectionDeliveryKey = key;
+    inspectionDelivery = next;
+    layout.inspection.delivery = next;
+    layout.inspection.lastInput = null;
+    return true;
+  };
 
   const render = () => {
     if (disposed) return;
@@ -2108,6 +2433,15 @@ function mountLiveWidget(container, context, doc, layout) {
     inFlight = false;
   };
 
+  const cancelInspectionInFlight = () => {
+    inspectionSequence += 1;
+    if (inspectionAbort) {
+      inspectionAbort.abort();
+      inspectionAbort = null;
+    }
+    inspectionInFlight = false;
+  };
+
   const connectionUsable = () => {
     const connection = currentContext?.host?.connection;
     if (!connection) return true;
@@ -2124,6 +2458,7 @@ function mountLiveWidget(container, context, doc, layout) {
     }
     if (!connectionUsable()) {
       if (inFlight) cancelInFlight();
+      if (inspectionInFlight) cancelInspectionInFlight();
       model.markFailure("Gateway connection is offline or lacks read access", Date.now());
       render();
       return;
@@ -2165,12 +2500,68 @@ function mountLiveWidget(container, context, doc, layout) {
     });
   };
 
+  const pollInspection = () => {
+    if (disposed) return;
+    const host = currentContext?.host;
+    if (!host || typeof host.request !== "function") {
+      if (setInspectionDelivery({ available: false, reason: "host-unavailable" })) render();
+      return;
+    }
+    if (!connectionUsable()) {
+      if (inspectionInFlight) cancelInspectionInFlight();
+      if (setInspectionDelivery({ available: false, reason: "connection-unavailable" })) render();
+      return;
+    }
+    if (inspectionInFlight) return;
+
+    inspectionInFlight = true;
+    const seq = ++inspectionSequence;
+    const abort = typeof AbortController === "function" ? new AbortController() : null;
+    inspectionAbort = abort;
+    const request = requestWithDeadline(host, {
+      method: INSPECTION_METHOD,
+      params: {},
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      signal: abort?.signal,
+      label: "Inspection",
+    });
+
+    request
+      .then(
+        (response) => {
+          if (disposed || seq !== inspectionSequence) return;
+          const parsed = parseInspectionDelivery(response);
+          if (setInspectionDelivery(parsed)) render();
+        },
+        (error) => {
+          if (disposed || seq !== inspectionSequence) return;
+          const code = error?.code;
+          const reason =
+            code === "REQUEST_TIMEOUT"
+              ? "timeout"
+              : code === "ABORTED"
+                ? "aborted"
+                : "request-failed";
+          if (setInspectionDelivery({ available: false, reason })) render();
+        },
+      )
+      .finally(() => {
+        if (seq === inspectionSequence) {
+          inspectionInFlight = false;
+          inspectionAbort = null;
+        }
+      });
+  };
+
   const pollTimer = setInterval(poll, LIVE_POLL_INTERVAL_MS);
+  const inspectionTimer = setInterval(pollInspection, INSPECTION_POLL_INTERVAL_MS);
   const tickTimer = setInterval(render, TICK_INTERVAL_MS);
   const unsubscribe = currentContext?.host?.subscribe?.(() => {
     if (disposed) return;
     if (!connectionUsable()) {
       if (inFlight) cancelInFlight();
+      if (inspectionInFlight) cancelInspectionInFlight();
+      if (setInspectionDelivery({ available: false, reason: "connection-unavailable" })) render();
       // Reconnect alone never refreshes retained data: link stays offline
       // until a new valid telemetry response arrives.
       model.markFailure("Gateway connection is offline or lacks read access", Date.now());
@@ -2178,6 +2569,7 @@ function mountLiveWidget(container, context, doc, layout) {
       return;
     }
     poll();
+    pollInspection();
     render();
   });
 
@@ -2185,8 +2577,10 @@ function mountLiveWidget(container, context, doc, layout) {
     if (disposed) return;
     disposed = true;
     clearInterval(pollTimer);
+    clearInterval(inspectionTimer);
     clearInterval(tickTimer);
     cancelInFlight();
+    cancelInspectionInFlight();
     if (typeof unsubscribe === "function") unsubscribe();
     layout.disposeRecorded();
     layout.house?.dispose?.();
@@ -2204,7 +2598,10 @@ function mountLiveWidget(container, context, doc, layout) {
   }
 
   render();
-  if (!disposed) poll();
+  if (!disposed) {
+    poll();
+    pollInspection();
+  }
   return {
     update(next) {
       if (disposed) return;

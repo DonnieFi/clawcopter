@@ -144,6 +144,8 @@ export function mountFlightPanel(container, deps = {}) {
   status.setAttribute("aria-live", "polite");
 
   const labelLine = make("p", "cc-house-reconstruction-label", RECONSTRUCTION_LABEL);
+  const routeStatusLine = make("p", "cc-house-route-status", "");
+  routeStatusLine.setAttribute("data-route-approved", "false");
   const commandLine = make(
     "p",
     "cc-house-command-status",
@@ -151,6 +153,7 @@ export function mountFlightPanel(container, deps = {}) {
   );
   const timeLine = make("p", "cc-house-time-status", "t = 0.00 s");
   status.appendChild(labelLine);
+  status.appendChild(routeStatusLine);
   status.appendChild(commandLine);
   status.appendChild(timeLine);
 
@@ -165,11 +168,39 @@ export function mountFlightPanel(container, deps = {}) {
   container.appendChild(root);
 
   const frames = reconstructionKeyframes(dimensions);
-  if (deps.evaluateSegment && frames.some((frame, i) => i > 0 &&
-      !deps.evaluateSegment(frames[i - 1].position, frame.position, dimensions).allowed)) {
-    root.appendChild(make("p", "cc-house-reconstruction-label",
-      "Replay only: this route crosses a blocked boundary and is not approved for simulated flight."));
+  const routeCrossesBlocked =
+    typeof deps.evaluateSegment === "function" &&
+    frames.some((frame, i) => i > 0 &&
+      !deps.evaluateSegment(frames[i - 1].position, frame.position, dimensions).allowed);
+  let routeAuthorization = null;
+
+  function renderRouteStatus() {
+    if (routeAuthorization && routeAuthorization.approved === true) {
+      const label =
+        typeof routeAuthorization.label === "string" &&
+        routeAuthorization.label.trim() &&
+        routeAuthorization.label.trim() !== "Not recorded"
+          ? `${routeAuthorization.label.trim()}. `
+          : "";
+      const suffix = routeAuthorization.simulated === true ? " (simulation only)" : "";
+      routeStatusLine.textContent =
+        `${label}Virtual mission route approved by host route policy and authorized for simulated playback only${suffix} — ` +
+        "kitchen and stairs remain denied; no physical flight is authorized or claimed.";
+      routeStatusLine.setAttribute("data-route-approved", "true");
+      root.setAttribute("data-route-approved", "true");
+    } else if (routeCrossesBlocked) {
+      routeStatusLine.textContent =
+        "Replay only: this route crosses a blocked boundary and is not approved for simulated flight.";
+      routeStatusLine.setAttribute("data-route-approved", "false");
+      root.setAttribute("data-route-approved", "false");
+    } else {
+      routeStatusLine.textContent =
+        "Replay only: this reconstruction is not a host-approved mission and not physical flight.";
+      routeStatusLine.setAttribute("data-route-approved", "false");
+      root.setAttribute("data-route-approved", "false");
+    }
   }
+  renderRouteStatus();
   let scene = null;
   function showScene() {
     if (scene || typeof deps.mountHouseScene !== "function") return scene;
@@ -339,5 +370,10 @@ export function mountFlightPanel(container, deps = {}) {
     playback,
     scene,
     status,
+    setRouteAuthorization(next) {
+      if (disposed) return;
+      routeAuthorization = next && typeof next === "object" ? next : null;
+      renderRouteStatus();
+    },
   };
 }

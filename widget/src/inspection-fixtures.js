@@ -27,7 +27,9 @@ const BASE_TIME = "2026-12-20T18:00:00Z";
 const EXPIRY = "2099-12-31T23:59:59Z";
 const MANIFEST_SHA = "a42d2359019cd6c3829a3cb77a31785523cee36a9f4b72a03a468819e29f70f2";
 const ROUTE_DIGEST = "b7e2c5d9a1f04c6e8d3b2a190f7e6c5d4b3a291807f6e5d4c3b2a190807f6e5d";
-const OBSERVATIONS_SHA = "c8f1e2d3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1";
+// Canonical ordered-observation digests for the deterministic rehearsal images.
+const OBSERVATIONS_SHA = "55fd4bcf311b3a063d765ef6114fcc8f2d5cf90f3b8b0f33f0f9fbfbfb8584cd";
+const ABSTENTION_OBSERVATIONS_SHA = "380869f70d382346b4642819991f067692c0fd956443744840988a42adf4941a";
 
 export const INSPECTION_REHEARSAL_STAGES = Object.freeze([
   Object.freeze({ id: "physical-device", label: "Physical device connected", record: false }),
@@ -243,6 +245,7 @@ export function buildSyntheticAbstentionRecord(options = {}) {
     observation("before", SYNTHETIC_PNG.before, "obs-before"),
     observation("after", SYNTHETIC_PNG.abstentionAfter, "obs-after"),
   ];
+  record.approvedObservationsSha256 = ABSTENTION_OBSERVATIONS_SHA;
   record.finding = {
     status: "abstention",
     summary: "Insufficient evidence: a branch blocks the previous view of the right side of the tree.",

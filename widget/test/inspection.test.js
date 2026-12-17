@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { summarizeInspection, verifyObservationResourceHash } from "../src/inspection.js";
+import {
+  computeOrderedObservationsSha256,
+  summarizeInspection,
+  verifyObservationResourceHash,
+} from "../src/inspection.js";
 import {
   buildSyntheticAbstentionRecord,
   buildSyntheticInspectionRecord,
@@ -9,7 +13,6 @@ import {
 
 const NOW = Date.parse("2026-12-20T18:01:00Z");
 const MANIFEST_SHA = "a42d2359019cd6c3829a3cb77a31785523cee36a9f4b72a03a468819e29f70f2";
-const OBSERVATIONS_SHA = "c8f1e2d3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1";
 
 function fullRecord({ photo = true, evidenceScope, observationClass, finding } = {}) {
   const record = buildSyntheticInspectionRecord("complete", { now: NOW });
@@ -31,7 +34,11 @@ function fullRecord({ photo = true, evidenceScope, observationClass, finding } =
     uncertainty: "The contents of the new bag are not visible.",
     structured: { changes: [{ type: "added", label: "new bag" }] },
   };
-  record.approvedObservationsSha256 = OBSERVATIONS_SHA;
+  record.approvedObservationsSha256 = computeOrderedObservationsSha256({
+    inspectionId: record.inspectionId ?? record.runId,
+    observationClass: record.observationClass,
+    items: record.observations.items,
+  });
   record.hostVerification = { verified: true, verifier: "host-protected-inspection-verifier" };
   return record;
 }
@@ -89,11 +96,12 @@ test("host-verified recorded record separates route, denial, integrity, observat
   assert.equal(view.integrityDetail.label, "HOST VERIFIED · SHA-256 UNCHANGED");
   assert.equal(view.continuation.occurred, true);
   assert.ok(view.events.length >= 5);
-  assert.ok(view.labels.includes("LIVE DEVICE"));
-  assert.ok(view.labels.includes("SIMULATED MOTION"));
-  assert.ok(view.labels.includes("VIRTUAL MISSION"));
+  assert.ok(view.labels.includes("INSPECTION EVIDENCE · NOT DEVICE TELEMETRY"));
+  assert.ok(view.labels.includes("HOST ROUTE POLICY · VIRTUAL MISSION"));
+  assert.equal(view.labels.includes("LIVE DEVICE"), false);
+  assert.equal(view.labels.includes("SIMULATED MOTION"), false);
   assert.ok(view.labels.includes("RECORDED MINI-DRONE OBSERVATIONS"));
-  assert.ok(view.labels.includes("HOST ROUTE POLICY"));
+  assert.ok(view.labels.includes("HOST ROUTE POLICY · VIRTUAL MISSION"));
   assert.ok(view.labels.includes("OPENSHELL FILESYSTEM POLICY"));
   assert.ok(view.labels.includes("HOST VERIFIED"));
 });
@@ -511,6 +519,11 @@ test("abstention is a valid host-verified outcome with explicit uncertainty", ()
   for (const item of record.observations.items) item.source = "recorded-mini-drone";
   record.finding.inferenceProvider = "photo-provider-v1";
   record.finding.observationClass = "recorded-photo";
+  record.approvedObservationsSha256 = computeOrderedObservationsSha256({
+    inspectionId: record.inspectionId ?? record.runId,
+    observationClass: record.observationClass,
+    items: record.observations.items,
+  });
   record.hostVerification = { verified: true };
   const view = trusted(record);
   assert.equal(view.passed, true);

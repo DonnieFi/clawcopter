@@ -127,6 +127,10 @@ function root(container) {
   return node;
 }
 
+function callsFor(host, method) {
+  return host.calls.filter(([called]) => called === method);
+}
+
 function graphic(container) {
   const node = findByClass(container, "cc-telemetry__graphic")[0];
   assert.ok(node, "graphic panel should exist");
@@ -201,8 +205,10 @@ test("live is the default: polls exact method/params with {} and renders labeled
   const { container, mounted } = mountWidgetWithContext({}, host);
   try {
     await flush();
-    assert.equal(host.calls.length, 1);
-    assert.deepEqual(host.calls[0], ["clawcopter.telemetry", {}]);
+    assert.equal(callsFor(host, "clawcopter.telemetry").length, 1);
+    assert.deepEqual(callsFor(host, "clawcopter.telemetry")[0], ["clawcopter.telemetry", {}]);
+    assert.equal(callsFor(host, "clawcopter.inspection").length, 1);
+    assert.deepEqual(callsFor(host, "clawcopter.inspection")[0], ["clawcopter.inspection", {}]);
     assert.equal(root(container).getAttribute("data-mode"), "live");
     assert.equal(root(container).getAttribute("data-fixture"), "false");
     assert.equal(statusLabel(container), "LIVE · FRESH");
@@ -317,13 +323,18 @@ test("connection loss marks offline immediately; reconnect does not mark old dat
 
 test("poll interval never overlaps an in-flight request", async () => {
   let resolveRequest;
-  const host = createHost(() => new Promise((resolve) => { resolveRequest = resolve; }));
+  const host = createHost((method) => {
+    if (method === "clawcopter.inspection") {
+      return Promise.resolve({ ok: true, available: false, reason: "not-configured" });
+    }
+    return new Promise((resolve) => { resolveRequest = resolve; });
+  });
   const { container, mounted } = mountWidgetWithContext({}, host);
   try {
     await flush();
-    assert.equal(host.calls.length, 1);
+    assert.equal(callsFor(host, "clawcopter.telemetry").length, 1);
     await new Promise((resolve) => setTimeout(resolve, 1_150));
-    assert.equal(host.calls.length, 1, "pending request blocks the next 1000 ms poll");
+    assert.equal(callsFor(host, "clawcopter.telemetry").length, 1, "pending request blocks the next 1000 ms poll");
     resolveRequest(FULL_RESPONSE);
     await flush();
     assert.equal(statusLabel(container), "LIVE · FRESH");
@@ -334,11 +345,16 @@ test("poll interval never overlaps an in-flight request", async () => {
 
 test("dispose stops timers/subscription and ignores late completions", async () => {
   let resolveRequest;
-  const host = createHost(() => new Promise((resolve) => { resolveRequest = resolve; }));
+  const host = createHost((method) => {
+    if (method === "clawcopter.inspection") {
+      return Promise.resolve({ ok: true, available: false, reason: "not-configured" });
+    }
+    return new Promise((resolve) => { resolveRequest = resolve; });
+  });
   const controller = new AbortController();
   const { container, mounted } = mountWidgetWithContext({ signal: controller.signal }, host);
   await flush();
-  assert.equal(host.calls.length, 1);
+  assert.equal(callsFor(host, "clawcopter.telemetry").length, 1);
   assert.equal(host.listenerCount(), 1);
 
   controller.abort();
@@ -348,7 +364,7 @@ test("dispose stops timers/subscription and ignores late completions", async () 
   await flush();
   assert.equal(findByClass(container, "cc-telemetry").length, 0);
   mounted.dispose();
-  assert.equal(host.calls.length, 1);
+  assert.equal(callsFor(host, "clawcopter.telemetry").length, 1);
 });
 
 test("host read access denial marks offline without issuing a request", async () => {

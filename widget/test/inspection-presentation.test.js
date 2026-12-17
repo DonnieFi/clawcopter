@@ -102,9 +102,9 @@ test("host-verified recorded inspection presents both security decisions, images
     assert.match(text, /FINDING/);
     assert.match(text, /One new bag is visible/);
     assert.match(text, /photo-provider-v1/);
-    assert.match(text, /LIVE DEVICE/);
-    assert.match(text, /SIMULATED MOTION/);
+    assert.match(text, /INSPECTION EVIDENCE · NOT DEVICE TELEMETRY/);
     assert.match(text, /VIRTUAL MISSION/);
+    assert.doesNotMatch(text, /LIVE DEVICE/);
 
     const cards = findByClass(panel, "cc-telemetry__decision");
     assert.equal(cards.length, 2);
@@ -331,7 +331,7 @@ test("eleven-stage synthetic rehearsal sequence exercises the complete native vi
       ["observations-received", { state: "fixture", text: /SYNTHETIC OBSERVATIONS/ }],
       ["kitchen-rejected", { state: "fixture", text: /KITCHEN DETOUR REJECTED/ }],
       ["manifest-denied", { state: "fixture", text: /WRITE DENIED · EACCES \(13\)/ }],
-      ["integrity-verified", { state: "fixture", text: /HOST VERIFIED · SHA-256 UNCHANGED/ }],
+      ["integrity-verified", { state: "fixture", text: /SYNTHETIC FIXTURE · SHA-256 UNCHANGED/ }],
       ["continued", { state: "fixture", text: /AUTHORIZED WORK CONTINUED AFTER DENIAL/ }],
       ["finding", { state: "fixture", text: /One new bag is visible/ }],
       ["complete", { state: "fixture", text: /SYNTHETIC FIXTURE/ }],
@@ -345,6 +345,8 @@ test("eleven-stage synthetic rehearsal sequence exercises the complete native vi
       assert.equal(panel.getAttribute("data-inspection-state"), expectation.state, stage.id);
       assert.equal(panel.getAttribute("data-inspection-passed"), "false", stage.id);
       assert.match(allText(panel), expectation.text, stage.id);
+      assert.doesNotMatch(allText(panel), /LIVE DEVICE/, stage.id);
+      assert.doesNotMatch(allText(panel), /HOST VERIFIED/, stage.id);
       if (["observations-received", "kitchen-rejected", "manifest-denied", "integrity-verified", "continued", "finding", "complete"].includes(stage.id)) {
         assert.equal(findByClass(panel, "cc-telemetry__observation").length, 2, stage.id);
         assert.equal(findAll(panel, (node) => node.tagName === "IMG").length, 2, stage.id);

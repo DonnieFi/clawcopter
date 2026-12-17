@@ -72,6 +72,18 @@ The dashboard widget only calls the Gateway method:
 { "method": "clawcopter.telemetry", "params": {} }
 ```
 
+In live mode it also polls the read-only trusted host delivery method:
+
+```json
+{ "method": "clawcopter.inspection", "params": {} }
+```
+
+The plugin registers both with `operator.read` access. `clawcopter.inspection`
+returns the trusted host delivery envelope described in
+`docs/north-pole-proof/CONTRACT.md`; `available: false` or `ok: false` is
+rendered as unavailable inspection evidence. Fixture mode makes no request to
+either method.
+
 The host/bridge plugin must register `clawcopter.telemetry` and return:
 
 ```json

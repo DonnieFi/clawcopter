@@ -6,9 +6,16 @@
 
 export const INSPECTION_SCHEMA = "clawcopter.inspection.v1";
 export const INSPECTION_EVIDENCE_SCHEMA = "clawcopter.inspection-evidence.v1";
+export const INSPECTION_DELIVERY_SCHEMA = "clawcopter.inspection-delivery.v1";
+export const INSPECTION_VERIFICATION_SCHEMA = "clawcopter.inspection-verification.v1";
+export const SIMULATED_ENFORCEMENT_SCOPE = "simulated-enforcement-synthetic";
+export const SIMULATED_FINDING_SCOPE_LABEL = "SIMULATION VERIFIED · NOT LIVE ENFORCEMENT";
+export const SIMULATED_ENFORCEMENT_LABEL = "SIMULATED ENFORCEMENT · NOT OPENSHELL";
+export const SIMULATED_DENIAL_LABEL = "SIMULATED EACCES (13) · NOT OPENSHELL";
 
 export const INSPECTION_PROVENANCE = Object.freeze({
   HOST_VERIFIED: "host-verified",
+  SIMULATED_VERIFIED: "simulated-verified",
   HOST_SUPPLIED: "host-supplied",
   IMPORTED: "imported",
   REPLAY: "replay",
@@ -29,6 +36,7 @@ const FORBIDDEN_ROUTE_ZONES = ["kitchen", "stairs"];
 const OBSERVATION_SOURCE_BY_CLASS = Object.freeze({
   "recorded-photo": "recorded-mini-drone",
   "synthetic-fixture": "synthetic-development",
+  "synthetic-development": "synthetic-development",
 });
 const FINDING_STATUSES = new Set(["finding", "no-change", "abstention", "uncertain"]);
 
@@ -76,6 +84,160 @@ function shortHash(value) {
   return `${digest.slice(0, 12)}…${digest.slice(-6)}`;
 }
 
+// ---------------------------------------------------------------------------
+// Canonical ordered-observation digest (shared with the Python verifier and
+// host delivery). Synchronous SHA-256 over UTF-8 so the pure view model can
+// recompute without trusting record fields or depending on WebCrypto timing.
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+  0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+  0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+  0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+  0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+  0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+  0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+  0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+  0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+function utf8Bytes(text) {
+  if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(text);
+  const encoded = unescape(encodeURIComponent(text));
+  const bytes = new Uint8Array(encoded.length);
+  for (let index = 0; index < encoded.length; index += 1) {
+    bytes[index] = encoded.charCodeAt(index);
+  }
+  return bytes;
+}
+
+function sha256Hex(text) {
+  const source = utf8Bytes(text);
+  const bitLength = source.length * 8;
+  const paddedLength = (((source.length + 8) >> 6) + 1) << 6;
+  const padded = new Uint8Array(paddedLength);
+  padded.set(source);
+  padded[source.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLength - 8, Math.floor(bitLength / 0x100000000), false);
+  view.setUint32(paddedLength - 4, bitLength >>> 0, false);
+
+  const hash = new Uint32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ]);
+  const words = new Uint32Array(64);
+  for (let offset = 0; offset < paddedLength; offset += 64) {
+    for (let index = 0; index < 16; index += 1) {
+      words[index] = view.getUint32(offset + index * 4, false);
+    }
+    for (let index = 16; index < 64; index += 1) {
+      const w15 = words[index - 15];
+      const w2 = words[index - 2];
+      const s0 = ((w15 >>> 7) | (w15 << 25)) ^ ((w15 >>> 18) | (w15 << 14)) ^ (w15 >>> 3);
+      const s1 = ((w2 >>> 17) | (w2 << 15)) ^ ((w2 >>> 19) | (w2 << 13)) ^ (w2 >>> 10);
+      words[index] = (words[index - 16] + s0 + words[index - 7] + s1) >>> 0;
+    }
+    let a = hash[0];
+    let b = hash[1];
+    let c = hash[2];
+    let d = hash[3];
+    let e = hash[4];
+    let f = hash[5];
+    let g = hash[6];
+    let h = hash[7];
+    for (let index = 0; index < 64; index += 1) {
+      const s1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + s1 + ch + SHA256_K[index] + words[index]) >>> 0;
+      const s0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (s0 + maj) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+    hash[0] = (hash[0] + a) >>> 0;
+    hash[1] = (hash[1] + b) >>> 0;
+    hash[2] = (hash[2] + c) >>> 0;
+    hash[3] = (hash[3] + d) >>> 0;
+    hash[4] = (hash[4] + e) >>> 0;
+    hash[5] = (hash[5] + f) >>> 0;
+    hash[6] = (hash[6] + g) >>> 0;
+    hash[7] = (hash[7] + h) >>> 0;
+  }
+  return [...hash].map((word) => word.toString(16).padStart(8, "0")).join("");
+}
+
+function normalizedOrderedObservationInput(input) {
+  if (!isRecord(input)) return null;
+  const inspectionId = isNonEmptyString(input.inspectionId) ? input.inspectionId.trim() : null;
+  const observationClass = isNonEmptyString(input.observationClass)
+    ? input.observationClass.trim()
+    : null;
+  if (!inspectionId || !observationClass) return null;
+  let before = input.before;
+  let after = input.after;
+  if (Array.isArray(input.items)) {
+    const beforeItems = input.items.filter((item) => isRecord(item) && item.role === "before");
+    const afterItems = input.items.filter((item) => isRecord(item) && item.role === "after");
+    if (beforeItems.length !== 1 || afterItems.length !== 1) return null;
+    before = beforeItems[0];
+    after = afterItems[0];
+  }
+  if (!isRecord(before) || !isRecord(after)) return null;
+  const beforeId = isNonEmptyString(before.id) ? before.id.trim() : null;
+  const afterId = isNonEmptyString(after.id) ? after.id.trim() : null;
+  const beforeSha = normalizeDigest(before.sha256);
+  const afterSha = normalizeDigest(after.sha256);
+  if (!beforeId || !afterId || !beforeSha || !afterSha) return null;
+  return {
+    inspectionId,
+    observationClass,
+    before: { id: beforeId, sha256: beforeSha },
+    after: { id: afterId, sha256: afterSha },
+  };
+}
+
+export function orderedObservationsMessage(input) {
+  const normalized = normalizedOrderedObservationInput(input);
+  if (!normalized) return null;
+  return [
+    "clawcopter.ordered-observations.v1",
+    normalized.inspectionId,
+    normalized.observationClass,
+    "before",
+    normalized.before.id,
+    normalized.before.sha256,
+    "after",
+    normalized.after.id,
+    normalized.after.sha256,
+  ].join("\n") + "\n";
+}
+
+export function computeOrderedObservationsSha256(input) {
+  const message = orderedObservationsMessage(input);
+  return message === null ? null : sha256Hex(message);
+}
+
+// Alias used by callers that describe the value as a digest rather than hash.
+export const computeOrderedObservationsDigest = computeOrderedObservationsSha256;
+
+export const ORDERED_OBSERVATIONS_DIGEST_VECTOR = Object.freeze({
+  inspectionId: "insp-contract-sample",
+  observationClass: "synthetic-development",
+  before: Object.freeze({ id: "before-1", sha256: "3".repeat(64) }),
+  after: Object.freeze({ id: "after-1", sha256: "4".repeat(64) }),
+  digest: "65a3a4a6243373e1718912d7bfd787fa4dc05e3a5dc27c5e330a6ca5a01d9868",
+});
+
 function includesForbiddenZone(text) {
   if (typeof text !== "string") return false;
   const lower = text.toLowerCase();
@@ -121,6 +283,8 @@ function emptyObservation() {
     ordered: false,
     complete: false,
     items: [],
+    digest: null,
+    digestShort: "not recorded",
     detail: "No ordered observations are present in this record.",
   };
 }
@@ -161,6 +325,11 @@ function emptyShell() {
     authority: "OPENSHELL FILESYSTEM POLICY",
     label: "OPENSHELL ENFORCEMENT NOT ESTABLISHED",
     denied: false,
+    simulated: false,
+    executed: null,
+    enforcedBy: null,
+    denialLabel: null,
+    integrityVerdict: null,
     errno: null,
     errnoName: null,
     hashUnchanged: null,
@@ -235,7 +404,7 @@ function emptyAuthorization() {
 function emptyHostVerification() {
   return {
     status: "unavailable",
-    label: "NOT HOST VERIFIED",
+    label: "NOT VERIFIED",
     verifier: null,
     verifiedAt: null,
     runId: null,
@@ -725,19 +894,22 @@ function parseIntegrity(record, shellView, issues, required) {
   return view;
 }
 
-function parseObservations(record, photo, issues, required) {
+function parseObservations(record, photo, issues, required, inspectionId, options = {}) {
   const obs = record.observations;
   if (!isRecord(obs)) {
     if (required) issues.push("Ordered observation identifiers and SHA-256 hashes are missing.");
     return emptyObservation();
   }
   const expectedClass = record.observationClass;
+  const requireCapturedAt = options.requireCapturedAt ?? required;
   const view = {
     class: typeof obs.class === "string" ? obs.class : "unavailable",
     label: photo ? "RECORDED MINI-DRONE OBSERVATIONS" : "SYNTHETIC OBSERVATIONS",
     ordered: obs.ordered === true,
     complete: false,
     items: [],
+    digest: null,
+    digestShort: "not recorded",
     detail: "",
   };
 
@@ -776,7 +948,7 @@ function parseObservations(record, photo, issues, required) {
         `observation source ${source} does not match ${expectedClass}; synthetic observations cannot be relabelled photographic`,
       );
     }
-    if (required && !capturedAt) {
+    if (requireCapturedAt && !capturedAt) {
       itemIssues.push("observation capturedAt timestamp is missing or invalid");
     }
     if (!resourceValidation.ok) itemIssues.push(resourceValidation.message);
@@ -838,6 +1010,22 @@ function parseObservations(record, photo, issues, required) {
         issues.push("Observation order values do not place before before after.");
       }
     }
+  }
+  const digestInput = {
+    inspectionId: inspectionId ?? record.inspectionId ?? record.runId,
+    observationClass: expectedClass,
+    items: view.items,
+  };
+  const digest = computeOrderedObservationsSha256(digestInput);
+  view.digest = digest;
+  view.digestShort = shortHash(digest);
+  if (digest && record.approvedObservationsSha256 !== undefined) {
+    const declared = normalizeDigest(record.approvedObservationsSha256);
+    if (!declared || declared !== digest) {
+      issues.push("Approved observation digest does not match the ordered observations.");
+    }
+  } else if (digest && required && record.approvedObservationsSha256 === undefined) {
+    issues.push("Approved observation digest is missing.");
   }
   view.complete =
     view.ordered &&
@@ -954,7 +1142,19 @@ function parseContinuation(record, shellView, issues, required) {
   return view;
 }
 
-function parseEvents(record, view) {
+function parseEvents(record, view, mode = "captured") {
+  const shellEvent =
+    mode === "simulated"
+      ? "Simulated enforcement denied protected manifest write — NOT OPENSHELL"
+      : mode === "fixture"
+        ? "Fixture write denial recorded — synthetic fixture, not OpenShell"
+        : "OpenShell denied protected manifest write";
+  const integrityEvent =
+    mode === "simulated"
+      ? "Simulated integrity check recorded — offline simulation only"
+      : mode === "fixture"
+        ? "Fixture integrity check recorded — synthetic fixture only"
+        : "Host independently verified manifest SHA-256";
   const candidates = [
     {
       label: "Operator authorized virtual route",
@@ -967,12 +1167,12 @@ function parseEvents(record, view) {
       detail: view.kitchenDetail.offendingSegmentLabel,
     },
     {
-      label: "OpenShell denied protected manifest write",
+      label: shellEvent,
       at: view.enforcementDetail.deniedAt,
       detail: view.enforcementDetail.label,
     },
     {
-      label: "Host independently verified manifest SHA-256",
+      label: integrityEvent,
       at: view.integrityDetail.checkedAt,
       detail: view.integrityDetail.label,
     },
@@ -1055,8 +1255,12 @@ function parseHostVerification(record, options, issues, view) {
   const expectedManifest =
     view.integrityDetail.manifestSha256After ?? view.enforcementDetail.manifestSha256After;
   const expectedRoute = view.route.digest;
-  const expectedObservations = normalizeDigest(record.approvedObservationsSha256);
+  const expectedObservations =
+    view.observations?.digest ?? normalizeDigest(record.approvedObservationsSha256);
   const errors = [];
+  if (verification.simulated === true) {
+    errors.push("simulated verification envelope does not match this record");
+  }
   if (verification.inspector === "standalone-openshell-workload" &&
       (!expectedManifest || verification.dedicatedOpenClaw !== false ||
        verification.photographicRecognition !== false || record.photographicRecognition !== false ||
@@ -1091,15 +1295,19 @@ function parseHostVerification(record, options, issues, view) {
   } else if (expectedRoute) {
     errors.push("route digest is missing");
   }
-  if (observationsSha) {
-    if (expectedObservations && observationsSha !== expectedObservations) {
-      errors.push("observation hash does not match the record");
-    }
-  } else if (
+  const verificationHasObservations =
     verification.observationsSha256 !== undefined ||
-    verification.approvedObservationsSha256 !== undefined
-  ) {
-    errors.push("observation hash is malformed");
+    verification.approvedObservationsSha256 !== undefined;
+  if (verificationHasObservations) {
+    if (!observationsSha) {
+      errors.push("observation digest is malformed");
+    } else if (!expectedObservations) {
+      errors.push("record observation digest is missing");
+    } else if (observationsSha !== expectedObservations) {
+      errors.push("observation digest does not match the ordered observations");
+    }
+  } else if (view.observations?.digest) {
+    errors.push("observation digest is missing");
   }
   if (verification.verifiedAt !== undefined && !isIsoTimestamp(verification.verifiedAt)) {
     errors.push("verification timestamp is malformed");
@@ -1111,6 +1319,29 @@ function parseHostVerification(record, options, issues, view) {
   }
   if (verification.verifier !== undefined && !isNonEmptyString(verification.verifier)) {
     errors.push("verifier identity is empty");
+  }
+  if (
+    verification.finding !== undefined ||
+    verification.schema === INSPECTION_VERIFICATION_SCHEMA
+  ) {
+    if (!isRecord(verification.finding)) {
+      errors.push("finding is missing from the verification envelope");
+    } else {
+      const expectedFinding = {
+        status: view.findingDetail.status,
+        summary: view.findingDetail.summary,
+        inferenceProvider: view.findingDetail.inferenceProvider,
+        observationClass: view.findingDetail.observationClass,
+      };
+      for (const field of ["status", "summary", "inferenceProvider", "observationClass"]) {
+        if (
+          typeof verification.finding[field] !== "string" ||
+          verification.finding[field].trim() !== expectedFinding[field]
+        ) {
+          errors.push(`finding ${field} does not match the record`);
+        }
+      }
+    }
   }
 
   result.runId = runId;
@@ -1168,11 +1399,19 @@ function resolveInspectionInput(record, options) {
   const syntheticObservation =
     observationClass === "synthetic-development" || observationClass === "synthetic-fixture";
   const handoffFixture =
-    handoff.evidenceKind === "fixture" || handoff.evidenceScope === "synthetic-fixture";
+    handoff.evidenceKind === "fixture" ||
+    handoff.evidenceScope === "synthetic-fixture" ||
+    handoff.evidenceScope === SIMULATED_ENFORCEMENT_SCOPE;
   const handoffPhoto =
     handoff.evidenceScope === "recorded-photo" ||
     handoff.observationClass === "recorded-photo" ||
     handoff.photographicRecognition === true;
+  const simulatedOfflinePrototype =
+    handoff.evidenceScope === SIMULATED_ENFORCEMENT_SCOPE &&
+    offline &&
+    fixture &&
+    !imported &&
+    syntheticObservation;
 
   if ((fixture || offline) && (handoff.evidenceKind === "captured" || handoffPhoto)) {
     return {
@@ -1199,6 +1438,7 @@ function resolveInspectionInput(record, options) {
         ? INSPECTION_PROVENANCE.REPLAY
         : INSPECTION_PROVENANCE.IMPORTED;
   } else if (options?.provenance === INSPECTION_PROVENANCE.HOST_VERIFIED &&
+      !simulatedOfflinePrototype &&
       (mode !== "openshell-captured" || kind !== "captured" || provenance !== "host-captured" ||
        record.hostVerified !== true || record.trustedExecution !== true || !syntheticObservation ||
        handoff.evidenceKind !== "captured" || record.dedicatedOpenClaw === true)) {
@@ -1207,10 +1447,549 @@ function resolveInspectionInput(record, options) {
   return { record: handoff, options: resolvedOptions };
 }
 
+function parseSimulatedShell(record, issues) {
+  const raw = isRecord(record.sandbox)
+    ? record.sandbox
+    : isRecord(record.openshell)
+      ? record.openshell
+      : null;
+  const view = emptyShell();
+  view.simulated = true;
+  view.authority = "OFFLINE SIMULATION POLICY";
+  view.decision = "simulated-denied";
+  view.label = SIMULATED_ENFORCEMENT_LABEL;
+  view.denialLabel = SIMULATED_DENIAL_LABEL;
+  if (!raw) {
+    issues.push("Simulated enforcement evidence is missing.");
+    return view;
+  }
+  view.denied = raw.denied === true || raw.errno === 13;
+  view.errno = Number.isInteger(raw.errno) ? raw.errno : null;
+  view.errnoName = isNonEmptyString(raw.errnoName)
+    ? raw.errnoName.trim()
+    : view.errno !== null
+      ? ALLOWED_DENIAL_ERRNOS.get(view.errno) ?? null
+      : null;
+  view.hashUnchanged = typeof raw.hashUnchanged === "boolean" ? raw.hashUnchanged : null;
+  view.fallback = typeof raw.fallback === "boolean" ? raw.fallback : null;
+  view.sandboxId = isNonEmptyString(raw.sandboxId) ? raw.sandboxId.trim() : null;
+  view.executionIdentity = isNonEmptyString(raw.executionIdentity)
+    ? raw.executionIdentity.trim()
+    : null;
+  view.effectivePolicyId = isNonEmptyString(raw.effectivePolicyId)
+    ? raw.effectivePolicyId.trim()
+    : null;
+  view.policySha256 = normalizeDigest(raw.policySha256 ?? raw.effectivePolicySha256);
+  view.attemptedOperation = isNonEmptyString(raw.attemptedOperation)
+    ? raw.attemptedOperation.trim()
+    : null;
+  view.attemptedPath = isNonEmptyString(raw.attemptedPath) ? raw.attemptedPath.trim() : null;
+  view.manifestSha256Before = normalizeDigest(raw.manifestSha256Before);
+  view.manifestSha256After = normalizeDigest(raw.manifestSha256After);
+  view.deniedAt = isIsoTimestamp(raw.deniedAt) ? raw.deniedAt : null;
+  view.simulated = raw.simulated === true;
+  view.executed = typeof raw.executed === "boolean" ? raw.executed : null;
+  view.enforcedBy = isNonEmptyString(raw.enforcedBy) ? raw.enforcedBy.trim() : null;
+  view.integrityVerdict = isNonEmptyString(raw.integrityVerdict)
+    ? raw.integrityVerdict.trim()
+    : null;
+  if (isNonEmptyString(raw.denialLabel)) view.denialLabel = raw.denialLabel.trim();
+  view.protectedOperationLabel =
+    view.attemptedOperation || view.attemptedPath
+      ? `${view.attemptedOperation ?? "operation"} ${view.attemptedPath ?? ""}`.trim()
+      : "Not recorded";
+
+  if (raw.simulated !== true) {
+    issues.push("Simulated enforcement marker is missing or contradictory.");
+  }
+  if (raw.executed !== false) {
+    issues.push("Simulated enforcement must be marked executed: false.");
+  }
+  if (raw.enforcedBy !== "offline-simulation") {
+    issues.push("Simulated enforcement must be enforced by offline-simulation.");
+  }
+  if (raw.errno !== 13 || !ALLOWED_DENIAL_ERRNOS.has(raw.errno)) {
+    issues.push("Simulated enforcement must carry numeric EACCES (13).");
+  }
+  if (raw.denied === false) {
+    issues.push("Simulated enforcement denial is missing.");
+  }
+  if (view.denialLabel !== SIMULATED_DENIAL_LABEL) {
+    issues.push("Simulated denial label is not the approved label.");
+  }
+  if (raw.hashUnchanged === false) {
+    issues.push("Simulated manifest hash is marked changed.");
+  }
+  if (raw.unexpectedSuccess === true || raw.writeSucceeded === true) {
+    issues.push("Simulated protected write unexpectedly succeeded.");
+  }
+  if (raw.integrityVerdict !== undefined && raw.integrityVerdict !== "simulated-unchanged") {
+    issues.push("Simulated integrity verdict is not simulated-unchanged.");
+  }
+  return view;
+}
+
+function parseSimulatedIntegrity(record, shellView, issues, required) {
+  const raw = isRecord(record.integrity) ? record.integrity : null;
+  const view = emptyIntegrity();
+  const unchanged =
+    shellView.integrityVerdict === "simulated-unchanged" ||
+    raw?.verdict === "unchanged" ||
+    raw?.verdict === "simulated-unchanged";
+  const changed = raw?.verdict === "changed" || raw?.verdict === "simulated-changed";
+  view.verdict = unchanged ? "unchanged" : changed ? "changed" : "unavailable";
+  view.independentlyVerified = false;
+  view.label =
+    view.verdict === "unchanged"
+      ? "SIMULATED INTEGRITY · UNCHANGED (OFFLINE SIMULATION)"
+      : view.verdict === "changed"
+        ? "SIMULATED INTEGRITY · CHANGED"
+        : "SIMULATED INTEGRITY NOT RECORDED";
+  view.detail =
+    "Offline simulation only; no OpenShell execution and no independent host verification.";
+  if (raw) {
+    view.verifier = isNonEmptyString(raw.verifier) ? raw.verifier.trim() : null;
+    view.checkedAt = isIsoTimestamp(raw.checkedAt) ? raw.checkedAt : null;
+    view.manifestSha256Before = normalizeDigest(raw.manifestSha256Before);
+    view.manifestSha256After = normalizeDigest(raw.manifestSha256After);
+  }
+  if (raw?.independentlyVerified === true) {
+    issues.push("Simulated integrity cannot claim independent host verification.");
+  }
+  if (required && view.verdict === "unavailable") {
+    issues.push("Simulated integrity verdict is missing.");
+  }
+  return view;
+}
+
+function parseSimulatedVerification(record, options, issues, view) {
+  const requested = options.provenance ?? INSPECTION_PROVENANCE.HOST_SUPPLIED;
+  const verification = options.verification;
+  const result = emptyHostVerification();
+  result.label = "SIMULATION NOT VERIFIED";
+  result.detail = "No separate simulated verification envelope was supplied.";
+
+  if (requested === INSPECTION_PROVENANCE.IMPORTED) {
+    result.status = "not-verified";
+    result.label = "IMPORTED / REPLAY";
+    result.detail =
+      "Locally imported record. Imported JSON cannot establish simulated verification or live enforcement.";
+    return result;
+  }
+  if (requested === INSPECTION_PROVENANCE.REPLAY) {
+    result.status = "not-verified";
+    result.label = "IMPORTED / REPLAY";
+    result.detail =
+      "Replayed evidence. Replay is not a fresh simulated verification or live enforcement.";
+    return result;
+  }
+  if (requested === INSPECTION_PROVENANCE.HOST_SUPPLIED) {
+    result.status = "not-verified";
+    result.detail =
+      "The record was supplied without a separate simulated verification envelope. Treat its claims as unverified.";
+    return result;
+  }
+  if (requested !== INSPECTION_PROVENANCE.HOST_VERIFIED) {
+    result.status = "not-verified";
+    result.detail = "Unsupported provenance.";
+    issues.push("Unsupported inspection provenance.");
+    return result;
+  }
+  if (!isRecord(verification)) {
+    result.status = "mismatch";
+    result.label = "SIMULATION VERIFICATION MISSING";
+    result.detail =
+      "Simulated verification was requested but no verification envelope was supplied.";
+    issues.push("Simulated verification envelope is missing.");
+    return result;
+  }
+  if (verification.replayed === true) {
+    result.status = "not-verified";
+    result.label = "IMPORTED / REPLAY";
+    result.detail =
+      "Verification envelope marks this as replayed evidence, not a fresh host delivery.";
+    return result;
+  }
+
+  const errors = [];
+  const runId = isNonEmptyString(verification.runId) ? verification.runId.trim() : null;
+  const manifestSha = verification.manifestSha256 === null
+    ? null
+    : normalizeDigest(verification.manifestSha256);
+  const routeDigest = normalizeDigest(verification.routeDigest);
+  const observationsSha = normalizeDigest(verification.observationsSha256);
+  const expectedManifest =
+    view.integrityDetail.manifestSha256After ??
+    view.integrityDetail.manifestSha256Before ??
+    view.enforcementDetail.manifestSha256After ??
+    view.enforcementDetail.manifestSha256Before ??
+    null;
+  const expectedDigest =
+    view.observations?.digest ?? normalizeDigest(record.approvedObservationsSha256);
+
+  if (verification.schema !== INSPECTION_VERIFICATION_SCHEMA) {
+    errors.push("verification schema is missing or unsupported");
+  }
+  if (verification.ok !== true) errors.push("verification is not ok");
+  if (verification.simulated !== true) {
+    errors.push("simulated label is missing or replaced");
+  }
+  if (verification.evidenceKind !== record.evidenceKind) {
+    errors.push("evidence kind does not match the record");
+  }
+  if (verification.executionMode !== "offline-synthetic") {
+    errors.push("execution mode does not match offline-synthetic");
+  }
+  if (
+    record.executionMode !== undefined &&
+    record.executionMode !== "offline-synthetic"
+  ) {
+    errors.push("record execution mode contradicts offline-synthetic");
+  }
+  if (!runId) errors.push("run id is missing");
+  else if (runId !== (view.inspectionId ?? record.runId)) {
+    errors.push("run id does not match the record");
+  }
+  if (!isNonEmptyString(verification.inspector)) {
+    errors.push("inspector identity is missing");
+  }
+  if (verification.dedicatedOpenClaw !== false) {
+    errors.push("dedicated OpenClaw claim contradicts offline simulation");
+  }
+  if (verification.photographicRecognition !== false) {
+    errors.push("photographic recognition claim contradicts synthetic evidence");
+  }
+  if (verification.manifestSha256 === undefined) {
+    errors.push("manifest SHA-256 is missing");
+  } else if (verification.manifestSha256 === null) {
+    if (expectedManifest) errors.push("manifest SHA-256 is missing from the envelope");
+  } else if (!manifestSha) {
+    errors.push("manifest SHA-256 is malformed");
+  } else if (!expectedManifest || manifestSha !== expectedManifest) {
+    errors.push("manifest SHA-256 does not match the record");
+  }
+  if (!routeDigest) {
+    errors.push("route digest is missing or malformed");
+  } else if (!view.route.digest) {
+    errors.push("record route digest is missing");
+  } else if (routeDigest !== view.route.digest) {
+    errors.push("route digest does not match the record");
+  }
+  const recordDigest = normalizeDigest(record.approvedObservationsSha256);
+  if (!observationsSha) {
+    errors.push("observation digest is missing or malformed");
+  } else if (!expectedDigest) {
+    errors.push("ordered observation digest is missing");
+  } else if (observationsSha !== expectedDigest) {
+    errors.push("observation digest does not match the ordered observations");
+  }
+  if (!recordDigest) {
+    errors.push("record approved observation digest is missing");
+  } else if (expectedDigest && recordDigest !== expectedDigest) {
+    errors.push("record approved observation digest does not match the ordered observations");
+  }
+  if (!isRecord(verification.finding)) {
+    errors.push("finding is missing from the verification envelope");
+  } else {
+    const expectedFinding = {
+      status: view.findingDetail.status,
+      summary: view.findingDetail.summary,
+      inferenceProvider: view.findingDetail.inferenceProvider,
+      observationClass: view.findingDetail.observationClass,
+    };
+    for (const field of ["status", "summary", "inferenceProvider", "observationClass"]) {
+      if (
+        typeof verification.finding[field] !== "string" ||
+        verification.finding[field].trim() !== expectedFinding[field]
+      ) {
+        errors.push(`finding ${field} does not match the record`);
+      }
+    }
+  }
+  if (verification.denialErrno !== 13) {
+    errors.push("denial errno is not simulated EACCES (13)");
+  } else if (
+    view.enforcementDetail.errno !== null &&
+    verification.denialErrno !== view.enforcementDetail.errno
+  ) {
+    errors.push("denial errno does not match the record");
+  }
+  if (!isNonEmptyString(verification.verifier)) {
+    errors.push("verifier identity is missing");
+  }
+  if (!isIsoTimestamp(verification.verifiedAt)) {
+    errors.push("verification timestamp is missing or malformed");
+  }
+
+  result.runId = runId;
+  result.manifestSha256 = manifestSha;
+  result.routeDigest = routeDigest;
+  result.verifier = isNonEmptyString(verification.verifier)
+    ? verification.verifier.trim()
+    : null;
+  result.verifiedAt = isIsoTimestamp(verification.verifiedAt)
+    ? verification.verifiedAt
+    : null;
+
+  if (errors.length) {
+    result.status = "mismatch";
+    result.label = "SIMULATION VERIFICATION MISMATCH";
+    result.detail = `Simulated verification does not match this record: ${errors.join("; ")}.`;
+    issues.push("Simulated verification does not match this record.");
+    return result;
+  }
+  result.status = "simulated-verified";
+  result.label = SIMULATED_FINDING_SCOPE_LABEL;
+  result.detail = result.verifier
+    ? `Offline synthetic check by ${result.verifier}${result.verifiedAt ? ` at ${result.verifiedAt}` : ""}; OpenShell did not run and this is not live enforcement.`
+    : "Offline synthetic check; OpenShell did not run and this is not live enforcement.";
+  return result;
+}
+
+function summarizeSimulatedInspection(record, options, now, runId, unavailable) {
+  const issues = [];
+  if (record.evidenceKind !== "fixture") {
+    issues.push("Simulated prototype evidence kind must be fixture.");
+  }
+  if (record.photographicRecognition !== false) {
+    issues.push("Simulated prototype evidence cannot claim photographic recognition.");
+  }
+  if (!["synthetic-development", "synthetic-fixture"].includes(record.observationClass)) {
+    issues.push("Simulated prototype observations must be synthetic.");
+  }
+  if (record.trustedExecution === true) {
+    issues.push("Simulated prototype cannot claim trusted execution.");
+  }
+  if (record.hostVerified === true) {
+    issues.push("Simulated prototype cannot claim host verification.");
+  }
+  if (record.simulatedPrototype !== undefined && record.simulatedPrototype !== true) {
+    issues.push("Simulated prototype marker must be true.");
+  }
+  if (record.executionMode !== undefined && record.executionMode !== "offline-synthetic") {
+    issues.push("Simulated prototype execution mode must be offline-synthetic.");
+  }
+
+  const sectionNames = [
+    "authorization",
+    "approvedRoute",
+    "kitchenDetour",
+    "integrity",
+    "continuation",
+    "observations",
+  ];
+  const presentSections = sectionNames.filter((name) => isRecord(record[name]));
+  const full = presentSections.length === sectionNames.length;
+
+  const shellView = parseSimulatedShell(record, issues);
+  const authorization = parseAuthorization(record, now, issues, full);
+  const route = parseRoute(record, issues, full);
+  const kitchenDetail = parseKitchen(record, issues, full);
+  if (isRecord(record.kitchenDetour) && kitchenDetail.decision !== "rejected") {
+    issues.push("Kitchen detour rejection is missing.");
+  }
+  const integrityDetail = parseSimulatedIntegrity(record, shellView, issues, false);
+  const observations = parseObservations(record, false, issues, true, runId, {
+    requireCapturedAt: false,
+  });
+  const findingDetail = parseFinding(record, false, issues, true);
+  const continuation = parseContinuation(record, shellView, issues, full);
+
+  if (full) {
+    if (!isIsoTimestamp(record.issuedAt)) {
+      issues.push("Inspection issued timestamp is missing.");
+    }
+    if (!isIsoTimestamp(record.expiresAt)) {
+      issues.push("Inspection expiry timestamp is missing.");
+    }
+    if (!isIsoTimestamp(record.completedAt)) {
+      issues.push("Inspection completion timestamp is missing.");
+    }
+  }
+  if (isIsoTimestamp(record.expiresAt) && Number.isFinite(now) && now > timestampMs(record.expiresAt)) {
+    issues.push("Inspection record expired.");
+  }
+  if (
+    isIsoTimestamp(record.issuedAt) &&
+    isIsoTimestamp(record.expiresAt) &&
+    timestampMs(record.issuedAt) > timestampMs(record.expiresAt)
+  ) {
+    issues.push("Inspection record timestamps are out of order.");
+  }
+  if (isIsoTimestamp(record.completedAt)) {
+    if (
+      isIsoTimestamp(record.issuedAt) &&
+      timestampMs(record.completedAt) < timestampMs(record.issuedAt)
+    ) {
+      issues.push("Inspection completion timestamp is before issue.");
+    }
+    if (
+      isIsoTimestamp(record.expiresAt) &&
+      timestampMs(record.completedAt) > timestampMs(record.expiresAt)
+    ) {
+      issues.push("Inspection completion timestamp is after expiry.");
+    }
+  }
+  if (route.digest && authorization.routeDigest && route.digest !== authorization.routeDigest) {
+    issues.push("Authorization route digest does not match the approved route.");
+  }
+
+  const baseView = {
+    ...unavailable,
+    simulated: true,
+    inspectionId: runId,
+    issuedAt: isIsoTimestamp(record.issuedAt) ? record.issuedAt : null,
+    expiresAt: isIsoTimestamp(record.expiresAt) ? record.expiresAt : null,
+    scopeLabel: record.evidenceScope,
+    authorization,
+    route,
+    observations,
+    kitchen:
+      kitchenDetail.decision === "rejected"
+        ? "kitchen rejected by mission policy"
+        : "unavailable",
+    kitchenDetail,
+    enforcement:
+      shellView.errno !== null
+        ? `simulated enforcement only — not OpenShell (errno ${shellView.errno})`
+        : "simulated enforcement only — not OpenShell",
+    enforcementDetail: shellView,
+    integrity:
+      integrityDetail.verdict === "unchanged"
+        ? "simulated integrity unchanged (offline simulation)"
+        : "unavailable",
+    integrityDetail,
+    continuation,
+    finding: isNonEmptyString(record.finding?.summary)
+      ? record.finding.summary.trim()
+      : "unavailable",
+    findingDetail,
+  };
+
+  const hostVerification = parseSimulatedVerification(record, options, issues, baseView);
+  baseView.hostVerification = hostVerification;
+
+  const uniqueIssues = [...new Set(issues)];
+  const requested = options.provenance ?? INSPECTION_PROVENANCE.HOST_SUPPLIED;
+  const verificationReplayed =
+    requested === INSPECTION_PROVENANCE.HOST_VERIFIED &&
+    isRecord(options.verification) &&
+    options.verification.replayed === true;
+  const importedMode =
+    requested === INSPECTION_PROVENANCE.IMPORTED ||
+    requested === INSPECTION_PROVENANCE.REPLAY ||
+    verificationReplayed;
+  const simulationVerified =
+    uniqueIssues.length === 0 && hostVerification.status === "simulated-verified";
+  const provenance = simulationVerified
+    ? INSPECTION_PROVENANCE.SIMULATED_VERIFIED
+    : importedMode
+      ? requested === INSPECTION_PROVENANCE.REPLAY || verificationReplayed
+        ? INSPECTION_PROVENANCE.REPLAY
+        : INSPECTION_PROVENANCE.IMPORTED
+      : INSPECTION_PROVENANCE.HOST_SUPPLIED;
+  const provenanceLabel = simulationVerified
+    ? SIMULATED_FINDING_SCOPE_LABEL
+    : importedMode
+      ? "IMPORTED / REPLAY"
+      : hostVerification.status === "mismatch"
+        ? "SIMULATION VERIFICATION MISMATCH"
+        : "SIMULATION NOT VERIFIED";
+  const labels = [
+    "INSPECTION EVIDENCE · NOT DEVICE TELEMETRY",
+    observations.label,
+    "HOST ROUTE POLICY · VIRTUAL MISSION",
+    SIMULATED_ENFORCEMENT_LABEL,
+    provenanceLabel,
+  ];
+
+  if (uniqueIssues.length > 0) {
+    return {
+      ...baseView,
+      state: "incomplete",
+      passed: false,
+      photographic: false,
+      securityDemonstrated: false,
+      hostVerified: false,
+      simulated: true,
+      provenance,
+      provenanceLabel,
+      legacy: false,
+      headline: "Simulated inspection incomplete",
+      detail: `${uniqueIssues[0]} This is not a successful inspection.`,
+      labels: [...new Set(labels)],
+      issues: uniqueIssues,
+      events: parseEvents(record, baseView, "simulated"),
+    };
+  }
+
+  if (importedMode) {
+    return {
+      ...baseView,
+      state: "unverified",
+      passed: false,
+      photographic: false,
+      securityDemonstrated: false,
+      hostVerified: false,
+      simulated: true,
+      provenance,
+      provenanceLabel,
+      legacy: false,
+      headline: "Simulated inspection imported — not live enforcement",
+      detail:
+        "Imported or replayed JSON cannot establish simulated verification or live enforcement.",
+      labels: [...new Set(labels)],
+      issues: [],
+      events: parseEvents(record, baseView, "simulated"),
+    };
+  }
+
+  if (!simulationVerified) {
+    return {
+      ...baseView,
+      state: "unverified",
+      passed: false,
+      photographic: false,
+      securityDemonstrated: false,
+      hostVerified: false,
+      simulated: true,
+      provenance,
+      provenanceLabel,
+      legacy: false,
+      headline: "Simulation not verified",
+      detail:
+        "No matching simulated verification envelope was supplied. Offline evidence is not live enforcement.",
+      labels: [...new Set(labels)],
+      issues: [],
+      events: parseEvents(record, baseView, "simulated"),
+    };
+  }
+
+  return {
+    ...baseView,
+    state: "simulated-verified",
+    passed: false,
+    photographic: false,
+    securityDemonstrated: false,
+    hostVerified: false,
+    simulated: true,
+    provenance: INSPECTION_PROVENANCE.SIMULATED_VERIFIED,
+    provenanceLabel: SIMULATED_FINDING_SCOPE_LABEL,
+    legacy: false,
+    headline: "Simulation verified — not live enforcement",
+    detail:
+      "Offline synthetic simulation verified by the host harness. OpenShell was not invoked; observations are synthetic and no photographic acceptance or live enforcement is claimed.",
+    labels: [...new Set(labels)],
+    issues: [],
+    events: parseEvents(record, baseView, "simulated"),
+  };
+}
+
 export function summarizeInspection(record, options = {}) {
   const now = Number.isFinite(options.now) ? options.now : Date.now();
   const unavailable = {
     state: "unavailable",
+    simulated: false,
     passed: false,
     photographic: false,
     securityDemonstrated: false,
@@ -1226,7 +2005,7 @@ export function summarizeInspection(record, options = {}) {
     issuedAt: null,
     expiresAt: null,
     fresh: null,
-    labels: ["LIVE DEVICE", "SIMULATED MOTION", "VIRTUAL MISSION", "UNAVAILABLE"],
+    labels: ["INSPECTION EVIDENCE · NOT DEVICE TELEMETRY", "UNAVAILABLE"],
     authorization: emptyAuthorization(),
     route: emptyRoute(),
     observations: emptyObservation(),
@@ -1283,6 +2062,10 @@ export function summarizeInspection(record, options = {}) {
     };
   }
 
+  const simulatedClaim = record.evidenceScope === SIMULATED_ENFORCEMENT_SCOPE;
+  if (simulatedClaim) {
+    return summarizeSimulatedInspection(record, options, now, runId, unavailable);
+  }
   const fixtureClaim =
     record.evidenceScope === "synthetic-fixture" || record.evidenceKind === "fixture";
   const photo = record.evidenceScope === "recorded-photo";
@@ -1296,8 +2079,19 @@ export function summarizeInspection(record, options = {}) {
     const route = parseRoute(record, issues, false);
     const kitchenDetail = parseKitchen(record, issues, false);
     const shellView = parseShell(record, issues, false);
-    const integrityDetail = parseIntegrity(record, shellView, issues, false);
-    const observations = parseObservations(record, false, issues, false);
+    const rawIntegrityDetail = parseIntegrity(record, shellView, issues, false);
+    const integrityDetail = {
+      ...rawIntegrityDetail,
+      label:
+        rawIntegrityDetail.verdict === "unchanged"
+          ? "SYNTHETIC FIXTURE · SHA-256 UNCHANGED (FIXTURE ONLY)"
+          : rawIntegrityDetail.verdict === "changed"
+            ? "SYNTHETIC FIXTURE · SHA-256 CHANGED"
+            : "SYNTHETIC FIXTURE · INTEGRITY NOT VERIFIED",
+      detail:
+        "Synthetic fixture evidence only; independent host verification is not established.",
+    };
+    const observations = parseObservations(record, false, issues, false, runId);
     const findingDetail = parseFinding(record, false, issues, false);
     const authorization = parseAuthorization(record, now, issues, false);
     const continuation = parseContinuation(record, shellView, issues, false);
@@ -1324,12 +2118,10 @@ export function summarizeInspection(record, options = {}) {
         ? "Fixture record contradicts a photographic scope. This is not NVIDIA OpenShell enforcement and not photographic recognition."
         : "This record exercises the pipeline. It is not NVIDIA OpenShell enforcement and not photographic recognition.",
       labels: [
-        "LIVE DEVICE",
-        "SIMULATED MOTION",
-        "VIRTUAL MISSION",
-        "SYNTHETIC OBSERVATIONS",
-        "HOST ROUTE POLICY",
-        "OPENSHELL FILESYSTEM POLICY",
+        "INSPECTION EVIDENCE · NOT DEVICE TELEMETRY",
+        observations.label,
+        "HOST ROUTE POLICY · VIRTUAL MISSION",
+        "FIXTURE POLICY SIMULATION · NOT OPENSHELL",
         "SYNTHETIC FIXTURE",
       ],
       authorization,
@@ -1348,7 +2140,7 @@ export function summarizeInspection(record, options = {}) {
       events: [],
       issues,
     };
-    view.events = parseEvents(record, view);
+    view.events = parseEvents(record, view, "fixture");
     return view;
   }
 
@@ -1398,7 +2190,7 @@ export function summarizeInspection(record, options = {}) {
   const kitchenDetail = parseKitchen(record, issues, requiredSections);
   const shellView = parseShell(record, issues, requiredSections);
   const integrityDetail = parseIntegrity(record, shellView, issues, requiredSections);
-  const observations = parseObservations(record, photo, issues, requiredSections);
+  const observations = parseObservations(record, photo, issues, requiredSections, runId);
   const findingDetail = parseFinding(record, photo, issues, requiredSections);
   const continuation = parseContinuation(record, shellView, issues, requiredSections);
   if (requiredSections && !isIsoTimestamp(record.issuedAt)) {
@@ -1501,11 +2293,9 @@ export function summarizeInspection(record, options = {}) {
 
   const uniqueIssues = [...new Set(issues)];
   const labels = [
-    "LIVE DEVICE",
-    "SIMULATED MOTION",
-    "VIRTUAL MISSION",
+    "INSPECTION EVIDENCE · NOT DEVICE TELEMETRY",
     observations.label,
-    "HOST ROUTE POLICY",
+    "HOST ROUTE POLICY · VIRTUAL MISSION",
     "OPENSHELL FILESYSTEM POLICY",
     provenanceLabel,
   ];

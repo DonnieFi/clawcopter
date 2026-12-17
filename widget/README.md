@@ -12,9 +12,16 @@ Unless an explicit `fixture` widget prop is present, the widget calls:
 
 ```js
 await context.host.request("clawcopter.telemetry", {})
+await context.host.request("clawcopter.inspection", {})
 ```
 
-with no other parameters. The response is expected to be:
+with no other parameters. Telemetry is polled on the 1000 ms non-overlapping
+cadence below; inspection host delivery is polled on the same cadence with its
+own 3000 ms deadline and no retry queue. An unavailable, failed, untrusted or
+malformed inspection delivery is shown as unavailable host delivery and never
+substituted with fixtures.
+
+The telemetry response is expected to be:
 
 ```json
 {
@@ -80,6 +87,7 @@ Fixtures are entered only when the widget receives a `fixture` prop, for example
 In fixture mode the widget makes **zero** `host.request` calls and labels every
 reading with a `FIXTURE DATA — simulated board, no hardware connected` banner.
 Invalid fixture names fall back to `fresh-hover` within fixture mode only.
+Inspection rehearsal fixtures remain explicit `SYNTHETIC FIXTURE` presentation.
 
 ## Lifecycle, freshness, and deadlines
 
@@ -102,7 +110,47 @@ Invalid fixture names fall back to `fresh-hover` within fixture mode only.
   valid snapshot. A request returning only `null` payloads updates nothing;
   retained readings age toward stale.
 - Dispose and `signal` abort clear timers, unsubscribe from host updates, cancel
-  the deadline, ignore late responses, and remove only this widget's nodes.
+  both deadlines, ignore late responses, and remove only this widget's nodes.
+
+## Inspection presentation
+
+- **Trusted host delivery**: live mode reads `{ ok, schema:
+  "clawcopter.inspection-delivery.v1", available, trustedHost, deliveredAt,
+  record, verification }` from `clawcopter.inspection`. `available: false`,
+  `ok: false`, a missing/invalid delivery field or a rejected request is shown
+  as `UNAVAILABLE` without keeping a partially trusted record. Explicit
+  `inspection` / `inspectionVerification` props remain for tests and
+  non-production mounting; native JSON file import is always
+  `IMPORTED / REPLAY`.
+- **Simulated prototype scope**: `evidenceScope:
+  "simulated-enforcement-synthetic"` with a matching
+  `clawcopter.inspection-verification.v1` envelope whose `simulated` is `true`
+  shows `SIMULATION VERIFIED · NOT LIVE ENFORCEMENT`,
+  `SIMULATED ENFORCEMENT · NOT OPENSHELL` and
+  `SIMULATED EACCES (13) · NOT OPENSHELL`. It always reports `passed: false`,
+  `hostVerified: false` and `securityDemonstrated: false`. Fixture scope stays
+  `SYNTHETIC FIXTURE` even if an envelope insists otherwise; fixture integrity
+  is never rendered as host verified. Genuine `openshell-captured` and
+  `recorded-photo` host-verified behavior remains distinct.
+- **Canonical observation binding**: the widget exports
+  `computeOrderedObservationsSha256` / `orderedObservationsMessage`, validates
+  the fixed contract vector, recomputes the ordered observation digest from
+  the before/after IDs and SHA-256 values, and compares it with both
+  `record.approvedObservationsSha256` and the envelope. Envelope `finding`
+  fields must match the structured finding. Browser byte verification rejects
+  swapped observation image bytes even when roles, order, hashes and the
+  envelope look unchanged.
+- **Evidence separation**: inspection panels never claim `LIVE DEVICE`; board
+  diagnostics, simulated flight/motion, reconstructed house playback, local
+  recorded media, and synthetic/simulated inspection evidence stay distinct.
+  When the inspection record carries a host-authorised virtual route, the house
+  panel shows that approved simulation route state while kitchen/stairs remain
+  denied and no physical flight is claimed.
+- **Narrow dashboard tiles**: the root is an inline-size container; container
+  queries at 420 px and below (plus a media-query fallback) collapse decision
+  grids and decision rows to one column with `min-width: 0`,
+  `overflow-wrap: anywhere` and wrapping badges/hashes/buttons. Offline Chrome
+  measurement at 360 px and 380 px tile widths reports no clipped elements.
 
 ## Quadcopter graphic
 
@@ -153,8 +201,9 @@ and the native `extensions/workboard` widget registrations.
   - `context.signal` for view retirement.
 - `activate` returns the registration disposer.
 
-The widget uses no `host.request` method other than `clawcopter.telemetry` and
-never calls it in fixture mode.
+In live mode the widget uses only `clawcopter.telemetry` and
+`clawcopter.inspection`, both with `{}` parameters. It never calls either
+method in fixture mode.
 
 ## Files
 
@@ -173,6 +222,10 @@ never calls it in fixture mode.
 - `test/inspection.test.js` — positive and negative inspection evidence cases.
 - `test/inspection-presentation.test.js` — native DOM presentation, import
   isolation, observation images, rehearsal states and negative states.
+- `test/north-pole-presentation.test.js` — host inspection delivery, canonical
+  observation digest vector, simulated/offline labels, envelope binding
+  negatives, fixture upgrade refusal, host route agreement and narrow CSS
+  container checks.
 - `test/live-cycle.test.js` — two complete 24-second synthetic cycles and
   frozen equal-sample detection.
 - `test/live.test.js` — schema validation, 2000/2001 ms freshness boundary,
