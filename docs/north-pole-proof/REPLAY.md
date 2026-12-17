@@ -58,6 +58,27 @@ scripts/north-pole-replay.sh --verify-only /tmp/north-pole-replay
 scripts/north-pole-replay.sh --help
 ```
 
+## Operator-only development-photo verification (not run here)
+
+The offline replay never touches development photographs. After the owner
+approves the local provider and private data destination, the separate
+development check is:
+
+```sh
+CLAWCOPTER_PHOTOGRAPHIC_ENDPOINT=http://127.0.0.1:11434 \
+CLAWCOPTER_PHOTOGRAPHIC_MODEL=qwen3.5:9b \
+python3 -B vision/tools/run_development_photos.py \
+  --before <neutral-development-before> \
+  --after <neutral-development-after> \
+  --out /mnt/adata/tmp/dev-photo-verification/result.json \
+  --authorize-development-processing
+```
+
+It records the model result before any human comparison and stays separate
+from synthetic replay and sealed acceptance. Record the human comparison only
+after inspecting that trace with `--record-human-for`; see
+`DEMO-PREP.md`.
+
 ## Exact prerequisites
 
 ### Required for a fresh run

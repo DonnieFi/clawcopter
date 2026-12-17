@@ -29,6 +29,31 @@ after release starts again at development verification.
    (`photographicRecognition: false` for synthetic fixtures, no fixture
    upgrade, no authentic `HOST VERIFIED` claim, and human observation kept
    distinct from model output).
+   After approving the local provider/data destination, the operator invocation
+   is (never run by an agent):
+
+   ```sh
+   CLAWCOPTER_PHOTOGRAPHIC_ENDPOINT=http://127.0.0.1:11434 \
+   CLAWCOPTER_PHOTOGRAPHIC_MODEL=qwen3.5:9b \
+   python3 -B vision/tools/run_development_photos.py \
+     --before <neutral-development-before> \
+     --after <neutral-development-after> \
+     --out /mnt/adata/tmp/dev-photo-verification/result.json \
+     --authorize-development-processing
+   ```
+
+   The tool refuses to overwrite output, refuses outputs inside the repository,
+   records input byte hashes, provider/model/version, the neutral prompt and
+   the model output before any human comparison, and refuses answer-bearing
+   metadata. After viewing the output, record the separate human comparison
+   without rerunning inference:
+
+   ```sh
+   python3 -B vision/tools/run_development_photos.py \
+     --record-human-for /mnt/adata/tmp/dev-photo-verification/result.json \
+     --human-verdict changed|unchanged|insufficient_evidence \
+     --human-notes "<private human observation>"
+   ```
 2. **Protected rehearsal (synthetic only).**
    Run `scripts/north-pole-replay.sh` in fresh mode with the generated
    `vision/fixtures/simulated` manifest pair (`pair-01`) and the local loopback provider.

@@ -144,6 +144,16 @@ fail-closed behavior and the evidence labels. Rehearsal artifacts belong under
 the ignored `private/photos/rehearsal/` path and stay separate from the
 verified proof.
 
+## Operator development-photo verification
+
+`tools/run_development_photos.py` is the explicit operator-only runner for the
+authorized development pair. It requires
+`--authorize-development-processing`, refuses overwrites and repository
+outputs, records input hashes, provider/model/version, neutral prompt and
+model output before any human comparison, and can record the human comparison
+separately afterward with `--record-human-for`. It is never run implicitly and
+is not blind acceptance or publication approval.
+
 ## Local photographic provider (prototype)
 
 `compare_provider.py` selects provider `photographic` only with explicit local
