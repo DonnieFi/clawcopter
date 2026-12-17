@@ -238,7 +238,12 @@ test("observation image bytes that do not match SHA-256 are flagged as failed", 
     inspectionVerification: verificationFor(record),
   });
   try {
+    const panel = inspectionPanel(container);
+    assert.equal(panel.getAttribute("data-inspection-passed"), "false");
     await flush();
+    assert.equal(panel.getAttribute("data-inspection-passed"), "false");
+    assert.equal(panel.getAttribute("data-host-verified"), "false");
+    assert.match(allText(panel), /integrity not verified/);
     const observations = findByClass(container, "cc-telemetry__observation");
     assert.equal(observations[0].getAttribute("data-hash-verified"), "false");
     assert.match(allText(observations[0]), /SHA-256 check failed/);
@@ -345,6 +350,36 @@ test("eleven-stage synthetic rehearsal sequence exercises the complete native vi
     }
     assert.equal(findByClass(container, "cc-telemetry__camera").length, 1);
     assert.match(allText(findByClass(container, "cc-telemetry__camera")[0]), /NO FEED/);
+  } finally {
+    mounted.dispose();
+  }
+});
+
+test("current minimal legacy evidence mounted without an envelope stays unverified and has no images", async () => {
+  const legacy = {
+    schema: "clawcopter.inspection.v1",
+    runId: "santa-flyby-fixture-0001",
+    evidenceScope: "openshell-enforced-synthetic",
+    evidenceKind: "captured",
+    photographicRecognition: false,
+    kitchenDecision: "rejected",
+    openshell: { denied: true, errno: 13, hashUnchanged: true, fallback: false },
+    finding: { summary: "Synthetic observation integrity checked; no photo comparison." },
+    approvedRoute: "Christmas tree",
+    observationClass: "synthetic-fixture",
+  };
+  const { container, mounted } = mount({ inspection: legacy });
+  try {
+    await flush();
+    const panel = inspectionPanel(container);
+    assert.equal(panel.getAttribute("data-inspection-state"), "unverified");
+    assert.equal(panel.getAttribute("data-inspection-passed"), "false");
+    assert.equal(panel.getAttribute("data-host-verified"), "false");
+    assert.match(allText(panel), /HOST-SUPPLIED · NOT HOST VERIFIED/);
+    assert.match(allText(panel), /Legacy v1 record/);
+    assert.match(allText(panel), /KITCHEN DETOUR REJECTED/);
+    assert.match(allText(panel), /WRITE DENIED · EACCES \(13\)/);
+    assert.equal(findAll(panel, (node) => node.tagName === "IMG").length, 0);
   } finally {
     mounted.dispose();
   }

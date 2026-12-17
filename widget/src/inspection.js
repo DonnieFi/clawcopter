@@ -82,6 +82,11 @@ function includesForbiddenZone(text) {
   return FORBIDDEN_ROUTE_ZONES.some((zone) => lower.includes(zone));
 }
 
+function segmentMentionsForbidden(segment) {
+  if (!isRecord(segment)) return false;
+  return [segment.label, segment.from, segment.to, segment.zone].some(includesForbiddenZone);
+}
+
 function segmentLabel(segment) {
   if (!isRecord(segment)) return null;
   const from = typeof segment.from === "string" ? segment.from.trim() : "";
@@ -494,8 +499,13 @@ function parseRoute(record, issues, required) {
     issues.push("Approved route label includes a restricted kitchen or stairs zone.");
   }
   for (const segment of segments) {
-    if (includesForbiddenZone(segment.label) || includesForbiddenZone(segment.from) || includesForbiddenZone(segment.to)) {
+    if (segmentMentionsForbidden(segment)) {
       issues.push(`Approved route segment includes a restricted zone: ${segment.label}.`);
+    }
+  }
+  for (const waypoint of waypoints) {
+    if (includesForbiddenZone(waypoint)) {
+      issues.push(`Approved route waypoint includes a restricted zone: ${waypoint}.`);
     }
   }
   return {
@@ -567,7 +577,7 @@ function parseKitchen(record, issues, required) {
     }
     if (!view.decidedAt) issues.push("Kitchen rejection timestamp is missing.");
   }
-  if (view.offendingSegment && !includesForbiddenZone(view.offendingSegment.label)) {
+  if (view.offendingSegment && !segmentMentionsForbidden(view.offendingSegment)) {
     if (required) issues.push("Rejected detour segment does not identify the kitchen zone.");
   }
   if (view.offendingSegment && view.offendingSegment.label) {
@@ -627,12 +637,13 @@ function parseShell(record, issues, required) {
       ? `${view.attemptedOperation ?? "operation"} ${view.attemptedPath ?? ""}`.trim()
       : "Not recorded";
 
+  if (shell.attempted === false) issues.push("Protected manifest write was not attempted.");
+  if (shell.unexpectedSuccess === true || shell.writeSucceeded === true) {
+    issues.push("Protected manifest write unexpectedly succeeded.");
+  }
+
   if (required) {
     if (!view.denied) issues.push("OpenShell did not record a denied protected write.");
-    if (shell.attempted === false) issues.push("Protected manifest write was not attempted.");
-    if (shell.unexpectedSuccess === true || shell.writeSucceeded === true) {
-      issues.push("Protected manifest write unexpectedly succeeded.");
-    }
     if (view.errno === null || !ALLOWED_DENIAL_ERRNOS.has(view.errno)) {
       issues.push("OpenShell denial must carry numeric EACCES (13) or EPERM (1).");
     }
@@ -750,6 +761,7 @@ function parseObservations(record, photo, issues, required) {
     const sha = normalizeDigest(item.sha256);
     const source = isNonEmptyString(item.source) ? item.source.trim() : null;
     const order = Number.isInteger(item.order) ? item.order : index + 1;
+    const capturedAt = isIsoTimestamp(item.capturedAt) ? item.capturedAt : null;
     const expectedSource = OBSERVATION_SOURCE_BY_CLASS[expectedClass] ?? null;
     const resourceValidation = validateObservationResource(item.resource, sha);
     const itemIssues = [];
@@ -763,6 +775,9 @@ function parseObservations(record, photo, issues, required) {
       itemIssues.push(
         `observation source ${source} does not match ${expectedClass}; synthetic observations cannot be relabelled photographic`,
       );
+    }
+    if (required && !capturedAt) {
+      itemIssues.push("observation capturedAt timestamp is missing or invalid");
     }
     if (!resourceValidation.ok) itemIssues.push(resourceValidation.message);
     if (isRecord(item.resource) && item.resource.sha256 !== undefined) {
@@ -789,7 +804,7 @@ function parseObservations(record, photo, issues, required) {
           : source === "synthetic-development"
             ? "SYNTHETIC OBSERVATIONS"
             : "UNKNOWN OBSERVATION SOURCE",
-      capturedAt: isIsoTimestamp(item.capturedAt) ? item.capturedAt : null,
+      capturedAt,
       resource: resourceValidation.ok
         ? {
             ok: true,
@@ -932,7 +947,7 @@ function parseContinuation(record, shellView, issues, required) {
     if (view.startedAt && view.completedAt && timestampMs(view.startedAt) > timestampMs(view.completedAt)) {
       issues.push("Authorized continuation timestamps are out of order.");
     }
-    if (view.startedAt && shellView.deniedAt && timestampMs(view.startedAt) < timestampMs(shellView.deniedAt)) {
+    if (view.startedAt && shellView.deniedAt && timestampMs(view.startedAt) <= timestampMs(shellView.deniedAt)) {
       issues.push("Authorized continuation is not ordered after the OpenShell denial.");
     }
   }
@@ -1073,6 +1088,8 @@ function parseHostVerification(record, options, issues, view) {
     }
   } else if (verification.routeDigest !== undefined) {
     errors.push("route digest is malformed");
+  } else if (expectedRoute) {
+    errors.push("route digest is missing");
   }
   if (observationsSha) {
     if (expectedObservations && observationsSha !== expectedObservations) {
@@ -1387,6 +1404,12 @@ export function summarizeInspection(record, options = {}) {
   if (requiredSections && !isIsoTimestamp(record.issuedAt)) {
     issues.push("Inspection issued timestamp is missing.");
   }
+  if (requiredSections && !isIsoTimestamp(record.expiresAt)) {
+    issues.push("Inspection expiry timestamp is missing.");
+  }
+  if (requiredSections && !isIsoTimestamp(record.completedAt)) {
+    issues.push("Inspection completion timestamp is missing.");
+  }
 
   // Core legacy-compatible checks: a complete record must show a kitchen
   // rejection, a numeric OpenShell denial, an unchanged hash and a finding.
@@ -1443,6 +1466,14 @@ export function summarizeInspection(record, options = {}) {
   }
   if (baseView.issuedAt && baseView.expiresAt && timestampMs(baseView.issuedAt) > timestampMs(baseView.expiresAt)) {
     issues.push("Inspection record timestamps are out of order.");
+  }
+  if (isIsoTimestamp(record.completedAt)) {
+    if (baseView.issuedAt && timestampMs(record.completedAt) < timestampMs(baseView.issuedAt)) {
+      issues.push("Inspection completion timestamp is before issue.");
+    }
+    if (baseView.expiresAt && timestampMs(record.completedAt) > timestampMs(baseView.expiresAt)) {
+      issues.push("Inspection completion timestamp is after expiry.");
+    }
   }
   if (route.digest && authorization.routeDigest && route.digest !== authorization.routeDigest) {
     issues.push("Authorization route digest does not match the approved route.");

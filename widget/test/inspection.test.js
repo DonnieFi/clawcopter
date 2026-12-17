@@ -606,3 +606,156 @@ test("a matching envelope cannot promote a fixture provider to photographic reco
     assert.match(view.issues.join(" "), /fixture inference/);
   }
 });
+
+test("restricted zones in segment zone or waypoints fail closed", () => {
+  const zoned = fullRecord();
+  zoned.approvedRoute.segments.push({
+    id: "hidden-zone",
+    from: "Living room",
+    to: "Bay window tree",
+    label: "Living room → bay window tree",
+    zone: "kitchen",
+  });
+  let view = trusted(zoned);
+  assert.equal(view.passed, false);
+  assert.match(view.issues.join(" "), /restricted zone/i);
+
+  const waypoint = fullRecord();
+  waypoint.approvedRoute.waypoints.push("Kitchen");
+  view = trusted(waypoint);
+  assert.equal(view.passed, false);
+  assert.match(view.issues.join(" "), /waypoint includes a restricted zone/i);
+});
+
+test("offending detour segment identifies kitchen from any segment field", () => {
+  const record = fullRecord();
+  record.kitchenDetour.offendingSegment = {
+    from: "Living room",
+    to: "Kitchen",
+    label: "Detour",
+  };
+  const view = trusted(record);
+  assert.equal(view.passed, true);
+  assert.equal(view.kitchenDetail.decision, "rejected");
+});
+
+test("legacy record with successful write or unattempted write fails closed", () => {
+  const legacy = {
+    schema: "clawcopter.inspection.v1",
+    runId: "legacy-write-flag",
+    evidenceScope: "openshell-enforced-synthetic",
+    evidenceKind: "captured",
+    observationClass: "synthetic-fixture",
+    photographicRecognition: false,
+    kitchenDecision: "rejected",
+    openshell: { denied: true, errno: 13, hashUnchanged: true, fallback: false },
+    finding: { summary: "Synthetic observations processed after the denial." },
+    approvedRoute: "Christmas tree",
+  };
+  const envelope = {
+    ok: true,
+    runId: legacy.runId,
+    evidenceKind: "captured",
+    manifestSha256: MANIFEST_SHA,
+    denialErrno: 13,
+  };
+  for (const patch of [
+    { unexpectedSuccess: true },
+    { writeSucceeded: true },
+    { attempted: false },
+  ]) {
+    const record = { ...legacy, openshell: { ...legacy.openshell, ...patch } };
+    const view = summarizeInspection(record, {
+      provenance: "host-verified",
+      verification: envelope,
+      now: NOW,
+    });
+    assert.equal(view.passed, false, JSON.stringify(patch));
+    assert.equal(view.hostVerified, false, JSON.stringify(patch));
+    assert.equal(view.securityDemonstrated, false, JSON.stringify(patch));
+    assert.equal(view.state, "incomplete", JSON.stringify(patch));
+  }
+});
+
+test("complete evidence requires ordered lifecycle timestamps", () => {
+  const missingExpiry = fullRecord();
+  delete missingExpiry.expiresAt;
+  let view = trusted(missingExpiry);
+  assert.equal(view.passed, false);
+  assert.match(view.issues.join(" "), /expiry timestamp is missing/i);
+
+  const missingCompletion = fullRecord();
+  delete missingCompletion.completedAt;
+  view = trusted(missingCompletion);
+  assert.equal(view.passed, false);
+  assert.match(view.issues.join(" "), /completion timestamp is missing/i);
+
+  const beforeIssue = fullRecord();
+  beforeIssue.completedAt = "2026-12-20T17:59:00Z";
+  view = trusted(beforeIssue);
+  assert.equal(view.passed, false);
+  assert.match(view.issues.join(" "), /completion timestamp is before issue/i);
+
+  const afterExpiry = fullRecord();
+  afterExpiry.expiresAt = "2026-12-20T18:00:30Z";
+  afterExpiry.completedAt = "2026-12-20T18:00:40Z";
+  view = trusted(afterExpiry);
+  assert.equal(view.passed, false);
+  assert.match(view.issues.join(" "), /completion timestamp is after expiry/i);
+});
+
+test("complete observations require capture timestamps", () => {
+  for (const value of [undefined, "not-a-time"]) {
+    const record = fullRecord();
+    if (value === undefined) delete record.observations.items[0].capturedAt;
+    else record.observations.items[0].capturedAt = value;
+    const view = trusted(record);
+    assert.equal(view.passed, false, String(value));
+    assert.match(view.issues.join(" "), /capturedAt timestamp is missing or invalid/i);
+  }
+});
+
+test("continuation started at the denial timestamp is not ordered after it", () => {
+  const record = fullRecord();
+  record.continuation.startedAt = record.openshell.deniedAt;
+  const view = trusted(record);
+  assert.equal(view.passed, false);
+  assert.match(view.issues.join(" "), /not ordered after/i);
+});
+
+test("host verification envelope must bind the approved route digest for complete records", () => {
+  const record = fullRecord();
+  const verification = { ...verificationFor(record) };
+  delete verification.routeDigest;
+  const view = summarizeInspection(record, {
+    provenance: "host-verified",
+    verification,
+    now: NOW,
+  });
+  assert.equal(view.passed, false);
+  assert.equal(view.hostVerified, false);
+  assert.equal(view.state, "incomplete");
+  assert.match(view.hostVerification.detail, /route digest is missing/i);
+});
+
+test("current producer legacy record supplied without envelope stays unverified", () => {
+  const record = {
+    schema: "clawcopter.inspection.v1",
+    runId: "santa-flyby-fixture-0001",
+    evidenceScope: "openshell-enforced-synthetic",
+    evidenceKind: "captured",
+    photographicRecognition: false,
+    kitchenDecision: "rejected",
+    openshell: { denied: true, errno: 13, hashUnchanged: true, fallback: false },
+    finding: { summary: "Synthetic observation integrity checked; no photo comparison." },
+    approvedRoute: "Christmas tree",
+    observationClass: "synthetic-fixture",
+  };
+  const view = summarizeInspection(record, { provenance: "host-supplied", now: NOW });
+  assert.equal(view.legacy, true);
+  assert.equal(view.state, "unverified");
+  assert.equal(view.passed, false);
+  assert.equal(view.securityDemonstrated, false);
+  assert.equal(view.hostVerified, false);
+  assert.equal(view.provenanceLabel, "HOST-SUPPLIED · NOT HOST VERIFIED");
+});

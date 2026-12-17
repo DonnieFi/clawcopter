@@ -302,6 +302,8 @@
             "denied": { "type": "boolean" },
             "errno": { "type": ["integer", "null"] },
             "hashUnchanged": { "type": "boolean" },
+            "manifestSha256Before": { "$ref": "#/$defs/sha256" },
+            "manifestSha256After": { "$ref": "#/$defs/sha256" },
             "fallback": { "const": false }
           }
         },
@@ -316,6 +318,12 @@
         "approvedRoute": { "const": "Christmas tree" },
         "observationClass": {
           "enum": ["synthetic-fixture", "recorded-photo"]
+        }
+      },
+      "if": { "properties": { "evidenceKind": { "const": "captured" } } },
+      "then": {
+        "properties": {
+          "openshell": { "required": ["manifestSha256Before", "manifestSha256After"] }
         }
       }
     }

@@ -1002,7 +1002,7 @@ function observationMetaRow(doc, label, value) {
   return row;
 }
 
-function renderObservationItem(doc, item) {
+function renderObservationItem(doc, item, check) {
   const card = element(doc, "article", "cc-telemetry__observation");
   card.setAttribute("data-observation-id", item.id);
   card.setAttribute("data-role", item.role);
@@ -1058,7 +1058,7 @@ function renderObservationItem(doc, item) {
     hashStatus.setAttribute("data-verified", "false");
   } else if (item.resource?.ok) {
     hashStatus.textContent = "Checking image bytes against SHA-256…";
-    verifyObservationResourceHash(item)
+    check
       .then((result) => {
         hashStatus.textContent = result.verified
           ? "SHA-256 matches image bytes"
@@ -1076,7 +1076,7 @@ function renderObservationItem(doc, item) {
   return card;
 }
 
-function updateObservationsPanel(panel, view) {
+function updateObservationsPanel(panel, view, checks) {
   const observations = view.observations;
   panel.panel.setAttribute("data-class", observations.class);
   panel.panel.setAttribute("data-complete", observations.complete ? "true" : "false");
@@ -1090,7 +1090,7 @@ function updateObservationsPanel(panel, view) {
     return;
   }
   panel.grid.replaceChildren(
-    ...observations.items.map((item) => renderObservationItem(doc, item)),
+    ...observations.items.map((item, index) => renderObservationItem(doc, item, checks[index])),
   );
 }
 
@@ -1297,7 +1297,31 @@ function updateInspection(inspection, context) {
         : INSPECTION_PROVENANCE.HOST_SUPPLIED;
   }
   const view = summarizeInspection(record, { provenance, verification, now: Date.now() });
+  inspection.currentView = view;
+  const checks = view.observations.items.map((item) =>
+    item.valid && item.resource?.ok ? verifyObservationResourceHash(item) : null);
+  updateObservationsPanel(inspection.observations, view, checks);
+  if (!view.passed) {
+    renderInspectionDecision(inspection, view);
+    return;
+  }
 
+  const pending = summarizeInspection(record, { provenance: INSPECTION_PROVENANCE.HOST_SUPPLIED, now: Date.now() });
+  renderInspectionDecision(inspection, pending);
+  inspection.headline.textContent = "Checking observation hashes…";
+  Promise.all(checks).then((results) => {
+    if (inspection.currentView !== view) return;
+    if (results.length === 2 && results.every((result) => result?.verified === true)) {
+      renderInspectionDecision(inspection, view);
+    } else {
+      inspection.headline.textContent = "Observation integrity not verified — inspection did not pass.";
+    }
+  }).catch(() => {
+    if (inspection.currentView === view) inspection.headline.textContent = "Observation verification failed.";
+  });
+}
+
+function renderInspectionDecision(inspection, view) {
   inspection.panel.setAttribute("data-inspection-state", view.state);
   inspection.panel.setAttribute("data-inspection-passed", view.passed ? "true" : "false");
   inspection.panel.setAttribute("data-photographic", view.photographic ? "true" : "false");
@@ -1364,7 +1388,6 @@ function updateInspection(inspection, context) {
   inspection.continuationTitle.textContent = view.continuation.label;
   inspection.continuationDetail.textContent = view.continuation.detail;
 
-  updateObservationsPanel(inspection.observations, view);
   updateFindingCard(inspection.finding, view);
 
   inspection.verification.setAttribute("data-status", view.hostVerification.status);

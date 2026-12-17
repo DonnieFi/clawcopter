@@ -105,6 +105,31 @@ python3 tools/benchmark.py --split heldout \
   --json-out benchmark-results.json --markdown-out BENCHMARK.md
 ```
 
+## Offline blind rehearsal comparison
+
+`tools/offline_blind_compare.py` compares an ordered pair of numbered PNGs
+without a model, truth file, manifest, filename convention or capture metadata.
+It reads only the two `--before` and `--after` paths, computes the deterministic
+per-pixel RGB difference, filters components below a configurable minimum area
+and emits JSON with the localized region boxes (or `unchanged`). It deliberately
+labels the result `evidenceScope: rehearsal-pixel-comparison`,
+`verifiedProof: false` and `aiUsed: false`: pixel localization is not verified
+proof, object recognition or evidence of who captured the images.
+
+```sh
+python3 -B vision/tools/offline_blind_compare.py \
+  --before pair/01.png --after pair/02.png \
+  --annotated-out /tmp/blind-annotated.png
+
+python3 -B -m unittest discover -s vision/tests -p 'test_*.py' -v
+```
+
+The tests cover identical and single-pixel-negative pairs, injected positive
+changes at exact coordinates, multiple separated regions, dimension mismatch
+fail-closed behavior and the evidence labels. Rehearsal artifacts belong under
+the ignored `private/photos/rehearsal/` path and stay separate from the
+verified proof.
+
 ## Held-out result
 
 See [BENCHMARK.md](BENCHMARK.md) for the counts, errors and abstentions (and
