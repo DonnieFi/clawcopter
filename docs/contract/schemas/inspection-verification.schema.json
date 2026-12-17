@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clawcopter.example/contract/v1/schemas/inspection-verification.schema.json",
+  "title": "ClawCopter inspection verification envelope v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "ok",
+    "runId",
+    "evidenceKind",
+    "executionMode",
+    "simulated",
+    "inspector",
+    "dedicatedOpenClaw",
+    "photographicRecognition",
+    "manifestSha256",
+    "routeDigest",
+    "observationsSha256",
+    "finding",
+    "denialErrno",
+    "verifier",
+    "verifiedAt"
+  ],
+  "properties": {
+    "schema": { "const": "clawcopter.inspection-verification.v1" },
+    "ok": { "type": "boolean" },
+    "runId": { "type": "string", "minLength": 1 },
+    "evidenceKind": { "enum": ["fixture", "captured"] },
+    "executionMode": {
+      "enum": [
+        "offline-synthetic",
+        "openshell-captured",
+        "recorded-photograph",
+        "imported-replay"
+      ]
+    },
+    "simulated": { "type": "boolean" },
+    "inspector": { "type": "string", "minLength": 1 },
+    "dedicatedOpenClaw": { "type": "boolean" },
+    "photographicRecognition": { "type": "boolean" },
+    "manifestSha256": {
+      "oneOf": [
+        { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        { "type": "null" }
+      ]
+    },
+    "routeDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "observationsSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "finding": { "$ref": "#/$defs/finding" },
+    "denialErrno": {
+      "oneOf": [
+        { "type": "integer", "enum": [1, 13] },
+        { "type": "null" }
+      ]
+    },
+    "verifier": { "type": "string", "minLength": 1 },
+    "verifiedAt": { "type": "string", "format": "date-time" }
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "summary", "inferenceProvider", "observationClass"],
+      "properties": {
+        "status": {
+          "enum": ["finding", "no-change", "abstention", "uncertain"]
+        },
+        "summary": { "type": "string", "minLength": 1 },
+        "inferenceProvider": { "type": "string", "minLength": 1 },
+        "observationClass": {
+          "enum": [
+            "synthetic-development",
+            "synthetic-fixture",
+            "recorded-photo"
+          ]
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "evidenceKind": { "const": "fixture" } },
+        "required": ["evidenceKind"]
+      },
+      "then": {
+        "properties": {
+          "simulated": { "const": true },
+          "executionMode": { "const": "offline-synthetic" },
+          "photographicRecognition": { "const": false },
+          "dedicatedOpenClaw": { "const": false }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "simulated": { "const": true } },
+        "required": ["simulated"]
+      },
+      "then": {
+        "properties": {
+          "evidenceKind": { "const": "fixture" },
+          "executionMode": { "const": "offline-synthetic" },
+          "photographicRecognition": { "const": false },
+          "dedicatedOpenClaw": { "const": false }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "photographicRecognition": { "const": true } },
+        "required": ["photographicRecognition"]
+      },
+      "then": {
+        "properties": {
+          "simulated": { "const": false },
+          "finding": {
+            "properties": { "observationClass": { "const": "recorded-photo" } }
+          }
+        }
+      }
+    }
+  ]
+}

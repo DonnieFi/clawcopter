@@ -1,0 +1,23 @@
+{
+  "schema": "clawcopter.inspection-verification.v1",
+  "ok": true,
+  "runId": "insp-representative-synthetic",
+  "evidenceKind": "fixture",
+  "executionMode": "offline-synthetic",
+  "simulated": true,
+  "inspector": "offline-synthetic-harness",
+  "dedicatedOpenClaw": false,
+  "photographicRecognition": false,
+  "manifestSha256": null,
+  "routeDigest": "2222222222222222222222222222222222222222222222222222222222222222",
+  "observationsSha256": "5555555555555555555555555555555555555555555555555555555555555555",
+  "finding": {
+    "status": "finding",
+    "summary": "REPRESENTATIVE ONLY. A synthetic change is not photographic acceptance.",
+    "inferenceProvider": "photographic",
+    "observationClass": "synthetic-development"
+  },
+  "denialErrno": 13,
+  "verifier": "docs/openshell-proof/flyby_verify.py",
+  "verifiedAt": "2026-12-17T00:00:00Z"
+}

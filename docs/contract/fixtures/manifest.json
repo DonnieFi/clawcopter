@@ -118,5 +118,23 @@
       "schema": "inspection-evidence.schema.json",
       "reason": "imported replay cannot claim trusted execution"
     }
+  ],
+  "verificationPayloads": [
+    {
+      "path": "inspection/verification-representative-simulated.json",
+      "schema": "inspection-verification.schema.json"
+    }
+  ],
+  "invalidVerificationPayloads": [
+    {
+      "path": "inspection/invalid-verification-fixture-not-simulated.json",
+      "schema": "inspection-verification.schema.json",
+      "reason": "a fixture envelope must be marked simulated"
+    },
+    {
+      "path": "inspection/invalid-verification-simulated-photo.json",
+      "schema": "inspection-verification.schema.json",
+      "reason": "simulated evidence cannot claim photographic recognition"
+    }
   ]
 }

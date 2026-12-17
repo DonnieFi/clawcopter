@@ -94,6 +94,10 @@ def expect_listed_files(manifest: dict) -> None:
         listed.add(FIXTURES / entry["path"])
     for entry in manifest.get("invalidInspectionPayloads", []):
         listed.add(FIXTURES / entry["path"])
+    for entry in manifest.get("verificationPayloads", []):
+        listed.add(FIXTURES / entry["path"])
+    for entry in manifest.get("invalidVerificationPayloads", []):
+        listed.add(FIXTURES / entry["path"])
     listed.add(FIXTURES / manifest["freshnessVectors"])
     listed.add(FIXTURES / manifest["invocationVectors"])
 
@@ -303,6 +307,28 @@ def validate_inspection(manifest: dict) -> tuple[int, int]:
     return len(valid), len(invalid)
 
 
+def validate_verification(manifest: dict) -> tuple[int, int]:
+    valid = manifest.get("verificationPayloads", [])
+    invalid = manifest.get("invalidVerificationPayloads", [])
+    for entry in valid:
+        path = FIXTURES / entry["path"]
+        document = load_json(path)
+        errors = validation_errors(document, entry["schema"])
+        if errors:
+            fail(f"{entry['path']} should be valid: {format_errors(errors)}")
+        if document.get("evidenceKind") == "fixture" and document.get("simulated") is not True:
+            fail(f"{entry['path']} fixture envelope must be simulated")
+        if document.get("photographicRecognition") is True and document.get("simulated") is True:
+            fail(f"{entry['path']} simulated envelope cannot claim photographic recognition")
+    for entry in invalid:
+        path = FIXTURES / entry["path"]
+        document = load_json(path)
+        errors = validation_errors(document, entry["schema"])
+        if not errors:
+            fail(f"{entry['path']} should be rejected ({entry['reason']})")
+    return len(valid), len(invalid)
+
+
 def main() -> int:
     manifest = load_json(MANIFEST)
     if manifest.get("schema") != "clawcopter.contract-fixtures.v1":
@@ -315,12 +341,15 @@ def main() -> int:
     freshness = validate_freshness(manifest)
     invocation = validate_invocation(manifest)
     inspection_valid, inspection_invalid = validate_inspection(manifest)
+    verification_valid, verification_invalid = validate_verification(manifest)
 
     print(
         f"OK: {payloads} valid payloads, {invalid} rejected invalid payloads, "
         f"{rpc} RPC envelopes, {freshness} freshness cases, "
         f"{invocation} invocation cases, {inspection_valid} inspection payloads, "
-        f"{inspection_invalid} rejected inspection payloads"
+        f"{inspection_invalid} rejected inspection payloads, "
+        f"{verification_valid} verification envelopes, "
+        f"{verification_invalid} rejected verification envelopes"
     )
     return 0
 
