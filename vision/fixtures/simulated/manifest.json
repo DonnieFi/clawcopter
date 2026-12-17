@@ -1,0 +1,99 @@
+{
+  "schema": "clawcopter.simulated-scenes.v1",
+  "synthetic": true,
+  "photographicAcceptance": false,
+  "label": "SYNTHETIC SIMULATED HOUSEHOLD SCENES - NOT PHOTOGRAPHS",
+  "watermark": "SYNTHETIC SIMULATED SCENE - NOT A PHOTOGRAPH",
+  "metadataDescription": "SYNTHETIC SIMULATED IMAGE - NOT A PHOTOGRAPH",
+  "generator": "vision/tools/generate_simulated_scenes.py",
+  "dimensions": {
+    "width": 360,
+    "height": 270
+  },
+  "pairs": [
+    {
+      "id": "pair-01",
+      "label": "changed-arrangement",
+      "description": "Gift boxes are rearranged and a front-right box is added.",
+      "observationClass": "synthetic-development",
+      "observations": [
+        {
+          "role": "before",
+          "path": "pair-01/first.png",
+          "sha256": "5f3aa82a36475e323334a76197ab29e78d20458382b137c31ce42fcf88fd4952",
+          "width": 360,
+          "height": 270,
+          "synthetic": true,
+          "watermark": "SYNTHETIC SIMULATED SCENE - NOT A PHOTOGRAPH"
+        },
+        {
+          "role": "after",
+          "path": "pair-01/second.png",
+          "sha256": "4281ab531c3d3ba8f9db75a8d6cd566c9829251cac2c581f487b316828089f18",
+          "width": 360,
+          "height": 270,
+          "synthetic": true,
+          "watermark": "SYNTHETIC SIMULATED SCENE - NOT A PHOTOGRAPH"
+        }
+      ]
+    },
+    {
+      "id": "pair-02",
+      "label": "unchanged-arrangement",
+      "description": "The same tree and gift arrangement in both observations.",
+      "observationClass": "synthetic-development",
+      "observations": [
+        {
+          "role": "before",
+          "path": "pair-02/first.png",
+          "sha256": "5f3aa82a36475e323334a76197ab29e78d20458382b137c31ce42fcf88fd4952",
+          "width": 360,
+          "height": 270,
+          "synthetic": true,
+          "watermark": "SYNTHETIC SIMULATED SCENE - NOT A PHOTOGRAPH"
+        },
+        {
+          "role": "after",
+          "path": "pair-02/second.png",
+          "sha256": "5f3aa82a36475e323334a76197ab29e78d20458382b137c31ce42fcf88fd4952",
+          "width": 360,
+          "height": 270,
+          "synthetic": true,
+          "watermark": "SYNTHETIC SIMULATED SCENE - NOT A PHOTOGRAPH"
+        }
+      ]
+    },
+    {
+      "id": "pair-03",
+      "label": "unusable-view",
+      "description": "The later view is heavily darkened, blurred and occluded.",
+      "observationClass": "synthetic-development",
+      "observations": [
+        {
+          "role": "before",
+          "path": "pair-03/first.png",
+          "sha256": "5f3aa82a36475e323334a76197ab29e78d20458382b137c31ce42fcf88fd4952",
+          "width": 360,
+          "height": 270,
+          "synthetic": true,
+          "watermark": "SYNTHETIC SIMULATED SCENE - NOT A PHOTOGRAPH"
+        },
+        {
+          "role": "after",
+          "path": "pair-03/second.png",
+          "sha256": "442382619ab9e23f44da91fae0127179cb324b33e21c4d62c4c09275d791b9d7",
+          "width": 360,
+          "height": 270,
+          "synthetic": true,
+          "watermark": "SYNTHETIC SIMULATED SCENE - NOT A PHOTOGRAPH"
+        }
+      ]
+    }
+  ],
+  "notes": [
+    "Generated with PIL from shapes and colours; no camera capture was used.",
+    "Scenario labels and hashes live only in this sidecar manifest and are never sent to the vision provider.",
+    "Filenames and image metadata are neutral; every image carries a visible synthetic watermark.",
+    "These files are prototype inputs only and are not photographic acceptance evidence."
+  ]
+}

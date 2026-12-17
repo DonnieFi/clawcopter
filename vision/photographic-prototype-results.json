@@ -1,0 +1,213 @@
+{
+  "schema": "clawcopter.photographic-prototype-results.v1",
+  "label": "PROTOTYPE ONLY - SYNTHETIC SIMULATED IMAGES - NOT PHOTOGRAPHIC ACCEPTANCE",
+  "prototype": true,
+  "synthetic": true,
+  "photographicRecognition": false,
+  "photographicAcceptance": false,
+  "acceptanceClaim": "none",
+  "generatedAt": "2026-12-17T22:54:43Z",
+  "provider": "photographic",
+  "adapter": "vision/compare_provider.py",
+  "endpoint": "http://127.0.0.1:11434",
+  "model": "qwen3.5:9b",
+  "version": {
+    "ollamaVersion": "0.40.13",
+    "modelVersion": {
+      "name": "qwen3.5:9b",
+      "digest": "6488c96fa5faab64bb65cbd30d4289e20e6130ef535a93ef9a49f42eda893ea7",
+      "modifiedAt": "2026-09-07T19:14:05.919098242-03:00",
+      "size": 6594474711,
+      "format": "gguf",
+      "family": "qwen35",
+      "parameterSize": "9.7B",
+      "quantizationLevel": "Q4_K_M",
+      "capabilities": [
+        "completion",
+        "vision",
+        "tools",
+        "thinking"
+      ]
+    }
+  },
+  "prompt": {
+    "text": "You are comparing two ordered images of the same indoor scene. The first image is the earlier observation. The second image is the later observation. Compare only what is visibly arranged in the scene. Return exactly one JSON object with exactly two fields:\n{\"verdict\": \"changed\" | \"unchanged\" | \"insufficient_evidence\", \"summary\": \"<one short sentence>\"}\nDecide in this order: first, if either image is too dark, blurred, obscured or otherwise unusable for comparison, the verdict is \"insufficient_evidence\"; otherwise, if a visible arrangement difference exists between the two images, the verdict is \"changed\"; otherwise the verdict is \"unchanged\". In summary, describe only visible layout differences or why the view is unusable. Do not speculate about contents, ownership or value. Do not include any other fields or text.",
+    "sha256": "a71c10a529989dee764dd7efeea7b6f5ce52695445aa372173ebe75847d8d224",
+    "answerHints": false,
+    "containsExpectedVerdict": false,
+    "interpolatesFilenames": false,
+    "orderedImages": [
+      "before (first)",
+      "after (second)"
+    ]
+  },
+  "fixtures": {
+    "manifest": "manifest.json",
+    "synthetic": true,
+    "watermark": "SYNTHETIC SIMULATED SCENE - NOT A PHOTOGRAPH",
+    "label": "SYNTHETIC SIMULATED HOUSEHOLD SCENES - NOT PHOTOGRAPHS"
+  },
+  "runs": [
+    {
+      "pairId": "pair-01",
+      "synthetic": true,
+      "observationClass": "synthetic-development",
+      "inputs": {
+        "before": {
+          "role": "before",
+          "path": "pair-01/first.png",
+          "sha256": "5f3aa82a36475e323334a76197ab29e78d20458382b137c31ce42fcf88fd4952",
+          "manifestHashMatched": true
+        },
+        "after": {
+          "role": "after",
+          "path": "pair-01/second.png",
+          "sha256": "4281ab531c3d3ba8f9db75a8d6cd566c9829251cac2c581f487b316828089f18",
+          "manifestHashMatched": true
+        }
+      },
+      "modelOutput": {
+        "verdict": "changed",
+        "summary": "The arrangement of gifts under the tree has changed between the two images.",
+        "abstained": false,
+        "ok": true,
+        "provider": "photographic",
+        "photographic": false,
+        "observationClass": "synthetic-development",
+        "syntheticInput": true
+      },
+      "timings": {
+        "wallElapsedMs": 1060.91,
+        "model": "qwen3.5:9b",
+        "modelReported": "qwen3.5:9b",
+        "elapsedMs": 1060.11,
+        "totalDurationMs": 1059.57,
+        "loadDurationMs": 2.64,
+        "promptEvalDurationMs": 386.58,
+        "evalDurationMs": 542.01,
+        "promptEvalCount": 366,
+        "evalCount": 27,
+        "doneReason": "stop",
+        "promptSha256": "a71c10a529989dee764dd7efeea7b6f5ce52695445aa372173ebe75847d8d224"
+      },
+      "prototypeCheck": {
+        "label": "changed-arrangement",
+        "expectedFromLabel": "changed",
+        "matchesPrototypeLabel": true,
+        "note": "Prototype label comparison only; not photographic acceptance, scoring or a blind evaluation."
+      }
+    },
+    {
+      "pairId": "pair-02",
+      "synthetic": true,
+      "observationClass": "synthetic-development",
+      "inputs": {
+        "before": {
+          "role": "before",
+          "path": "pair-02/first.png",
+          "sha256": "5f3aa82a36475e323334a76197ab29e78d20458382b137c31ce42fcf88fd4952",
+          "manifestHashMatched": true
+        },
+        "after": {
+          "role": "after",
+          "path": "pair-02/second.png",
+          "sha256": "5f3aa82a36475e323334a76197ab29e78d20458382b137c31ce42fcf88fd4952",
+          "manifestHashMatched": true
+        }
+      },
+      "modelOutput": {
+        "verdict": "unchanged",
+        "summary": "The two images are identical with no visible differences in the scene.",
+        "abstained": false,
+        "ok": true,
+        "provider": "photographic",
+        "photographic": false,
+        "observationClass": "synthetic-development",
+        "syntheticInput": true
+      },
+      "timings": {
+        "wallElapsedMs": 1033.78,
+        "model": "qwen3.5:9b",
+        "modelReported": "qwen3.5:9b",
+        "elapsedMs": 1032.8,
+        "totalDurationMs": 1032.3,
+        "loadDurationMs": 3.8,
+        "promptEvalDurationMs": 385.52,
+        "evalDurationMs": 536.07,
+        "promptEvalCount": 366,
+        "evalCount": 27,
+        "doneReason": "stop",
+        "promptSha256": "a71c10a529989dee764dd7efeea7b6f5ce52695445aa372173ebe75847d8d224"
+      },
+      "prototypeCheck": {
+        "label": "unchanged-arrangement",
+        "expectedFromLabel": "unchanged",
+        "matchesPrototypeLabel": true,
+        "note": "Prototype label comparison only; not photographic acceptance, scoring or a blind evaluation."
+      }
+    },
+    {
+      "pairId": "pair-03",
+      "synthetic": true,
+      "observationClass": "synthetic-development",
+      "inputs": {
+        "before": {
+          "role": "before",
+          "path": "pair-03/first.png",
+          "sha256": "5f3aa82a36475e323334a76197ab29e78d20458382b137c31ce42fcf88fd4952",
+          "manifestHashMatched": true
+        },
+        "after": {
+          "role": "after",
+          "path": "pair-03/second.png",
+          "sha256": "442382619ab9e23f44da91fae0127179cb324b33e21c4d62c4c09275d791b9d7",
+          "manifestHashMatched": true
+        }
+      },
+      "modelOutput": {
+        "verdict": "insufficient_evidence",
+        "summary": "The second image is too dark to compare with the first.",
+        "abstained": true,
+        "ok": true,
+        "provider": "photographic",
+        "photographic": false,
+        "observationClass": "synthetic-development",
+        "syntheticInput": true
+      },
+      "timings": {
+        "wallElapsedMs": 1052.04,
+        "model": "qwen3.5:9b",
+        "modelReported": "qwen3.5:9b",
+        "elapsedMs": 1051.25,
+        "totalDurationMs": 1050.52,
+        "loadDurationMs": 2.42,
+        "promptEvalDurationMs": 385.21,
+        "evalDurationMs": 552.68,
+        "promptEvalCount": 366,
+        "evalCount": 28,
+        "doneReason": "stop",
+        "promptSha256": "a71c10a529989dee764dd7efeea7b6f5ce52695445aa372173ebe75847d8d224"
+      },
+      "prototypeCheck": {
+        "label": "unusable-view",
+        "expectedFromLabel": "insufficient_evidence",
+        "matchesPrototypeLabel": true,
+        "note": "Prototype label comparison only; not photographic acceptance, scoring or a blind evaluation."
+      }
+    }
+  ],
+  "prototypeLabelMatches": 3,
+  "pairCount": 3,
+  "notes": [
+    "All inputs are generated PIL drawings carrying a visible synthetic watermark and a sidecar manifest.",
+    "The provider called only the explicitly configured loopback HTTP endpoint with ordered raw image bytes.",
+    "The prompt contains no expected verdict, answer key, scenario label, filename or fixture metadata.",
+    "Outputs were captured before comparing them to the prototype labels; this is not a blind test or photographic acceptance."
+  ],
+  "limitations": [
+    "Prototype harness on three synthetic pairs only; not a benchmark.",
+    "No real photographs, sealed inputs, cloud services or paid providers were used.",
+    "The model can be inconsistent; a label match here proves only that the local inference path executed and returned bounded structured output.",
+    "Synthetic observations keep photographic:false and synthetic-development; this is never photographic acceptance."
+  ]
+}
