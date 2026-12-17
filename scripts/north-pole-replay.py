@@ -1,0 +1,1718 @@
+#!/usr/bin/env python3
+"""Offline replay for the North Pole synthetic inspection prototype.
+
+This helper runs the local producer, verifies the saved simulated bundle, and
+proves that small mutations of a temporary copy are rejected. It never claims
+live enforcement, photographic acceptance, or authentic host verification.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import binascii
+import contextlib
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+
+SIMULATION_LABEL = "SIMULATION VERIFIED · NOT LIVE ENFORCEMENT"
+ENFORCEMENT_LABEL = "SIMULATED ENFORCEMENT · NOT OPENSHELL"
+DENIAL_LABEL = "SIMULATED EACCES (13) · NOT OPENSHELL"
+DEFAULT_PROVIDER_ENDPOINT = "http://127.0.0.1:11434"
+DEFAULT_PROVIDER_MODEL = "qwen3.5:9b"
+EXPECTED_VERIFIER = "docs/openshell-proof/flyby_verify.py"
+EXPECTED_INSPECTOR = "offline-synthetic-harness"
+EXPECTED_ENFORCER = "offline-simulation"
+EXPECTED_INTEGRITY = "simulated-unchanged"
+
+SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+ID_RE = re.compile(r"^insp-[a-z0-9-]{8,80}$")
+MAX_JSON_BYTES = 32 * 1024 * 1024
+MAX_IMAGE_BYTES = 16 * 1024 * 1024
+FINDING_STATUSES = {"finding", "no-change", "abstention", "uncertain"}
+COMPARISON_VERDICTS = {
+    "changed",
+    "unchanged",
+    "insufficient_evidence",
+    "invalid_observation",
+}
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".ppm"}
+WIDGET_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"}
+PRODUCER_RELATIVE = Path("docs/openshell-proof/run-flyby.sh")
+FIXTURE_RELATIVE = Path("vision/fixtures/simulated-household")
+CORE_FILES = {
+    "inspection-evidence.json",
+    "inspection-widget.json",
+    "inspection-verification.json",
+}
+
+
+class ReplayError(Exception):
+    """The replay workflow could not complete."""
+
+
+class ReplayVerificationError(ReplayError):
+    """A saved or generated bundle failed closed verification."""
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ReplayVerificationError(message)
+
+
+def _is_nonempty_string(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _require_sha(value: object, where: str) -> str:
+    _require(
+        isinstance(value, str) and SHA_RE.fullmatch(value) is not None,
+        f"{where} is missing or not a lowercase SHA-256",
+    )
+    return value
+
+
+def _require_bool(value: object, expected: bool, where: str) -> None:
+    _require(
+        isinstance(value, bool) and value is expected,
+        f"{where} must be {str(expected).lower()}",
+    )
+
+
+def _require_int(value: object, where: str) -> int:
+    _require(type(value) is int, f"{where} must be an integer")
+    return value
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                size += len(chunk)
+                if size > MAX_IMAGE_BYTES:
+                    raise ReplayVerificationError(
+                        f"evidence file is too large: {path.name}"
+                    )
+                digest.update(chunk)
+    except OSError as exc:
+        raise ReplayVerificationError(
+            f"missing or unreadable evidence file: {path.name}"
+        ) from exc
+    if size == 0:
+        raise ReplayVerificationError(f"empty evidence file: {path.name}")
+    return digest.hexdigest()
+
+
+def _resolve_inside(root: Path, path: Path, label: str) -> Path:
+    root = root.resolve()
+    try:
+        resolved = path.resolve()
+    except OSError as exc:
+        raise ReplayVerificationError(f"cannot resolve {label}: {exc}") from exc
+    if not resolved.is_relative_to(root):
+        raise ReplayVerificationError(f"{label} escapes the bundle directory")
+    return resolved
+
+
+def _load_json(path: Path, label: str, *, root: Path | None = None) -> object:
+    if root is not None:
+        resolved = _resolve_inside(root, path, label)
+    else:
+        resolved = path.resolve()
+    if not resolved.is_file():
+        raise ReplayVerificationError(f"missing evidence file: {label}")
+    try:
+        size = resolved.stat().st_size
+    except OSError as exc:
+        raise ReplayVerificationError(f"cannot read {label}: {exc}") from exc
+    if size == 0:
+        raise ReplayVerificationError(f"empty evidence file: {label}")
+    if size > MAX_JSON_BYTES:
+        raise ReplayVerificationError(f"{label} is larger than the JSON limit")
+    try:
+        text = resolved.read_text(encoding="utf-8")
+        document = json.loads(text)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ReplayVerificationError(f"invalid JSON in {label}: {exc}") from exc
+    if not isinstance(document, dict):
+        raise ReplayVerificationError(f"{label} must contain a JSON object")
+    return document
+
+
+def _dump_json(path: Path, document: dict) -> None:
+    path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+
+
+def ordered_observation_digest(
+    inspection_id: str,
+    observation_class: str,
+    observations: list[dict],
+) -> str:
+    """Compute the contract's canonical ordered-observation SHA-256."""
+    if (
+        not _is_nonempty_string(inspection_id)
+        or not _is_nonempty_string(observation_class)
+        or not isinstance(observations, list)
+        or len(observations) != 2
+    ):
+        raise ReplayVerificationError("cannot compute ordered observation digest")
+    roles = [
+        item.get("role") if isinstance(item, dict) else None
+        for item in observations
+    ]
+    if roles != ["before", "after"]:
+        raise ReplayVerificationError(
+            "observations must be ordered before then after"
+        )
+    lines = [
+        "clawcopter.ordered-observations.v1",
+        inspection_id,
+        observation_class,
+    ]
+    for item in observations:
+        item_id = item.get("id")
+        item_sha = item.get("sha256")
+        _require(
+            _is_nonempty_string(item_id),
+            "observation id is missing",
+        )
+        _require_sha(item_sha, "observation sha256")
+        lines.extend([item["role"], item_id, item_sha])
+    payload = "\n".join(lines) + "\n"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _validate_png(path: Path, label: str) -> None:
+    try:
+        with path.open("rb") as handle:
+            header = handle.read(len(PNG_SIGNATURE))
+    except OSError as exc:
+        raise ReplayError(f"cannot read {label}: {exc}") from exc
+    if header != PNG_SIGNATURE:
+        raise ReplayError(f"{label} is not a PNG image: {path}")
+
+
+def discover_synthetic_images(root: Path) -> tuple[Path, Path]:
+    """Find the generated synthetic before/after pair; never use dev photos."""
+    raw_fixture_dir = root / FIXTURE_RELATIVE
+    for component in (root / "vision", root / "vision" / "fixtures", raw_fixture_dir):
+        if component.is_symlink():
+            raise ReplayError(
+                f"synthetic fixture path must not use symlinks: {component}"
+            )
+    fixture_dir = raw_fixture_dir.resolve()
+    if not fixture_dir.is_dir():
+        raise ReplayError(
+            "generated synthetic household fixtures are missing: "
+            f"{root / FIXTURE_RELATIVE} (expected before/after PNGs from the "
+            "vision fixture generator; development and sealed photos are never used)"
+        )
+    if not fixture_dir.is_relative_to((root / "vision" / "fixtures").resolve()):
+        raise ReplayError(
+            f"synthetic fixture directory escaped vision/fixtures: {fixture_dir}"
+        )
+
+    preferred = (
+        ("before.png", "after.png"),
+        ("simulated-before.png", "simulated-after.png"),
+        ("simulated_before.png", "simulated_after.png"),
+        ("household-before.png", "household-after.png"),
+    )
+    selected: tuple[Path, Path] | None = None
+    for before_name, after_name in preferred:
+        before = fixture_dir / before_name
+        after = fixture_dir / after_name
+        if before.is_file() and after.is_file():
+            selected = (before, after)
+            break
+    if selected is None:
+        pngs = sorted(
+            path
+            for path in fixture_dir.iterdir()
+            if path.is_file() and path.suffix.lower() == ".png"
+        )
+        before_matches = [path for path in pngs if "before" in path.name.lower()]
+        after_matches = [path for path in pngs if "after" in path.name.lower()]
+        if len(before_matches) == 1 and len(after_matches) == 1:
+            selected = (before_matches[0], after_matches[0])
+    if selected is None:
+        raise ReplayError(
+            f"could not identify one unambiguous synthetic before/after PNG pair in {fixture_dir}"
+        )
+
+    resolved = []
+    for path in selected:
+        if path.is_symlink():
+            raise ReplayError(f"synthetic observation image must not be a symlink: {path}")
+        checked = _resolve_inside(fixture_dir, path, "synthetic observation image")
+        if not checked.is_file():
+            raise ReplayError(f"synthetic image is missing: {path}")
+        try:
+            size = checked.stat().st_size
+        except OSError as exc:
+            raise ReplayError(f"cannot inspect synthetic image {path}: {exc}") from exc
+        if size == 0 or size > MAX_IMAGE_BYTES:
+            raise ReplayError(f"synthetic image has an invalid size: {path}")
+        _validate_png(checked, "synthetic observation image")
+        resolved.append(checked)
+    return resolved[0], resolved[1]
+
+
+def resolve_provider_config(env: dict[str, str]) -> dict:
+    endpoint_key = "CLAWCOPTER_PHOTOGRAPHIC_ENDPOINT"
+    model_key = "CLAWCOPTER_PHOTOGRAPHIC_MODEL"
+    endpoint = env.get(endpoint_key, DEFAULT_PROVIDER_ENDPOINT)
+    model = env.get(model_key, DEFAULT_PROVIDER_MODEL)
+    if not _is_nonempty_string(endpoint):
+        raise ReplayError(f"{endpoint_key} must not be empty")
+    if not _is_nonempty_string(model):
+        raise ReplayError(f"{model_key} must not be empty")
+    endpoint = endpoint.strip()
+    model = model.strip()
+    if len(model) > 256 or any(ord(char) < 32 or char.isspace() for char in model):
+        raise ReplayError(f"{model_key} is malformed")
+
+    parts = urlsplit(endpoint)
+    if parts.scheme != "http":
+        raise ReplayError(
+            "photographic provider endpoint must be a local loopback http URL; "
+            "paid, cloud and remote services are refused"
+        )
+    if parts.username is not None or parts.password is not None:
+        raise ReplayError("photographic provider endpoint must not contain credentials")
+    if parts.query or parts.fragment:
+        raise ReplayError("photographic provider endpoint must not contain query or fragment")
+    host = parts.hostname
+    if not host or host.lower() not in {"127.0.0.1", "localhost", "::1"}:
+        raise ReplayError(
+            "photographic provider endpoint must be loopback "
+            "(127.0.0.1, localhost or ::1); paid, cloud and remote services are refused"
+        )
+    try:
+        port = parts.port or 80
+    except ValueError as exc:
+        raise ReplayError("photographic provider endpoint has an invalid port") from exc
+    return {
+        "endpoint": endpoint.rstrip("/") or endpoint,
+        "host": host,
+        "port": port,
+        "model": model,
+    }
+
+
+def check_provider_reachable(config: dict, timeout: float = 2.0) -> None:
+    """Preflight only the local listening endpoint; no inference is sent here."""
+    try:
+        with socket.create_connection((config["host"], config["port"]), timeout=timeout):
+            return
+    except OSError as exc:
+        raise ReplayError(
+            "local photographic provider is unavailable at "
+            f"{config['endpoint']}: {exc}"
+        ) from exc
+
+
+def _env_path(env: dict[str, str], key: str, root: Path) -> Path | None:
+    value = env.get(key)
+    if not value:
+        return None
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        path = root / path
+    return path
+
+
+def ensure_mission_tools(root: Path, env: dict[str, str]) -> dict:
+    """Build the two Rust mission binaries when either is missing."""
+    root = root.resolve()
+    cargo_target = env.get("CARGO_TARGET_DIR")
+    if cargo_target:
+        target = Path(cargo_target).expanduser()
+        if not target.is_absolute():
+            target = root / target
+    else:
+        target = root / "mission" / "target"
+
+    check_override = _env_path(env, "MISSION_CHECK_BIN", root)
+    authorize_override = _env_path(env, "MISSION_AUTHORIZE_BIN", root)
+    check_bin = check_override or (target / "debug" / "mission-check")
+    authorize_bin = authorize_override or (target / "debug" / "mission-authorize")
+
+    def usable(path: Path) -> bool:
+        return path.is_file() and os.access(path, os.X_OK)
+
+    if check_override is not None and not usable(check_override):
+        raise ReplayError(
+            f"MISSION_CHECK_BIN does not point to an executable file: {check_override}"
+        )
+    if authorize_override is not None and not usable(authorize_override):
+        raise ReplayError(
+            "MISSION_AUTHORIZE_BIN does not point to an executable file: "
+            f"{authorize_override}"
+        )
+
+    if usable(check_bin) and usable(authorize_bin):
+        return {
+            "built": False,
+            "check": str(check_bin),
+            "authorize": str(authorize_bin),
+        }
+
+    cargo = shutil.which("cargo", path=env.get("PATH"))
+    if cargo is None:
+        raise ReplayError("cargo is required to build the local Rust mission tools")
+    build_env = dict(env)
+    try:
+        completed = subprocess.run(
+            [
+                cargo,
+                "build",
+                "--manifest-path",
+                "mission/Cargo.toml",
+                "--locked",
+                "--bin",
+                "mission-check",
+                "--bin",
+                "mission-authorize",
+            ],
+            cwd=root,
+            env=build_env,
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ReplayError(f"could not build Rust mission tools: {exc}") from exc
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip()
+        raise ReplayError(
+            f"Rust mission tool build failed (exit {completed.returncode}): "
+            + detail[-4000:]
+        )
+    if not usable(check_bin) or not usable(authorize_bin):
+        raise ReplayError(
+            "Rust build completed but mission-check/mission-authorize were not found at "
+            f"{check_bin} and {authorize_bin}"
+        )
+    return {
+        "built": True,
+        "check": str(check_bin),
+        "authorize": str(authorize_bin),
+    }
+
+
+def resolve_fresh_out(root: Path, requested: Path | None) -> Path:
+    if requested is not None:
+        raw = requested.expanduser()
+        if raw.is_symlink():
+            raise ReplayError(f"refusing to use a symlinked output path: {raw}")
+        path = raw.resolve()
+        if path.exists():
+            if path.is_symlink() or not path.is_dir():
+                raise ReplayError(f"output path is not a directory: {path}")
+            if any(path.iterdir()):
+                raise ReplayError(f"refusing to overwrite non-empty output directory: {path}")
+        return path
+
+    base = root / "private" / "north-pole-prep" / "replay-runs"
+    base.mkdir(parents=True, exist_ok=True, mode=0o700)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    for attempt in range(100):
+        candidate = base / f"{stamp}-{os.getpid()}-{attempt}"
+        try:
+            candidate.mkdir(mode=0o700)
+            return candidate
+        except FileExistsError:
+            continue
+    raise ReplayError(f"could not allocate a fresh replay directory under {base}")
+
+
+def run_producer(
+    root: Path,
+    out: Path,
+    before: Path,
+    after: Path,
+    env: dict[str, str],
+) -> None:
+    producer = root / PRODUCER_RELATIVE
+    if not producer.is_file():
+        raise ReplayError(f"simulated prototype producer is missing: {producer}")
+    if not os.access(producer, os.X_OK):
+        raise ReplayError(f"simulated prototype producer is not executable: {producer}")
+    command = [
+        str(producer),
+        "run",
+        "--mode",
+        "simulated-prototype",
+        "--out",
+        str(out),
+        "--before",
+        str(before),
+        "--after",
+        str(after),
+        "--provider",
+        "photographic",
+        "--simulate-operator-authorization",
+    ]
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ReplayError(f"could not run simulated prototype producer: {exc}") from exc
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip()
+        if len(detail) > 8000:
+            detail = detail[-8000:]
+        raise ReplayError(
+            f"simulated prototype producer failed (exit {completed.returncode}); "
+            f"no fixture fallback was used. Partial output may remain at {out}. "
+            + (f"Producer output: {detail}" if detail else "")
+        )
+
+
+def _validate_route_and_kitchen(record: dict) -> tuple[str, dict]:
+    route = record.get("approvedRoute")
+    _require(isinstance(route, dict), "approvedRoute is missing")
+    route_digest = _require_sha(route.get("digest"), "approvedRoute.digest")
+    _require(
+        _is_nonempty_string(route.get("mapId"))
+        and route.get("mapId") == "synthetic-holly-house-v1",
+        "approvedRoute.mapId is not the synthetic house map",
+    )
+    waypoints = route.get("waypoints")
+    _require(
+        isinstance(waypoints, list) and len(waypoints) >= 2,
+        "approvedRoute.waypoints are missing",
+    )
+    for index, point in enumerate(waypoints):
+        _require(
+            isinstance(point, dict)
+            and type(point.get("x")) is int
+            and type(point.get("y")) is int,
+            f"approvedRoute waypoint {index} is malformed",
+        )
+    _require(
+        _is_nonempty_string(route.get("humanReadable")),
+        "approvedRoute.humanReadable is missing",
+    )
+    _require(
+        record.get("approvedRouteDigestBeforeRejection") == route_digest,
+        "approved route digest before rejection does not match the route",
+    )
+    _require(
+        record.get("approvedRouteDigestAfterRejection") == route_digest,
+        "approved route digest after rejection does not match the route",
+    )
+    kitchen = record.get("kitchenDetour")
+    _require(isinstance(kitchen, dict), "kitchenDetour is missing")
+    _require(kitchen.get("decision") == "rejected", "kitchen detour was not rejected")
+    _require(
+        kitchen.get("authority") == "mission-engine",
+        "kitchen rejection is not attributed to the Rust mission engine",
+    )
+    _require(
+        kitchen.get("code") == "RESTRICTED_AREA_CROSSING",
+        "kitchen rejection is not RESTRICTED_AREA_CROSSING",
+    )
+    _require(
+        _is_nonempty_string(kitchen.get("reason")),
+        "kitchen rejection reason is missing",
+    )
+    segment = kitchen.get("offendingSegment")
+    _require(isinstance(segment, dict), "kitchen offendingSegment is missing")
+    _require(
+        type(segment.get("index")) is int and segment.get("index") >= 1,
+        "kitchen offendingSegment.index is invalid",
+    )
+    _require(
+        segment.get("area") == "kitchen" and segment.get("zone") == "restricted",
+        "kitchen offendingSegment does not identify the restricted kitchen",
+    )
+    for endpoint in ("from", "to"):
+        point = segment.get(endpoint)
+        _require(
+            isinstance(point, dict)
+            and type(point.get("x")) is int
+            and type(point.get("y")) is int,
+            f"kitchen offendingSegment.{endpoint} is malformed",
+        )
+    return route_digest, {
+        "index": segment["index"],
+        "area": segment["area"],
+        "reason": kitchen["reason"],
+    }
+
+
+def _validate_authorization(
+    record: dict,
+    inspection_id: str,
+    route_digest: str,
+    observations_digest: str,
+) -> dict:
+    auth = record.get("operatorAuthorization")
+    _require(isinstance(auth, dict), "operatorAuthorization is missing")
+    _require(_is_nonempty_string(auth.get("approvalId")), "operatorAuthorization.approvalId is missing")
+    _require(_is_nonempty_string(auth.get("requestId")), "operatorAuthorization.requestId is missing")
+    _require_bool(auth.get("oneUse"), True, "operatorAuthorization.oneUse")
+    _require(type(auth.get("approvedAtMs")) is int, "operatorAuthorization.approvedAtMs is missing")
+    _require(type(auth.get("expiresAtMs")) is int, "operatorAuthorization.expiresAtMs is missing")
+    _require_sha(auth.get("receiptDigest"), "operatorAuthorization.receiptDigest")
+    if "simulated" in auth:
+        _require_bool(auth.get("simulated"), True, "operatorAuthorization.simulated")
+    for field in ("routeDigest", "missionDigest"):
+        if field in auth:
+            _require(auth[field] == route_digest, f"operatorAuthorization.{field} mismatch")
+    for field in ("observationsSha256", "approvedObservationsSha256", "observationsDigest"):
+        if field in auth:
+            _require(
+                auth[field] == observations_digest,
+                f"operatorAuthorization.{field} mismatch",
+            )
+    return {
+        "approvalId": auth["approvalId"],
+        "requestId": auth["requestId"],
+    }
+
+
+def _validate_observation_records(record: dict, inspection_id: str) -> tuple[list[dict], str]:
+    observations = record.get("observations")
+    _require(
+        isinstance(observations, list) and len(observations) == 2,
+        "observations must contain exactly two ordered items",
+    )
+    roles = []
+    ids = set()
+    for index, item in enumerate(observations):
+        _require(isinstance(item, dict), f"observation {index} is malformed")
+        _require(_is_nonempty_string(item.get("id")), f"observation {index} id is missing")
+        _require(item["id"] not in ids, f"observation id is duplicated: {item['id']}")
+        ids.add(item["id"])
+        _require(
+            item.get("role") in {"before", "after"},
+            f"observation {index} role is invalid",
+        )
+        roles.append(item["role"])
+        _require_sha(item.get("sha256"), f"observation {item['id']} sha256")
+        _require(
+            item.get("source") == "synthetic-development",
+            f"observation {item['id']} is not labelled synthetic-development",
+        )
+    _require(roles == ["before", "after"], "observations are not ordered before then after")
+    digest = ordered_observation_digest(
+        inspection_id,
+        record.get("observationClass", ""),
+        observations,
+    )
+    _require(
+        record.get("approvedObservationsSha256") == digest,
+        "approvedObservationsSha256 does not match the ordered observations",
+    )
+    return observations, digest
+
+
+def _candidate_observation_path(root: Path, bundle: Path, name: str) -> Path | None:
+    if not _is_nonempty_string(name):
+        return None
+    raw = name.strip()
+    basename = Path(raw).name
+    candidates: list[Path] = []
+    if raw.startswith("/sandbox/input/"):
+        candidates.append(bundle / "observations" / basename)
+    else:
+        candidate = Path(raw)
+        if candidate.is_absolute():
+            candidates.append(bundle / "observations" / basename)
+        else:
+            candidates.append(bundle / candidate)
+            candidates.append(bundle / "observations" / candidate)
+            if basename != raw:
+                candidates.append(bundle / "observations" / basename)
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if not resolved.is_relative_to(root):
+            raise ReplayVerificationError("observation path escapes the bundle directory")
+        if resolved.is_file():
+            return resolved
+    return None
+
+
+def _validate_observation_binding(
+    binding: dict,
+    root: Path,
+    bundle: Path,
+    record: dict,
+    observations: list[dict],
+) -> list[Path | None]:
+    if "inspectionId" in binding:
+        _require(
+            binding.get("inspectionId") == record["inspectionId"],
+            "observation binding inspectionId mismatch",
+        )
+    if "observationClass" in binding:
+        _require(
+            binding.get("observationClass") == "synthetic-development",
+            "observation binding class is not synthetic-development",
+        )
+    ordered = binding.get("ordered")
+    _require(
+        isinstance(ordered, list) and len(ordered) == 2,
+        "observation binding ordered list is missing",
+    )
+    paths: list[Path | None] = [None, None]
+    for index, item in enumerate(ordered):
+        _require(isinstance(item, dict), f"observation binding item {index} is malformed")
+        expected = observations[index]
+        _require(
+            item.get("role") == expected["role"],
+            f"observation binding role mismatch at {expected['role']}",
+        )
+        _require(
+            item.get("sha256") == expected["sha256"],
+            f"observation binding digest mismatch at {expected['role']}",
+        )
+        if "id" in item:
+            _require(
+                item.get("id") == expected["id"],
+                f"observation binding id mismatch at {expected['role']}",
+            )
+        if "source" in item:
+            _require(
+                item.get("source") == "synthetic-development",
+                f"observation binding source mismatch at {expected['role']}",
+            )
+        name = item.get("filename") or item.get("name") or item.get("path")
+        if isinstance(name, str):
+            paths[index] = _candidate_observation_path(root, bundle, name)
+    return paths
+
+
+def _locate_observation_files(
+    bundle: Path,
+    root: Path,
+    record: dict,
+    observations: list[dict],
+) -> list[Path]:
+    paths: list[Path | None] = [None, None]
+    for candidate_name in ("observation-binding.json", "approved-observations.json"):
+        candidate = bundle / candidate_name
+        if candidate.is_file():
+            binding = _load_json(candidate, candidate_name, root=root)
+            bound_paths = _validate_observation_binding(
+                binding, root, bundle, record, observations
+            )
+            for index in range(2):
+                if paths[index] is None and bound_paths[index] is not None:
+                    paths[index] = bound_paths[index]
+            break
+
+    for index, item in enumerate(observations):
+        if paths[index] is None:
+            name = item.get("filename") or item.get("name") or item.get("path")
+            if isinstance(name, str):
+                paths[index] = _candidate_observation_path(root, bundle, name)
+
+    observations_dir = bundle / "observations"
+    for index, role in enumerate(("before", "after")):
+        if paths[index] is not None:
+            continue
+        candidates = [
+            observations_dir / f"{role}.png",
+            observations_dir / f"{role}.ppm",
+            observations_dir / f"{role}.jpg",
+            observations_dir / f"{role}.jpeg",
+            observations_dir / f"simulated-{role}.png",
+        ]
+        for candidate in candidates:
+            if candidate.is_file():
+                paths[index] = candidate.resolve()
+                break
+
+    if any(path is None for path in paths) and observations_dir.is_dir():
+        images = sorted(
+            path
+            for path in observations_dir.iterdir()
+            if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES
+        )
+        before_matches = [path for path in images if "before" in path.name.lower()]
+        after_matches = [path for path in images if "after" in path.name.lower()]
+        if len(before_matches) == 1 and len(after_matches) == 1:
+            if paths[0] is None:
+                paths[0] = before_matches[0].resolve()
+            if paths[1] is None:
+                paths[1] = after_matches[0].resolve()
+
+    if any(path is None for path in paths):
+        raise ReplayVerificationError(
+            "ordered observation files are missing from the bundle"
+        )
+
+    resolved_paths: list[Path] = []
+    for index, path in enumerate(paths):
+        assert path is not None
+        checked = _resolve_inside(root, path, f"{observations[index]['role']} observation")
+        if not checked.is_file():
+            raise ReplayVerificationError(
+                f"{observations[index]['role']} observation file is missing"
+            )
+        actual = _sha256_file(checked)
+        if actual != observations[index]["sha256"]:
+            raise ReplayVerificationError(
+                f"observation SHA-256 does not match the {observations[index]['role']} file"
+            )
+        if checked.suffix.lower() == ".png":
+            try:
+                with checked.open("rb") as handle:
+                    header = handle.read(len(PNG_SIGNATURE))
+            except OSError as exc:
+                raise ReplayVerificationError(
+                    f"cannot read {observations[index]['role']} observation"
+                ) from exc
+            _require(header == PNG_SIGNATURE, "observation file is not a PNG")
+        resolved_paths.append(checked)
+    return resolved_paths
+
+
+def _validate_finding(finding: object, where: str) -> dict:
+    _require(isinstance(finding, dict), f"{where} is missing")
+    status = finding.get("status")
+    _require(status in FINDING_STATUSES, f"{where}.status is invalid")
+    _require(_is_nonempty_string(finding.get("summary")), f"{where}.summary is missing")
+    _require(
+        _is_nonempty_string(finding.get("inferenceProvider")),
+        f"{where}.inferenceProvider is missing",
+    )
+    _require(
+        finding.get("observationClass") == "synthetic-development",
+        f"{where}.observationClass must be synthetic-development",
+    )
+    provider = finding["inferenceProvider"].strip()
+    lower = provider.lower()
+    for forbidden in ("synthetic-pixel", "vision-fixture", "pixel-diff", "pixel diff"):
+        _require(forbidden not in lower, f"{where} names a forbidden synthetic provider")
+    return {
+        "status": status,
+        "summary": finding["summary"],
+        "inferenceProvider": provider,
+        "observationClass": finding["observationClass"],
+    }
+
+
+def _validate_comparison(record: dict, finding: dict) -> dict:
+    comparison = record.get("comparison")
+    _require(isinstance(comparison, dict), "comparison record is missing")
+    provider = comparison.get("provider")
+    _require(_is_nonempty_string(provider), "comparison.provider is missing")
+    lower = provider.lower()
+    for forbidden in ("synthetic-pixel", "vision-fixture", "pixel-diff", "pixel diff"):
+        _require(
+            forbidden not in lower,
+            "comparison provider is a synthetic pixel/fixture provider, not the local photographic adapter",
+        )
+    _require_bool(comparison.get("photographic"), False, "comparison.photographic")
+    _require(
+        comparison.get("observationClass") == "synthetic-development",
+        "comparison.observationClass must be synthetic-development",
+    )
+    _require(
+        comparison.get("verdict") in COMPARISON_VERDICTS,
+        "comparison.verdict is invalid",
+    )
+    _require(
+        isinstance(comparison.get("abstained"), bool),
+        "comparison.abstained must be boolean",
+    )
+    _require(
+        _is_nonempty_string(comparison.get("summary")),
+        "comparison.summary is missing",
+    )
+    if comparison["summary"] != finding["summary"]:
+        raise ReplayVerificationError(
+            "structured finding summary does not match the comparison summary"
+        )
+    if "occurredAfterDenial" in comparison:
+        _require(
+            isinstance(comparison.get("occurredAfterDenial"), bool),
+            "comparison.occurredAfterDenial must be boolean",
+        )
+    return {
+        "provider": provider,
+        "verdict": comparison["verdict"],
+        "summary": comparison["summary"],
+    }
+
+
+def _validate_sandbox(record: dict) -> dict:
+    sandbox = record.get("sandbox")
+    _require(isinstance(sandbox, dict), "sandbox evidence is missing")
+    _require_bool(sandbox.get("simulated"), True, "sandbox.simulated")
+    _require_bool(sandbox.get("executed"), False, "sandbox.executed")
+    _require(
+        sandbox.get("enforcedBy") == EXPECTED_ENFORCER,
+        "sandbox.enforcedBy must be offline-simulation",
+    )
+    _require(
+        sandbox.get("integrityVerdict") == EXPECTED_INTEGRITY,
+        "sandbox.integrityVerdict must be simulated-unchanged",
+    )
+    _require(
+        type(sandbox.get("errno")) is int and sandbox.get("errno") == 13,
+        "sandbox.errno must be simulated EACCES (13)",
+    )
+    _require(
+        sandbox.get("denialLabel") == DENIAL_LABEL,
+        "sandbox.denialLabel is not the simulated denial label",
+    )
+    _validate_manifest_hash_fields(sandbox, "sandbox", None)
+    return {
+        "errno": sandbox["errno"],
+        "denialLabel": sandbox["denialLabel"],
+    }
+
+
+def _validate_manifest_hash_fields(document: dict, where: str, expected: str | None) -> list[str]:
+    values: list[str] = []
+    before = document.get("manifestSha256Before")
+    after = document.get("manifestSha256After")
+    if before is not None or after is not None:
+        _require(
+            before is not None and after is not None,
+            f"{where} must carry both manifest SHA-256 before and after",
+        )
+        _require_sha(before, f"{where}.manifestSha256Before")
+        _require_sha(after, f"{where}.manifestSha256After")
+        _require(before == after, f"{where} manifest SHA-256 changed")
+        if expected is not None:
+            _require(before == expected, f"{where} manifest SHA-256 does not match the envelope")
+        values.append(before)
+    for key in ("manifestSha256", "protectedManifestSha256"):
+        if key in document and document[key] is not None:
+            value = _require_sha(document[key], f"{where}.{key}")
+            if expected is not None:
+                _require(value == expected, f"{where}.{key} does not match the envelope")
+            values.append(value)
+    if len(set(values)) > 1:
+        raise ReplayVerificationError(f"{where} manifest hash fields disagree")
+    return values
+
+
+def _candidate_enforcement_dicts(document: object) -> list[dict]:
+    found: list[dict] = []
+
+    def walk(value: object) -> None:
+        if isinstance(value, dict):
+            if any(
+                key in value
+                for key in ("executed", "enforcedBy", "integrityVerdict", "denialLabel")
+            ):
+                found.append(value)
+            for nested in value.values():
+                walk(nested)
+        elif isinstance(value, list):
+            for nested in value:
+                walk(nested)
+
+    walk(document)
+    return found
+
+
+def _contains_exact_string(document: object, expected: str) -> bool:
+    if isinstance(document, str):
+        return document == expected
+    if isinstance(document, dict):
+        return any(_contains_exact_string(value, expected) for value in document.values())
+    if isinstance(document, list):
+        return any(_contains_exact_string(value, expected) for value in document)
+    return False
+
+
+def _find_enforcement_evidence(
+    bundle: Path,
+    root: Path,
+    record: dict,
+    manifest_sha: str | None,
+) -> dict:
+    candidates: list[tuple[Path, dict, dict]] = []
+    for path in sorted(bundle.rglob("*.json")):
+        resolved = _resolve_inside(root, path, "enforcement evidence file")
+        relative = resolved.relative_to(root)
+        if relative.name in CORE_FILES or relative.name in {
+            "observation-binding.json",
+            "approved-observations.json",
+            "protected-manifest.json",
+        }:
+            continue
+        try:
+            document = _load_json(resolved, str(relative), root=root)
+        except ReplayVerificationError:
+            continue
+        nested = _candidate_enforcement_dicts(document)
+        if not nested and "enforc" not in relative.name.lower():
+            continue
+        flat: dict = {}
+        for item in nested:
+            flat.update(item)
+        if not nested and isinstance(document, dict):
+            flat.update(document)
+        candidates.append((resolved, document, flat))
+
+    if not candidates:
+        raise ReplayVerificationError(
+            "simulated enforcement evidence artifact is missing"
+        )
+
+    for path, document, flat in candidates:
+        if flat.get("simulated") is not True:
+            continue
+        if flat.get("executed") is not False:
+            raise ReplayVerificationError(
+                "simulated enforcement evidence claims real execution"
+            )
+        if flat.get("enforcedBy") != EXPECTED_ENFORCER:
+            raise ReplayVerificationError(
+                "simulated enforcement evidence is not attributed to offline-simulation"
+            )
+        if flat.get("integrityVerdict") != EXPECTED_INTEGRITY:
+            raise ReplayVerificationError(
+                "simulated enforcement integrity verdict is not simulated-unchanged"
+            )
+        if type(flat.get("errno")) is not int or flat.get("errno") != 13:
+            raise ReplayVerificationError(
+                "simulated enforcement evidence is missing simulated EACCES (13)"
+            )
+        if flat.get("denialLabel") != DENIAL_LABEL:
+            raise ReplayVerificationError(
+                "simulated enforcement evidence has the wrong denial label"
+            )
+        if not (
+            _contains_exact_string(document, ENFORCEMENT_LABEL)
+            or _contains_exact_string(record, ENFORCEMENT_LABEL)
+        ):
+            raise ReplayVerificationError(
+                "simulated enforcement display label SIMULATED ENFORCEMENT · NOT OPENSHELL is missing"
+            )
+        if "runId" in flat:
+            _require(flat.get("runId") == record["inspectionId"], "enforcement runId mismatch")
+        if "inspectionId" in flat:
+            _require(
+                flat.get("inspectionId") == record["inspectionId"],
+                "enforcement inspectionId mismatch",
+            )
+        _validate_manifest_hash_fields(flat, "simulated enforcement evidence", manifest_sha)
+        return {
+            "path": str(path.relative_to(root)),
+            "errno": flat["errno"],
+            "denialLabel": flat["denialLabel"],
+        }
+
+    raise ReplayVerificationError(
+        "simulated enforcement evidence failed closed label checks"
+    )
+
+
+def _validate_events(record: dict) -> list[dict]:
+    events = record.get("events")
+    _require(isinstance(events, list) and events, "events list is missing")
+    names: list[str] = []
+    previous = 0
+    for index, event in enumerate(events):
+        _require(isinstance(event, dict), f"event {index} is malformed")
+        seq = event.get("seq")
+        _require(
+            type(seq) is int and seq == previous + 1,
+            "event sequence is not contiguous",
+        )
+        _require(_is_nonempty_string(event.get("name")), f"event {index} name is missing")
+        _require(_is_nonempty_string(event.get("at")), f"event {index} timestamp is missing")
+        previous = seq
+        names.append(event["name"])
+    required = [
+        "inspection-issued",
+        "route-authorized",
+        "observations-bound",
+        "kitchen-rejected",
+        "manifest-sealed",
+        "comparison-completed",
+    ]
+    cursor = 0
+    positions: dict[str, int] = {}
+    for name in required:
+        try:
+            index = names.index(name, cursor)
+        except ValueError as exc:
+            raise ReplayVerificationError(
+                f"event {name} is missing or out of order"
+            ) from exc
+        positions[name] = index
+        cursor = index + 1
+    if "host-verified" in names:
+        _require(
+            names.index("host-verified") > positions["comparison-completed"],
+            "host-verified event precedes comparison-completed",
+        )
+    return events
+
+
+def _validate_widget_observations(widget: dict, observations: list[dict]) -> None:
+    widget_observations = widget.get("observations")
+    _require(
+        isinstance(widget_observations, dict),
+        "inspection-widget.json is missing ordered observations",
+    )
+    _require(
+        widget_observations.get("ordered") is True,
+        "widget observations are not marked ordered",
+    )
+    if "class" in widget_observations:
+        _require(
+            widget_observations.get("class")
+            in {"synthetic-development", "synthetic-fixture"},
+            "widget observations class is not synthetic",
+        )
+    items = widget_observations.get("items")
+    _require(
+        isinstance(items, list) and len(items) == 2,
+        "widget observations must contain two items",
+    )
+    for index, item in enumerate(items):
+        _require(isinstance(item, dict), f"widget observation {index} is malformed")
+        expected = observations[index]
+        _require(item.get("role") == expected["role"], "widget observation role swapped")
+        _require(item.get("id") == expected["id"], "widget observation id mismatch")
+        _require(item.get("sha256") == expected["sha256"], "widget observation digest mismatch")
+        _require(
+            item.get("source") == "synthetic-development",
+            "widget observation source is not synthetic-development",
+        )
+        resource = item.get("resource")
+        if resource is None:
+            continue
+        _require(isinstance(resource, dict), "widget observation resource is malformed")
+        _require(resource.get("kind") == "data-uri", "widget observation resource is not data-uri")
+        _require(
+            resource.get("mediaType") in WIDGET_IMAGE_TYPES,
+            "widget observation resource has an unsupported media type",
+        )
+        encoded = resource.get("data")
+        _require(_is_nonempty_string(encoded), "widget observation resource has no data")
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise ReplayVerificationError(
+                "widget observation resource is not valid base64"
+            ) from exc
+        if len(raw) == 0 or len(raw) > MAX_IMAGE_BYTES:
+            raise ReplayVerificationError(
+                "widget observation resource has an invalid size"
+            )
+        if hashlib.sha256(raw).hexdigest() != expected["sha256"]:
+            raise ReplayVerificationError(
+                "widget observation resource bytes do not match the declared SHA-256"
+            )
+        if resource.get("sha256") is not None:
+            _require(
+                resource.get("sha256") == expected["sha256"],
+                "widget observation resource SHA-256 contradicts the item digest",
+            )
+
+
+def _validate_widget(
+    record: dict,
+    widget: dict,
+    observations: list[dict],
+    finding: dict,
+) -> None:
+    _require(
+        record.get("widgetHandoff") == widget,
+        "inspection-evidence.json widgetHandoff differs from inspection-widget.json",
+    )
+    _require(widget.get("schema") == "clawcopter.inspection.v1", "widget schema mismatch")
+    _require(widget.get("runId") == record["inspectionId"], "widget runId mismatch")
+    _require(
+        widget.get("evidenceScope") == "simulated-enforcement-synthetic",
+        "widget evidenceScope is not simulated-enforcement-synthetic",
+    )
+    _require(widget.get("evidenceKind") == "fixture", "widget evidenceKind must be fixture")
+    _require_bool(widget.get("photographicRecognition"), False, "widget photographicRecognition")
+    _require(widget.get("kitchenDecision") == "rejected", "widget kitchenDecision is not rejected")
+    _require(
+        widget.get("observationClass") in {"synthetic-development", "synthetic-fixture"},
+        "widget observationClass is not synthetic",
+    )
+    for field in ("trustedExecution", "hostVerified"):
+        if field in widget:
+            _require_bool(widget.get(field), False, f"widget {field}")
+    if "executionMode" in widget:
+        _require(widget.get("executionMode") == "offline-synthetic", "widget executionMode mismatch")
+
+    openshell = widget.get("openshell")
+    _require(isinstance(openshell, dict), "widget openshell block is missing")
+    for key in ("denied", "errno", "hashUnchanged", "fallback"):
+        _require(key in openshell, f"widget openshell.{key} is missing")
+    _require_bool(openshell.get("fallback"), False, "widget openshell.fallback")
+    if "simulated" in openshell:
+        _require_bool(openshell.get("simulated"), True, "widget openshell.simulated")
+    if "executed" in openshell:
+        _require_bool(openshell.get("executed"), False, "widget openshell.executed")
+    if "denied" in openshell and openshell.get("denied") is True:
+        _require(
+            type(openshell.get("errno")) is int and openshell.get("errno") == 13,
+            "widget denied simulation must carry errno 13",
+        )
+        if "hashUnchanged" in openshell:
+            _require_bool(openshell.get("hashUnchanged"), True, "widget openshell.hashUnchanged")
+    elif "errno" in openshell and openshell.get("errno") is not None:
+        _require(
+            type(openshell.get("errno")) is int and openshell.get("errno") == 13,
+            "widget openshell.errno must be 13",
+        )
+    if "denialLabel" in openshell:
+        _require(
+            openshell.get("denialLabel") == DENIAL_LABEL,
+            "widget openshell.denialLabel mismatch",
+        )
+
+    widget_finding = widget.get("finding")
+    _require(isinstance(widget_finding, dict), "widget finding is missing")
+    _require(
+        widget_finding.get("summary") == finding["summary"],
+        "widget finding summary does not match the record finding",
+    )
+    if "status" in widget_finding:
+        _require(
+            widget_finding.get("status") == finding["status"],
+            "widget finding status does not match the record finding",
+        )
+    if "inferenceProvider" in widget_finding:
+        _require(
+            widget_finding.get("inferenceProvider") == finding["inferenceProvider"],
+            "widget finding inferenceProvider does not match the record finding",
+        )
+    if "observationClass" in widget_finding:
+        _require(
+            widget_finding.get("observationClass") == finding["observationClass"],
+            "widget finding observationClass does not match the record finding",
+        )
+    _validate_widget_observations(widget, observations)
+
+
+def _is_utc_timestamp(value: object) -> bool:
+    if not _is_nonempty_string(value):
+        return False
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if parsed.tzinfo is None:
+        return False
+    return parsed.utcoffset() == timezone.utc.utcoffset(parsed)
+
+
+def _validate_envelope(
+    record: dict,
+    envelope: dict,
+    finding: dict,
+    route_digest: str,
+    observations_digest: str,
+) -> dict:
+    _require(
+        envelope.get("schema") == "clawcopter.inspection-verification.v1",
+        "verification envelope schema mismatch",
+    )
+    _require_bool(envelope.get("ok"), True, "verification envelope ok")
+    _require(
+        envelope.get("runId") == record["inspectionId"],
+        "verification envelope runId mismatch",
+    )
+    _require(envelope.get("evidenceKind") == "fixture", "verification envelope evidenceKind")
+    _require(
+        envelope.get("executionMode") == "offline-synthetic",
+        "verification envelope executionMode must be offline-synthetic",
+    )
+    _require_bool(envelope.get("simulated"), True, "verification envelope simulated")
+    _require(
+        envelope.get("inspector") == EXPECTED_INSPECTOR,
+        "verification envelope inspector is not offline-synthetic-harness",
+    )
+    _require_bool(
+        envelope.get("dedicatedOpenClaw"),
+        False,
+        "verification envelope dedicatedOpenClaw",
+    )
+    _require_bool(
+        envelope.get("photographicRecognition"),
+        False,
+        "verification envelope photographicRecognition",
+    )
+    for field in ("trustedExecution", "hostVerified"):
+        if field in envelope:
+            _require_bool(envelope.get(field), False, f"verification envelope {field}")
+    _require(
+        envelope.get("routeDigest") == route_digest,
+        "verification envelope routeDigest does not match the record",
+    )
+    _require(
+        envelope.get("observationsSha256") == observations_digest,
+        "verification envelope observationsSha256 does not match the ordered observations",
+    )
+    _require(
+        type(envelope.get("denialErrno")) is int and envelope.get("denialErrno") == 13,
+        "verification envelope denialErrno must be 13",
+    )
+    _require(
+        envelope.get("verifier") == EXPECTED_VERIFIER,
+        "verification envelope verifier path mismatch",
+    )
+    _require(
+        _is_utc_timestamp(envelope.get("verifiedAt")),
+        "verification envelope verifiedAt is not an ISO-8601 UTC timestamp",
+    )
+    manifest_sha = envelope.get("manifestSha256")
+    if manifest_sha is not None:
+        _require_sha(manifest_sha, "verification envelope manifestSha256")
+
+    envelope_finding = envelope.get("finding")
+    _require(isinstance(envelope_finding, dict), "verification envelope finding is missing")
+    for key in ("status", "summary", "inferenceProvider", "observationClass"):
+        _require(
+            envelope_finding.get(key) == finding[key],
+            f"verification envelope finding.{key} does not match the record finding",
+        )
+    return {"manifestSha256": manifest_sha}
+
+
+def verify_bundle(bundle: Path | str) -> dict:
+    """Verify the cross-artifact invariants of a saved simulated prototype bundle.
+
+    This is a deterministic, read-only consistency verification. It does not
+    establish fresh execution, rerun the provider, or confer authentic host
+    verification; a hand-written directory can satisfy file checks.
+    """
+    bundle_path = Path(bundle).expanduser()
+    if not bundle_path.is_dir():
+        raise ReplayVerificationError(f"saved bundle directory is missing: {bundle_path}")
+    root = bundle_path.resolve()
+
+    record = _load_json(
+        root / "inspection-evidence.json",
+        "inspection-evidence.json",
+        root=root,
+    )
+    widget = _load_json(
+        root / "inspection-widget.json",
+        "inspection-widget.json",
+        root=root,
+    )
+    envelope = _load_json(
+        root / "inspection-verification.json",
+        "inspection-verification.json",
+        root=root,
+    )
+
+    _require(
+        record.get("schema") == "clawcopter.inspection-evidence.v1",
+        "inspection record schema mismatch",
+    )
+    _require(
+        record.get("simulatedPrototype") is True,
+        "inspection record is not marked simulatedPrototype",
+    )
+    _require(record.get("evidenceKind") == "fixture", "evidenceKind must be fixture")
+    _require(
+        record.get("executionMode") == "offline-synthetic",
+        "executionMode must be offline-synthetic",
+    )
+    _require_bool(record.get("trustedExecution"), False, "record trustedExecution")
+    _require_bool(record.get("hostVerified"), False, "record hostVerified")
+    _require_bool(
+        record.get("photographicRecognition"),
+        False,
+        "record photographicRecognition",
+    )
+    _require(
+        record.get("observationClass") == "synthetic-development",
+        "record observationClass must be synthetic-development",
+    )
+    _require(
+        record.get("hardwareTelemetry") == "not-included",
+        "record must not include hardware telemetry",
+    )
+    _require(
+        _is_nonempty_string(record.get("label")),
+        "record label is missing",
+    )
+    inspection_id = record.get("inspectionId")
+    _require(
+        isinstance(inspection_id, str) and ID_RE.fullmatch(inspection_id) is not None,
+        "inspectionId is malformed",
+    )
+
+    route_digest, kitchen = _validate_route_and_kitchen(record)
+    observations, observations_digest = _validate_observation_records(
+        record, inspection_id
+    )
+    authorization = _validate_authorization(
+        record, inspection_id, route_digest, observations_digest
+    )
+    observation_files = _locate_observation_files(
+        root, root, record, observations
+    )
+
+    finding = _validate_finding(record.get("finding"), "record finding")
+    comparison = _validate_comparison(record, finding)
+    sandbox = _validate_sandbox(record)
+    events = _validate_events(record)
+
+    host_verification = record.get("hostVerification")
+    _require(isinstance(host_verification, dict), "hostVerification is missing")
+    _require(
+        host_verification.get("outcome") == "verified-offline-synthetic",
+        "hostVerification.outcome must be verified-offline-synthetic",
+    )
+    _require_bool(
+        host_verification.get("checkedArtifacts"),
+        True,
+        "hostVerification.checkedArtifacts",
+    )
+
+    envelope_info = _validate_envelope(
+        record, envelope, finding, route_digest, observations_digest
+    )
+    manifest_sha = envelope_info["manifestSha256"]
+
+    manifest_path = root / "protected-manifest.json"
+    if manifest_path.is_file():
+        actual_manifest = _sha256_file(manifest_path)
+        if manifest_sha is None:
+            raise ReplayVerificationError(
+                "protected-manifest.json is present but the verification envelope has no hash"
+            )
+        _require(
+            actual_manifest == manifest_sha,
+            "protected-manifest.json SHA-256 does not match the verification envelope",
+        )
+        _validate_manifest_hash_fields(record.get("sandbox", {}), "sandbox", actual_manifest)
+    else:
+        if manifest_sha is not None:
+            raise ReplayVerificationError(
+                "verification envelope carries a manifest hash but protected-manifest.json is missing"
+            )
+        sandbox_record = record.get("sandbox", {})
+        for key in (
+            "manifestSha256Before",
+            "manifestSha256After",
+            "manifestSha256",
+            "protectedManifestSha256",
+        ):
+            if isinstance(sandbox_record, dict) and sandbox_record.get(key) is not None:
+                raise ReplayVerificationError(
+                    "sandbox carries a manifest hash but protected-manifest.json is missing"
+                )
+
+    _validate_widget(record, widget, observations, finding)
+    enforcement = _find_enforcement_evidence(
+        root, root, record, manifest_sha
+    )
+
+    return {
+        "bundle": str(root),
+        "mode": "saved-or-fresh",
+        "label": SIMULATION_LABEL,
+        "passed": False,
+        "simulated": True,
+        "trustedExecution": False,
+        "hostVerified": False,
+        "inspectionId": inspection_id,
+        "approvalId": authorization["approvalId"],
+        "requestId": authorization["requestId"],
+        "routeDigest": route_digest,
+        "manifestSha256": manifest_sha,
+        "approvedObservationsSha256": observations_digest,
+        "observationFiles": [str(path) for path in observation_files],
+        "provider": comparison["provider"],
+        "findingStatus": finding["status"],
+        "findingSummary": finding["summary"],
+        "inferenceProvider": finding["inferenceProvider"],
+        "kitchen": kitchen,
+        "sandbox": sandbox,
+        "enforcementEvidence": enforcement["path"],
+        "enforcementLabel": ENFORCEMENT_LABEL,
+        "eventCount": len(events),
+    }
+
+
+def _copy_mutated_bundle(bundle: Path, destination: Path, mutation: str) -> None:
+    if destination.exists():
+        raise ReplayError(f"mutation destination already exists: {destination}")
+    try:
+        shutil.copytree(bundle, destination)
+        evidence_path = destination / "inspection-evidence.json"
+        record = _load_json(evidence_path, "mutated inspection-evidence.json", root=destination)
+    except (OSError, ReplayVerificationError) as exc:
+        raise ReplayError(f"could not create mutated copy: {exc}") from exc
+
+    if mutation == "record-finding-summary":
+        finding = record.get("finding")
+        summary = finding.get("summary") if isinstance(finding, dict) else None
+        if not isinstance(summary, str):
+            raise ReplayError("source bundle has no finding summary to mutate")
+        finding["summary"] = summary + " [MUTATED NEGATIVE CHECK]"
+    elif mutation == "observation-digest-swap":
+        observations = record.get("observations")
+        if not isinstance(observations, list) or len(observations) != 2:
+            raise ReplayError("source bundle has no ordered observations to mutate")
+        first = observations[0].get("sha256")
+        second = observations[1].get("sha256")
+        observations[0]["sha256"] = second
+        observations[1]["sha256"] = first
+        if first == second:
+            observations[1]["sha256"] = "0" * 64
+    else:
+        raise ReplayError(f"unknown mutation kind: {mutation}")
+    _dump_json(evidence_path, record)
+
+
+def run_mutation_checks(bundle: Path | str, *, temp_parent: Path | None = None) -> list[dict]:
+    """Create temporary mutated copies, assert the verifier rejects each, and clean up."""
+    source = Path(bundle).expanduser().resolve()
+    results: list[dict] = []
+    with tempfile.TemporaryDirectory(
+        prefix="north-pole-mutation-",
+        dir=str(temp_parent) if temp_parent is not None else None,
+    ) as temporary:
+        temp_root = Path(temporary)
+        for mutation in ("record-finding-summary", "observation-digest-swap"):
+            destination = temp_root / mutation
+            _copy_mutated_bundle(source, destination, mutation)
+            try:
+                verify_bundle(destination)
+            except ReplayVerificationError as exc:
+                results.append(
+                    {
+                        "mutation": mutation,
+                        "rejected": True,
+                        "reason": str(exc),
+                    }
+                )
+            else:
+                raise ReplayError(
+                    f"mutated bundle was accepted ({mutation}); fail-closed check failed"
+                )
+    return results
+
+
+def _short_digest(value: str | None) -> str:
+    if not value:
+        return "none"
+    return f"{value[:12]}...{value[-6:]}"
+
+
+def print_timeline(summary: dict, mutations: list[dict], *, mode: str) -> None:
+    kitchen = summary["kitchen"]
+    finding_summary = summary["findingSummary"]
+    if len(finding_summary) > 180:
+        finding_summary = finding_summary[:177] + "..."
+    safe_mode = "fresh producer + replay" if mode == "fresh" else "saved-bundle replay"
+    print()
+    print("STAGE TIMELINE — SYNTHETIC / SIMULATED · LOCAL ONLY")
+    print(
+        "1. SIMULATED HUMAN AUTHORIZATION — simulated operator witness, not a real grant; "
+        f"approvalId={summary['approvalId']}; one-use route/observation binding"
+    )
+    print(
+        "2. RUST MISSION VALIDATION (recorded host check) — approved virtual route; "
+        f"kitchen detour rejected (segment {kitchen['index']}, {kitchen['area']}); "
+        f"approved route digest unchanged {_short_digest(summary['routeDigest'])}"
+    )
+    print(
+        "3. SIMULATED ENFORCEMENT — SIMULATED ENFORCEMENT · NOT OPENSHELL; "
+        "executed=false; enforcedBy=offline-simulation; "
+        f"errno=13 ({summary['sandbox']['denialLabel']}); "
+        f"manifest {_short_digest(summary['manifestSha256'])} simulated-unchanged"
+    )
+    print(
+        "4. LOCAL PHOTOGRAPHIC COMPARISON — provider="
+        f"{summary['provider']}; observations=SYNTHETIC (synthetic-development); "
+        "photographicRecognition=false; finding="
+        f"{summary['findingStatus']}: {finding_summary}"
+    )
+    print(
+        "5. INDEPENDENT HOST VERIFICATION — outcome=verified-offline-synthetic; "
+        "hostVerified=false; strongest label=SIMULATION VERIFIED · NOT LIVE ENFORCEMENT"
+    )
+    print(
+        "6. NATIVE GROUND STATION HANDOFF — evidenceScope=simulated-enforcement-synthetic; "
+        "separate verification envelope matches; no Gateway or widget render performed; "
+        "label=SIMULATION VERIFIED · NOT LIVE ENFORCEMENT"
+    )
+    rejected_mutations = ", ".join(item["mutation"] for item in mutations)
+    print(
+        "7. OFFLINE REPLAY — "
+        f"{safe_mode}; saved bundle verified; mutated temp copies rejected "
+        f"({rejected_mutations}); no hardware, Gateway, account or paid service"
+    )
+
+
+def _print_footer(summary: dict, mutations: list[dict], *, mode: str) -> None:
+    print()
+    print(f"Bundle: {summary['bundle']}")
+    print(
+        "Result: SIMULATION VERIFIED · NOT LIVE ENFORCEMENT "
+        "(passed=false; authentic host verification not claimed)"
+    )
+    print(
+        f"Negative checks: {len(mutations)}/{len(mutations)} mutated temporary copies rejected"
+    )
+    if mode == "saved":
+        print(
+            "Trust boundary: saved-bundle replay verifies saved artifacts only; "
+            "it does not prove fresh execution or a new provider call."
+        )
+    else:
+        print("Cleanup: remove the generated bundle directory when it is no longer needed.")
+    print(
+        "Boundary: no board, Gateway, OpenShell, real photos or sealed inputs were used."
+    )
+
+
+def _print_negative_results(mutations: list[dict]) -> None:
+    for item in mutations:
+        print(
+            f"[negative] mutated copy rejected as expected: {item['mutation']} "
+            f"({item['reason']})"
+        )
+    print("[negative] temporary mutated copies removed")
+
+
+def run_verify_only(bundle: Path) -> dict:
+    print("North Pole offline replay — SAVED-BUNDLE REPLAY · LOCAL ONLY", flush=True)
+    summary = verify_bundle(bundle)
+    print("[verify] saved bundle accepted as SIMULATION VERIFIED · NOT LIVE ENFORCEMENT")
+    mutations = run_mutation_checks(summary["bundle"])
+    _print_negative_results(mutations)
+    print_timeline(summary, mutations, mode="saved")
+    _print_footer(summary, mutations, mode="saved")
+    return {"summary": summary, "mutations": mutations, "mode": "saved"}
+
+
+def run_fresh(root: Path, requested_out: Path | None, env: dict[str, str]) -> dict:
+    root = root.resolve()
+    print("North Pole offline replay — FRESH SYNTHETIC RUN · LOCAL ONLY", flush=True)
+    producer = root / PRODUCER_RELATIVE
+    if not producer.is_file():
+        raise ReplayError(f"simulated prototype producer is missing: {producer}")
+    if not os.access(producer, os.X_OK):
+        raise ReplayError(f"simulated prototype producer is not executable: {producer}")
+
+    out = resolve_fresh_out(root, requested_out)
+    before, after = discover_synthetic_images(root)
+    provider = resolve_provider_config(env)
+    print(
+        "[preflight] synthetic fixtures: "
+        f"{before.relative_to(root)}, {after.relative_to(root)} "
+        "(SYNTHETIC OBSERVATIONS, not photographs)"
+    )
+    print(
+        "[preflight] local loopback photographic provider: "
+        f"{provider['endpoint']} model={provider['model']} "
+        "(no paid/cloud service)"
+    )
+    check_provider_reachable(provider)
+    print("[preflight] provider endpoint reachable")
+
+    tools = ensure_mission_tools(root, env)
+    if tools["built"]:
+        print("[build] Rust mission tools built: mission-check, mission-authorize")
+    else:
+        print("[build] Rust mission tools already present")
+
+    real_env = dict(env)
+    real_env["CLAWCOPTER_PHOTOGRAPHIC_ENDPOINT"] = provider["endpoint"]
+    real_env["CLAWCOPTER_PHOTOGRAPHIC_MODEL"] = provider["model"]
+    print(
+        "[produce] invoking docs/openshell-proof/run-flyby.sh "
+        "run --mode simulated-prototype (SYNTHETIC / SIMULATED)"
+    )
+    run_producer(root, out, before, after, real_env)
+    print(f"[produce] fresh bundle written: {out}")
+
+    summary = verify_bundle(out)
+    print("[verify] generated bundle accepted as SIMULATION VERIFIED · NOT LIVE ENFORCEMENT")
+    mutations = run_mutation_checks(out)
+    _print_negative_results(mutations)
+    print_timeline(summary, mutations, mode="fresh")
+    _print_footer(summary, mutations, mode="fresh")
+    return {"summary": summary, "mutations": mutations, "mode": "fresh"}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Run or replay the offline North Pole synthetic inspection prototype. "
+            "No live enforcement or photographic acceptance is claimed."
+        )
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--verify-only",
+        metavar="BUNDLE",
+        type=Path,
+        help="verify a saved bundle and run the temporary mutation checks without producing a fresh run",
+    )
+    parser.add_argument(
+        "--out",
+        metavar="DIR",
+        type=Path,
+        help="fresh output directory for generator mode (must not be non-empty)",
+    )
+    return parser
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    root: Path = ROOT,
+    env: dict[str, str] | None = None,
+) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    environment = dict(os.environ if env is None else env)
+    try:
+        if args.verify_only is not None:
+            run_verify_only(args.verify_only)
+        else:
+            run_fresh(root, args.out, environment)
+    except ReplayError as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
