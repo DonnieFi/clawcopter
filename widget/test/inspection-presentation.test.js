@@ -101,7 +101,7 @@ test("host-verified recorded inspection presents both security decisions, images
     assert.match(text, /RECORDED MINI-DRONE OBSERVATIONS/);
     assert.match(text, /FINDING/);
     assert.match(text, /One new bag is visible/);
-    assert.match(text, /vision-fixture-onnx-v1/);
+    assert.match(text, /photo-provider-v1/);
     assert.match(text, /LIVE DEVICE/);
     assert.match(text, /SIMULATED MOTION/);
     assert.match(text, /VIRTUAL MISSION/);

@@ -890,6 +890,8 @@ function parseFinding(record, photo, issues, required) {
     }
     if (!isNonEmptyString(finding.inferenceProvider)) {
       issues.push("Inference provider is missing.");
+    } else if (record.observationClass === "recorded-photo" && /fixture|synthetic/i.test(view.inferenceProvider)) {
+      issues.push("Synthetic or fixture inference cannot verify recorded photographs.");
     }
     if (finding.observationClass !== record.observationClass) {
       issues.push("Finding observation classification does not match the inspection record.");

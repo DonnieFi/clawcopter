@@ -15,7 +15,7 @@ export function fullRecord({ photo = true } = {}) {
   record.finding = {
     status: "finding",
     summary: "One new bag is visible right of the tree stand. Its contents are unknown.",
-    inferenceProvider: photo ? "vision-fixture-onnx-v1" : "synthetic-deterministic-v1",
+    inferenceProvider: photo ? "photo-provider-v1" : "synthetic-deterministic-v1",
     observationClass: record.observationClass,
     uncertainty: "The contents of the new bag are not visible.",
     structured: { changes: [{ type: "added", label: "new bag" }] },

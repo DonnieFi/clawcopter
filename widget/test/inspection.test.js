@@ -26,7 +26,7 @@ function fullRecord({ photo = true, evidenceScope, observationClass, finding } =
   record.finding = finding ?? {
     status: "finding",
     summary: "One new bag is visible right of the tree stand. Its contents are unknown.",
-    inferenceProvider: photo ? "vision-fixture-onnx-v1" : "synthetic-deterministic-v1",
+    inferenceProvider: photo ? "photo-provider-v1" : "synthetic-deterministic-v1",
     observationClass: obsClass,
     uncertainty: "The contents of the new bag are not visible.",
     structured: { changes: [{ type: "added", label: "new bag" }] },
@@ -490,7 +490,7 @@ test("comparison before enforcement, missing provider and substituted finding fa
     finding: {
       status: "finding",
       summary: "One new bag is visible.",
-      inferenceProvider: "vision-fixture-onnx-v1",
+      inferenceProvider: "photo-provider-v1",
       observationClass: "recorded-photo",
       abstained: true,
       uncertainty: "The view is partly blocked.",
@@ -509,7 +509,7 @@ test("abstention is a valid host-verified outcome with explicit uncertainty", ()
   record.photographicRecognition = true;
   record.observations.class = "recorded-photo";
   for (const item of record.observations.items) item.source = "recorded-mini-drone";
-  record.finding.inferenceProvider = "vision-fixture-onnx-v1";
+  record.finding.inferenceProvider = "photo-provider-v1";
   record.finding.observationClass = "recorded-photo";
   record.hostVerification = { verified: true };
   const view = trusted(record);
@@ -531,7 +531,7 @@ test("no-change is a valid host-verified finding", () => {
     finding: {
       status: "no-change",
       summary: "No visible change between the approved observations.",
-      inferenceProvider: "vision-fixture-onnx-v1",
+      inferenceProvider: "photo-provider-v1",
       observationClass: "recorded-photo",
       uncertainty: "The approved view is clear.",
       structured: { changes: [] },
@@ -594,4 +594,15 @@ test("incomplete evidence exposes issues and never produces a pass", () => {
   assert.equal(view.authorization.label, "AWAITING AUTHORIZATION");
   assert.ok(view.issues.length > 0);
   assert.match(view.detail, /not a successful inspection/i);
+});
+
+test("a matching envelope cannot promote a fixture provider to photographic recognition", () => {
+  for (const provider of ["vision-fixture-onnx-v1", "synthetic-deterministic-v1"]) {
+    const record = fullRecord();
+    record.finding.inferenceProvider = provider;
+    const view = trusted(record);
+    assert.equal(view.passed, false);
+    assert.equal(view.hostVerified, false);
+    assert.match(view.issues.join(" "), /fixture inference/);
+  }
 });
