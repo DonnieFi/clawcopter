@@ -12,6 +12,13 @@ from insufficient evidence.
 > [RESEARCH.md](RESEARCH.md) for the runtime/model license review and why no
 > third-party weights were downloaded.
 
+`compare_provider.py` is the host-selectable comparison boundary used by the
+Flyby inspection. `clawcopter.synthetic-pixel.v1` reads deterministic PPM
+pairs and abstains when the pixels do not support a conclusion.
+`vision-fixture` runs this ONNX CLI only when `CLAWCOPTER_VISION_BIN` is set,
+and it refuses to relabel the result as a photograph. `photographic` fails
+closed. Neither synthetic provider is a fallback for the other.
+
 ## Build and run
 
 Requires a recent Rust toolchain. The `vision/` crate is self-contained and

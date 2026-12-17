@@ -100,5 +100,23 @@
     }
   ],
   "freshnessVectors": "freshness/cases.json",
-  "invocationVectors": "invocation/cases.json"
+  "invocationVectors": "invocation/cases.json",
+  "inspectionPayloads": [
+    {
+      "path": "inspection/representative-synthetic.json",
+      "schema": "inspection-evidence.schema.json"
+    }
+  ],
+  "invalidInspectionPayloads": [
+    {
+      "path": "inspection/invalid-synthetic-relabelled-photo.json",
+      "schema": "inspection-evidence.schema.json",
+      "reason": "synthetic observations cannot claim photographic recognition"
+    },
+    {
+      "path": "inspection/invalid-imported-claims-trusted.json",
+      "schema": "inspection-evidence.schema.json",
+      "reason": "imported replay cannot claim trusted execution"
+    }
+  ]
 }

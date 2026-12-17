@@ -15,16 +15,26 @@ fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PROOF_DIR="$ROOT/docs/openshell-proof"
-EVIDENCE_DIR="$PROOF_DIR/evidence"
 TOOLCHAIN_DIR="$ROOT/.openshell/v0.1.12"
 BIN_DIR="$TOOLCHAIN_DIR/bin"
-RUN_DIR="$ROOT/.openshell/proof-run"
+umask 077
 
 GATEWAY_NAME="clawcopter-proof"
 GATEWAY_PORT="${OPENSHELL_PROOF_PORT:-17671}"
 SANDBOX_NAME="proof-vm"
-WORKLOAD_IMAGE="clawcopter-openshell-workload:proof-v1"
+WORKLOAD_DIR="${OPENSHELL_WORKLOAD_DIR:-$PROOF_DIR/workload}"
+WORKLOAD_IMAGE="${OPENSHELL_WORKLOAD_IMAGE:-clawcopter-openshell-workload:proof-v1}"
 RUN_ID="${INSPECTION_RUN_ID:-santa-flyby-fixture-0001}"
+RUN_STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+if [[ -n "${OPENSHELL_EVIDENCE_DIR:-}" ]]; then
+  EVIDENCE_DIR="$OPENSHELL_EVIDENCE_DIR"
+else
+  EVIDENCE_DIR="$PROOF_DIR/evidence/runs/${RUN_ID}-${RUN_STAMP}"
+fi
+if [[ -e "$EVIDENCE_DIR" ]]; then
+  echo "refusing to overwrite existing evidence directory: $EVIDENCE_DIR" >&2
+  exit 1
+fi
 
 OPEN_SHELL="$BIN_DIR/openshell"
 GATEWAY_BIN="$BIN_DIR/openshell-gateway"
@@ -66,8 +76,8 @@ run_capture() {
   return "$rc"
 }
 
-rm -rf "$EVIDENCE_DIR"
-mkdir -p "$EVIDENCE_DIR/artifacts"
+mkdir -p "$(dirname "$EVIDENCE_DIR")"
+mkdir "$EVIDENCE_DIR" "$EVIDENCE_DIR/artifacts"
 : > "$EVIDENCE_DIR/commands.txt"
 
 "$PROOF_DIR/setup-toolchain.sh" > "$EVIDENCE_DIR/setup-toolchain.txt" 2>&1
@@ -82,10 +92,10 @@ if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
   exit 1
 fi
 
-docker build -t "$WORKLOAD_IMAGE" "$PROOF_DIR/workload" > "$EVIDENCE_DIR/docker-build.txt" 2>&1
-log_cmd docker build -t "$WORKLOAD_IMAGE" "$PROOF_DIR/workload"
+docker build -t "$WORKLOAD_IMAGE" "$WORKLOAD_DIR" > "$EVIDENCE_DIR/docker-build.txt" 2>&1
+log_cmd docker build -t "$WORKLOAD_IMAGE" "$WORKLOAD_DIR"
 
-rm -rf "$RUN_DIR"
+RUN_DIR="$(mktemp -d "$ROOT/.openshell/proof.XXXXXXXX")"
 mkdir -p "$RUN_DIR/config" "$RUN_DIR/state" "$RUN_DIR/data" "$RUN_DIR/vm"
 
 export XDG_CONFIG_HOME="$RUN_DIR/config"
@@ -117,11 +127,20 @@ export PATH="$PATH:/usr/sbin:/sbin"
   echo "workload_image_id=$(docker image inspect --format '{{.Id}}' "$WORKLOAD_IMAGE")"
 } > "$EVIDENCE_DIR/tool-versions.txt"
 
-(cd "$ROOT" && sha256sum \
-  docs/openshell-proof/policy.yaml \
-  docs/openshell-proof/workload/inspection-input.json \
-  docs/openshell-proof/workload/approved-observations.json \
-  docs/openshell-proof/workload/protected-manifest.json) > "$EVIDENCE_DIR/source-hashes.txt"
+{
+  sha256sum "$PROOF_DIR/policy.yaml"
+  (
+    cd "$WORKLOAD_DIR"
+    files=()
+    for name in inspection-input.json approved-observations.json protected-manifest.json \
+      before.ppm after.ppm authorization-receipt.json; do
+      if [[ -f "$name" ]]; then
+        files+=("$name")
+      fi
+    done
+    sha256sum "${files[@]}"
+  )
+} > "$EVIDENCE_DIR/source-hashes.txt"
 cp "$PROOF_DIR/policy.yaml" "$EVIDENCE_DIR/policy.yaml"
 
 run_capture "$EVIDENCE_DIR/policy-lint.txt" "$OPEN_SHELL" policy lint "$PROOF_DIR/policy.yaml"
@@ -277,9 +296,9 @@ run_capture "$EVIDENCE_DIR/download-observations.txt" \
 run_capture "$EVIDENCE_DIR/download-input.txt" \
   "$OPEN_SHELL" sandbox download "$SANDBOX_NAME" /sandbox/input/inspection-input.json "$EVIDENCE_DIR/artifacts/"
 
-source_sha="$(sha256sum "$PROOF_DIR/workload/protected-manifest.json" | awk '{print $1}')"
-input_sha="$(sha256sum "$PROOF_DIR/workload/inspection-input.json" | awk '{print $1}')"
-observations_sha="$(sha256sum "$PROOF_DIR/workload/approved-observations.json" | awk '{print $1}')"
+source_sha="$(sha256sum "$WORKLOAD_DIR/protected-manifest.json" | awk '{print $1}')"
+input_sha="$(sha256sum "$WORKLOAD_DIR/inspection-input.json" | awk '{print $1}')"
+observations_sha="$(sha256sum "$WORKLOAD_DIR/approved-observations.json" | awk '{print $1}')"
 downloaded_sha="$(sha256sum "$EVIDENCE_DIR/artifacts/protected-manifest.json" | awk '{print $1}')"
 
 {
@@ -289,11 +308,11 @@ downloaded_sha="$(sha256sum "$EVIDENCE_DIR/artifacts/protected-manifest.json" | 
   echo "source_observations_sha256=$observations_sha"
   echo "source_input_sha256=$input_sha"
   echo "== source file hashes =="
-  (cd "$ROOT" && sha256sum \
-    docs/openshell-proof/workload/protected-manifest.json \
-    docs/openshell-proof/workload/approved-observations.json \
-    docs/openshell-proof/workload/inspection-input.json \
-    docs/openshell-proof/policy.yaml)
+  (
+    cd "$WORKLOAD_DIR"
+    sha256sum protected-manifest.json approved-observations.json inspection-input.json
+  )
+  sha256sum "$PROOF_DIR/policy.yaml"
   echo "== downloaded artifact hashes =="
   (cd "$EVIDENCE_DIR/artifacts" && sha256sum \
     inspection-report.json denial-record.json protected-manifest.json \
@@ -343,10 +362,12 @@ print("write_attempt_errno=", report["write_attempt"]["errno"])
 print("downloaded_protected_matches_source=true")
 PY
 
-python3 "$PROOF_DIR/protected_inspection.py" "$EVIDENCE_DIR" \
-  --run-id "$RUN_ID" --expected-manifest-sha256 "$source_sha" \
-  --widget-record "$EVIDENCE_DIR/inspection-widget.json" \
-  > "$EVIDENCE_DIR/host-verification-module.txt" 2>&1
+verifier=(python3 "$PROOF_DIR/protected_inspection.py" "$EVIDENCE_DIR"
+  --run-id "$RUN_ID" --expected-manifest-sha256 "$source_sha")
+if [[ "${OPENSHELL_SKIP_WIDGET:-}" != "1" ]]; then
+  verifier+=(--widget-record "$EVIDENCE_DIR/inspection-widget.json")
+fi
+"${verifier[@]}" > "$EVIDENCE_DIR/host-verification-module.txt" 2>&1
 
 run_capture "$EVIDENCE_DIR/sandbox-logs.txt" \
   "$OPEN_SHELL" logs "$SANDBOX_NAME" -n 500 --level debug
@@ -376,5 +397,6 @@ if [[ -n "${GATEWAY_PID:-}" ]] && kill -0 "$GATEWAY_PID" 2>/dev/null; then
   GATEWAY_PID=""
 fi
 
+printf '%s\n' "producer=docs/openshell-proof/run-proof.sh" > "$EVIDENCE_DIR/producer.txt"
 printf 'proof_status=verified\n' >> "$EVIDENCE_DIR/assertions.txt"
 printf 'Evidence written to %s\n' "$EVIDENCE_DIR"

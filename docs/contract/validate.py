@@ -90,11 +90,22 @@ def expect_listed_files(manifest: dict) -> None:
         listed.add(FIXTURES / entry["path"])
     for entry in manifest["rpc"]:
         listed.add(FIXTURES / entry["path"])
+    for entry in manifest.get("inspectionPayloads", []):
+        listed.add(FIXTURES / entry["path"])
+    for entry in manifest.get("invalidInspectionPayloads", []):
+        listed.add(FIXTURES / entry["path"])
     listed.add(FIXTURES / manifest["freshnessVectors"])
     listed.add(FIXTURES / manifest["invocationVectors"])
 
     actual = set()
-    for subdir in ("payloads", "invalid", "rpc", "freshness", "invocation"):
+    for subdir in (
+        "payloads",
+        "invalid",
+        "rpc",
+        "freshness",
+        "invocation",
+        "inspection",
+    ):
         directory = FIXTURES / subdir
         if not directory.is_dir():
             fail(f"missing fixture directory {subdir}")
@@ -270,6 +281,28 @@ def validate_invocation(manifest: dict) -> int:
     return len(document["cases"])
 
 
+def validate_inspection(manifest: dict) -> tuple[int, int]:
+    valid = manifest.get("inspectionPayloads", [])
+    invalid = manifest.get("invalidInspectionPayloads", [])
+    for entry in valid:
+        path = FIXTURES / entry["path"]
+        document = load_json(path)
+        errors = validation_errors(document, entry["schema"])
+        if errors:
+            fail(f"{entry['path']} should be valid: {format_errors(errors)}")
+        if document.get("photographicRecognition") is True:
+            fail(f"{entry['path']} must not claim photographic recognition")
+        if document.get("trustedExecution") is True:
+            fail(f"{entry['path']} representative must not claim trusted execution")
+    for entry in invalid:
+        path = FIXTURES / entry["path"]
+        document = load_json(path)
+        errors = validation_errors(document, entry["schema"])
+        if not errors:
+            fail(f"{entry['path']} should be rejected ({entry['reason']})")
+    return len(valid), len(invalid)
+
+
 def main() -> int:
     manifest = load_json(MANIFEST)
     if manifest.get("schema") != "clawcopter.contract-fixtures.v1":
@@ -281,11 +314,13 @@ def main() -> int:
     rpc = validate_rpc(manifest)
     freshness = validate_freshness(manifest)
     invocation = validate_invocation(manifest)
+    inspection_valid, inspection_invalid = validate_inspection(manifest)
 
     print(
         f"OK: {payloads} valid payloads, {invalid} rejected invalid payloads, "
         f"{rpc} RPC envelopes, {freshness} freshness cases, "
-        f"{invocation} invocation cases"
+        f"{invocation} invocation cases, {inspection_valid} inspection payloads, "
+        f"{inspection_invalid} rejected inspection payloads"
     )
     return 0
 

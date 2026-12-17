@@ -392,7 +392,11 @@ def verify_evidence_dir(
 
 
 def ground_station_record(summary: dict) -> dict:
-    """Build the widget record from a verifier summary. Never upgrades a fixture."""
+    """Build the legacy static-proof widget record. Never upgrades a fixture.
+
+    The kitchen field here is only a sealed-manifest backstop. The Flyby
+    demonstration's offending segment comes from mission-check via flyby_verify.
+    """
     if summary.get("ok") is not True:
         raise VerificationError("refusing a ground-station record for a failed verification")
     kind = summary.get("evidence_kind")

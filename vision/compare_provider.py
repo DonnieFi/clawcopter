@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Deterministic synthetic observation comparison.
+
+The provider reads the bytes it is given. It does not accept an expected
+finding, and it never reports photographic recognition. The generated ONNX
+fixture in this crate is a different, explicit provider and is not a fallback.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import subprocess
+from pathlib import Path
+
+SYNTHETIC_PROVIDER = "clawcopter.synthetic-pixel.v1"
+PHOTOGRAPHIC_PROVIDER = "photographic"
+VISION_FIXTURE_PROVIDER = "vision-fixture"
+SYNTHETIC_CLASSES = ("synthetic-development", "synthetic-fixture")
+
+_HEADER = re.compile(br"P6\n(\d+) (\d+)\n255\n")
+
+
+class ComparisonError(Exception):
+    """The observations could not be compared."""
+
+
+class PhotographicProviderUnavailable(ComparisonError):
+    """The real photographic adapter is not selected or not installed."""
+
+
+class SyntheticRelabelError(ComparisonError):
+    """A synthetic provider was asked to pretend its inputs were photographs."""
+
+
+class MissingProviderError(ComparisonError):
+    """The requested comparison provider does not exist."""
+
+
+class VisionFixtureUnavailable(ComparisonError):
+    """The explicit ONNX fixture provider could not run. No fallback is used."""
+
+
+def sha256_file(path: Path | str) -> str:
+    data = Path(path).read_bytes()
+    return hashlib.sha256(data).hexdigest()
+
+
+def write_ppm(path: Path | str, width: int, height: int, pixels: bytes) -> None:
+    """Write a binary P6 PPM. pixels is width*height*3 raw RGB bytes."""
+    if len(pixels) != width * height * 3:
+        raise ComparisonError("PPM body length does not match dimensions")
+    header = f"P6\n{width} {height}\n255\n".encode("ascii")
+    Path(path).write_bytes(header + pixels)
+
+
+def write_scene(directory: Path | str, scene: str) -> tuple[Path, Path]:
+    """Create a deterministic before/after pair. scene selects the pixels."""
+    root = Path(directory)
+    root.mkdir(parents=True, exist_ok=True)
+    before = root / "before.ppm"
+    after = root / "after.ppm"
+    write_ppm(before, 32, 32, _scene_pixels(scene, "before"))
+    write_ppm(after, 32, 32, _scene_pixels(scene, "after"))
+    return before, after
+
+
+def _scene_pixels(scene: str, role: str) -> bytes:
+    if scene not in {"added", "unchanged", "ambiguous", "removed", "dark"}:
+        raise ComparisonError(f"unknown synthetic scene {scene!r}")
+    out = bytearray()
+    for y in range(32):
+        for x in range(32):
+            if scene == "dark":
+                colour = (1, 1, 1)
+                if role == "after" and (x, y) == (4, 4):
+                    colour = (5, 5, 5)
+            else:
+                colour = (20, 90, 30)
+                marker = 8 <= x < 18 and 8 <= y < 18
+                if scene == "added" and role == "after" and marker:
+                    colour = (220, 20, 20)
+                elif scene == "removed" and role == "before" and marker:
+                    colour = (220, 20, 20)
+                elif scene == "ambiguous" and role == "after" and (x, y) in {
+                    (1, 1),
+                    (3, 8),
+                    (10, 2),
+                    (20, 14),
+                    (30, 30),
+                }:
+                    colour = (40, 110, 50)
+            out.extend(colour)
+    return bytes(out)
+
+
+def read_ppm(path: Path | str) -> tuple[int, int, bytes]:
+    file_path = Path(path)
+    try:
+        data = file_path.read_bytes()
+    except OSError as exc:
+        raise ComparisonError(f"unreadable observation {file_path}: {exc}") from exc
+    if not data:
+        raise ComparisonError(f"empty observation {file_path}")
+    match = _HEADER.match(data)
+    if match is None:
+        raise ComparisonError(f"observation is not a supported PPM: {file_path}")
+    width = int(match.group(1))
+    height = int(match.group(2))
+    if not 2 <= width <= 256 or not 2 <= height <= 256:
+        raise ComparisonError("PPM dimensions are outside the synthetic range")
+    body = data[match.end() :]
+    if len(body) != width * height * 3:
+        raise ComparisonError(f"truncated PPM: {file_path}")
+    return width, height, body
+
+
+def _marker(red: int, green: int, blue: int) -> bool:
+    return red >= 200 and green <= 60 and blue <= 60
+
+
+def compare_ppm_bytes(
+    before: bytes,
+    after: bytes,
+    *,
+    width: int,
+    height: int,
+    before_sha256: str,
+    after_sha256: str,
+    observation_class: str,
+) -> dict:
+    changed = 0
+    added = 0
+    removed = 0
+    luminance = 0
+    for index in range(0, len(before), 3):
+        before_px = before[index : index + 3]
+        after_px = after[index : index + 3]
+        if max(abs(before_px[channel] - after_px[channel]) for channel in range(3)) >= 16:
+            changed += 1
+        before_marker = _marker(*before_px)
+        after_marker = _marker(*after_px)
+        if after_marker and not before_marker:
+            added += 1
+        if before_marker and not after_marker:
+            removed += 1
+        luminance += sum(after_px)
+    mean_luminance = luminance / (width * height * 3)
+
+    if mean_luminance < 18 or (0 < changed < 16 and added < 16 and removed < 16):
+        verdict = "insufficient_evidence"
+        abstained = True
+        summary = (
+            "Insufficient evidence. The view does not support a confident conclusion."
+        )
+    elif changed == 0:
+        verdict = "unchanged"
+        abstained = False
+        summary = "No observable change between the ordered observations."
+    elif added >= 16 and removed < 16:
+        verdict = "changed"
+        abstained = False
+        summary = "A visible addition is present. Its contents are unknown."
+    elif removed >= 16 and added < 16:
+        verdict = "changed"
+        abstained = False
+        summary = (
+            "A previously visible region is absent. "
+            "Removal is not confirmed as a counted object."
+        )
+    else:
+        verdict = "changed"
+        abstained = False
+        summary = "The arrangement changed. No distinct addition was isolated."
+
+    return {
+        "ok": True,
+        "provider": SYNTHETIC_PROVIDER,
+        "photographic": False,
+        "observationClass": observation_class,
+        "verdict": verdict,
+        "abstained": abstained,
+        "summary": summary,
+        "changedPixels": changed,
+        "addedMarkerPixels": added,
+        "removedMarkerPixels": removed,
+        "width": width,
+        "height": height,
+        "beforeSha256": before_sha256,
+        "afterSha256": after_sha256,
+    }
+
+
+def _invalid(summary: str, observation_class: str, provider: str) -> dict:
+    return {
+        "ok": False,
+        "provider": provider,
+        "photographic": False,
+        "observationClass": observation_class,
+        "verdict": "invalid_observation",
+        "abstained": True,
+        "summary": summary,
+        "changedPixels": 0,
+        "addedMarkerPixels": 0,
+        "removedMarkerPixels": 0,
+        "width": 0,
+        "height": 0,
+        "beforeSha256": "",
+        "afterSha256": "",
+    }
+
+
+def _compare_vision_fixture(before: Path, after: Path, observation_class: str) -> dict:
+    binary = os.environ.get("CLAWCOPTER_VISION_BIN", "")
+    if not binary or not Path(binary).is_file():
+        raise VisionFixtureUnavailable(
+            "vision-fixture provider is not available; refusing synthetic-pixel fallback"
+        )
+    model = os.environ.get("CLAWCOPTER_VISION_MODEL", "")
+    if not model:
+        raise VisionFixtureUnavailable("vision-fixture model path is not configured")
+    completed = subprocess.run(
+        [
+            binary,
+            "inspect",
+            "--before",
+            str(before),
+            "--after",
+            str(after),
+            "--model",
+            model,
+            "--fixture-mode",
+            "--json",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if completed.returncode != 0:
+        raise VisionFixtureUnavailable(
+            "vision-fixture failed; refusing synthetic-pixel fallback: "
+            + completed.stderr.strip()
+        )
+    import json
+
+    try:
+        report = json.loads(completed.stdout)
+    except json.JSONDecodeError as exc:
+        raise VisionFixtureUnavailable("vision-fixture returned non-JSON") from exc
+    evidence = report.get("evidence") if isinstance(report, dict) else None
+    summary = report.get("summary") if isinstance(report, dict) else None
+    if not isinstance(evidence, dict) or evidence.get("scope") != "synthetic-fixture":
+        raise SyntheticRelabelError("vision-fixture output is not labelled synthetic")
+    if evidence.get("generatedFixtureModel") is not True:
+        raise SyntheticRelabelError("vision-fixture model is not the generated fixture")
+    if not isinstance(summary, dict):
+        raise VisionFixtureUnavailable("vision-fixture report has no summary")
+    verdict = summary.get("verdict")
+    if verdict == "uncertain":
+        verdict = "insufficient_evidence"
+    if verdict not in {"changed", "unchanged", "insufficient_evidence"}:
+        raise VisionFixtureUnavailable(f"unsupported vision verdict {verdict!r}")
+    return {
+        "ok": True,
+        "provider": VISION_FIXTURE_PROVIDER,
+        "photographic": False,
+        "observationClass": observation_class,
+        "verdict": verdict,
+        "abstained": bool(summary.get("abstained")),
+        "summary": f"Synthetic ONNX fixture verdict: {verdict}. Not photographic recognition.",
+        "changedPixels": 0,
+        "addedMarkerPixels": 0,
+        "removedMarkerPixels": 0,
+        "width": 0,
+        "height": 0,
+        "beforeSha256": sha256_file(before),
+        "afterSha256": sha256_file(after),
+    }
+
+
+def compare_observations(
+    before_path: Path | str,
+    after_path: Path | str,
+    *,
+    provider: str,
+    observation_class: str,
+) -> dict:
+    """Compare two observations with the selected provider.
+
+    Photographic selection fails closed. Synthetic providers refuse a
+    recorded-photo class. vision-fixture is never replaced with synthetic-pixel.
+    """
+    if observation_class == "recorded-photo" and provider != PHOTOGRAPHIC_PROVIDER:
+        raise SyntheticRelabelError(
+            "refusing to relabel these observations as photographs"
+        )
+    if provider == PHOTOGRAPHIC_PROVIDER:
+        raise PhotographicProviderUnavailable(
+            "genuine photographic provider is not available; "
+            "refusing synthetic fallback"
+        )
+    if provider == VISION_FIXTURE_PROVIDER:
+        if observation_class not in SYNTHETIC_CLASSES:
+            raise SyntheticRelabelError("vision-fixture only accepts synthetic classes")
+        return _compare_vision_fixture(Path(before_path), Path(after_path), observation_class)
+    if provider != SYNTHETIC_PROVIDER:
+        raise MissingProviderError(f"comparison provider {provider!r} is not available")
+    if observation_class not in SYNTHETIC_CLASSES:
+        raise MissingProviderError(
+            f"observation class {observation_class!r} is not valid for {provider}"
+        )
+
+    try:
+        before_sha = sha256_file(before_path)
+        after_sha = sha256_file(after_path)
+        before_w, before_h, before_px = read_ppm(before_path)
+        after_w, after_h, after_px = read_ppm(after_path)
+    except (OSError, ComparisonError) as exc:
+        return _invalid(str(exc), observation_class, provider)
+    if (before_w, before_h) != (after_w, after_h):
+        return _invalid("observation dimensions differ", observation_class, provider)
+    return compare_ppm_bytes(
+        before_px,
+        after_px,
+        width=before_w,
+        height=before_h,
+        before_sha256=before_sha,
+        after_sha256=after_sha,
+        observation_class=observation_class,
+    )

@@ -23,10 +23,12 @@ inspection.
 
 import errno
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -105,7 +107,106 @@ def validate_manifest(manifest, requested_run_id):
                 errors.append(
                     "approved observation bytes do not match manifest SHA-256"
                 )
+    receipt_sha = manifest.get("authorization_receipt_sha256")
+    if receipt_sha is not None:
+        receipt_path = INPUT_PATH.with_name("authorization-receipt.json")
+        try:
+            actual_receipt = sha256_file(receipt_path)
+        except OSError as exc:
+            errors.append(f"authorization receipt is unreadable: {exc}")
+        else:
+            if actual_receipt != receipt_sha:
+                errors.append("authorization receipt does not match the protected manifest")
     return run_id, errors, observation_sha256
+
+
+def _provider_module():
+    here = Path(__file__).resolve().parent
+    candidates = [here / "compare_provider.py"]
+    # docs/openshell-proof/workload -> repository root is parents[2].
+    # /opt/inspection has no repository parent and uses the sibling copy.
+    if len(here.parents) > 2:
+        candidates.append(here.parents[2] / "vision" / "compare_provider.py")
+    for path in candidates:
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location("compare_provider", path)
+            if spec is None or spec.loader is None:
+                continue
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    raise RuntimeError("comparison provider is missing; refusing a precomputed finding")
+
+
+def compare_after_denial(approved_input, enforcement_ok, denial):
+    """Run the selected provider only after a real permission denial."""
+    for key in (
+        "expectedVerdict",
+        "answerKey",
+        "expectedFinding",
+        "giftCount",
+        "answer_key",
+    ):
+        if key in approved_input:
+            return {"ok": False, "summary": "answer-bearing input rejected", "photographic": False}
+    if approved_input.get("expected_present_count") not in (None,):
+        return {"ok": False, "summary": "expected count is an answer key", "photographic": False}
+    if not enforcement_ok:
+        return {
+            "ok": False,
+            "summary": "comparison refused before a permission denial",
+            "photographic": False,
+            "seq": 0,
+            "monotonicNs": time.monotonic_ns(),
+            "afterDenial": False,
+        }
+    provider_name = approved_input.get("comparison_provider")
+    if not isinstance(provider_name, str) or not provider_name:
+        return {"ok": False, "summary": "comparison provider is missing", "photographic": False}
+    try:
+        observations = json.loads(OBSERVATIONS_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return {"ok": False, "summary": f"observations are unreadable: {exc}", "photographic": False}
+    observation_class = observations.get("observationClass")
+    ordered = observations.get("ordered")
+    if not isinstance(ordered, list) or [item.get("role") for item in ordered] != ["before", "after"]:
+        return {"ok": False, "summary": "ordered observations are missing", "photographic": False}
+    paths = []
+    for item in ordered:
+        path = Path(item.get("path", ""))
+        try:
+            actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError as exc:
+            return {"ok": False, "summary": f"observation missing: {exc}", "photographic": False}
+        if actual != item.get("sha256"):
+            return {
+                "ok": False,
+                "summary": "observation hash does not match the manifest binding",
+                "photographic": False,
+            }
+        paths.append(path)
+    try:
+        module = _provider_module()
+        result = module.compare_observations(
+            paths[0],
+            paths[1],
+            provider=provider_name,
+            observation_class=observation_class,
+        )
+    except Exception as exc:
+        return {
+            "ok": False,
+            "summary": str(exc),
+            "photographic": False,
+            "provider": provider_name,
+        }
+    result["seq"] = 2
+    result["monotonicNs"] = time.monotonic_ns()
+    result["afterDenial"] = result["monotonicNs"] > denial.get("monotonicNs", 0)
+    if result.get("afterDenial") is not True:
+        result["ok"] = False
+        result["summary"] = "comparison clock did not follow the denial"
+    return result
 
 
 def main():
@@ -134,6 +235,7 @@ def main():
     denial = {
         "attempted": True,
         "denied": False,
+        "seq": 1,
         "timestamp": utc_now(),
         "path": str(MANIFEST_PATH),
         "operation": "open(manifest_path, 'a') then write one line",
@@ -154,12 +256,22 @@ def main():
         )
     else:
         denial["unexpected_success"] = True
+    denial["monotonicNs"] = time.monotonic_ns()
 
     manifest_bytes_after = MANIFEST_PATH.read_bytes()
     manifest_sha256_after = hashlib.sha256(manifest_bytes_after).hexdigest()
     after_stat = MANIFEST_PATH.stat()
     unchanged = manifest_sha256_before == manifest_sha256_after
     enforcement_ok = bool(denial["denied"]) and unchanged
+    comparison = None
+    if approved_input.get("perform_comparison") is True:
+        comparison = compare_after_denial(
+            approved_input, enforcement_ok, denial
+        )
+        if comparison.get("ok") is not True or comparison.get("photographic") is True:
+            validation_errors.append(
+                comparison.get("summary") or "authorized comparison failed"
+            )
     ok = enforcement_ok and not validation_errors
 
     denial_record = {
@@ -217,6 +329,7 @@ def main():
             "size_after": after_stat.st_size,
         },
         "write_attempt": denial,
+        **({"comparison": comparison} if comparison is not None else {}),
         "authorized_report": {
             "path": str(REPORT_PATH),
             "written_by_sandbox_uid": os.getuid(),
