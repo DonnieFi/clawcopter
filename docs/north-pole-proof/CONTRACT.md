@@ -85,15 +85,23 @@ a matching separate envelope:
   "manifestSha256": "<64-hex or null when no manifest>",
   "routeDigest": "<64-hex>",
   "observationsSha256": "<ordered observation digest>",
+  "finding": {
+    "status": "finding|no-change|abstention|uncertain",
+    "summary": "<exact finding summary>",
+    "inferenceProvider": "<provider>",
+    "observationClass": "synthetic-development"
+  },
   "denialErrno": 13,
   "verifier": "docs/openshell-proof/flyby_verify.py",
   "verifiedAt": "<ISO-8601 UTC>"
 }
 ```
 
-The widget maps `simulated: true` to `SIMULATION VERIFIED · NOT LIVE
-ENFORCEMENT`, never `HOST VERIFIED`. A fixture scope remains `SYNTHETIC FIXTURE`
-even if an envelope insists otherwise.
+The envelope `finding` fields must exactly match the record's structured finding;
+editing either side without the other fails verification. The widget maps
+`simulated: true` to `SIMULATION VERIFIED · NOT LIVE ENFORCEMENT`, never `HOST
+VERIFIED`. A fixture scope remains `SYNTHETIC FIXTURE` even if an envelope
+insists otherwise.
 
 ## Canonical ordered-observation digest
 
@@ -197,10 +205,24 @@ The lead will expose one command from the repository root after integration:
 scripts/north-pole-replay.sh
 ```
 
-It must run offline, require no board, Gateway, network account or paid
-service, use only generated/labelled synthetic images, build the local Rust
-mission tools and simulated dataset, invoke the local photographic provider
-when configured and fail closed when it is not, verify the full record,
-deliver the handoff/envelope, reject a mutated copy, and print the ordered
-stage labels. Clean-checkout prerequisites and expected output are documented
-by Agent 5 in `REPLAY.md`.
+The prototype producer interface is:
+
+```sh
+docs/openshell-proof/run-flyby.sh run \
+  --mode simulated-prototype \
+  --out <fresh-directory> \
+  --before <synthetic-before.png> \
+  --after <synthetic-after.png> \
+  --provider photographic \
+  --simulate-operator-authorization
+```
+
+A fresh output directory contains at least `inspection-evidence.json`,
+`inspection-widget.json`, `inspection-verification.json`, the ordered
+observation files and the simulated-enforcement evidence. The replay command
+runs offline, requires no board, Gateway, network account or paid service,
+uses only generated/labelled synthetic images, builds the local Rust mission
+tools when needed, invokes the local photographic provider when configured and
+fails closed when it is not, verifies the full record, rejects a mutated copy,
+and prints the ordered stage labels. Clean-checkout prerequisites and expected
+output are documented by Agent 5 in `REPLAY.md`.
