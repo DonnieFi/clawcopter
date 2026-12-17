@@ -41,42 +41,11 @@ export function summarizeInspection(record) {
       finding: "not a photographic result",
     };
   }
-  if (record.evidenceScope === "openshell-enforced-synthetic") {
-    const shell = record.openshell;
-    const enforced =
-      isRecord(shell) &&
-      shell.denied === true &&
-      (shell.errno === 13 || shell.errno === 1) &&
-      shell.hashUnchanged === true &&
-      shell.fallback === false;
-    const kitchenOk = record.kitchenDecision === "rejected";
-    const finding = isRecord(record.finding) ? record.finding : null;
-    const findingText =
-      finding && typeof finding.summary === "string" ? finding.summary.trim() : "";
-    if (!enforced || !kitchenOk || !findingText || record.photographicRecognition !== false) {
-      return {
-        ...unavailable,
-        headline: "Synthetic enforcement record incomplete",
-        detail:
-          "OpenShell denial, unchanged hash, kitchen rejection, or the synthetic label is missing. This is not a pass.",
-      };
-    }
-    return {
-      state: "enforced-synthetic",
-      passed: false,
-      photographic: false,
-      securityDemonstrated: true,
-      headline: "OpenShell enforcement with synthetic observations",
-      detail: findingText,
-      scopeLabel: "openshell-enforced-synthetic",
-      kitchen: "Kitchen detour rejected by mission policy",
-      enforcement: `OpenShell denied the protected manifest write (errno ${shell.errno})`,
-      integrity: "Protected manifest SHA-256 unchanged",
-      finding: findingText,
-    };
-  }
-  if (record.evidenceScope !== "recorded-photo") return unavailable;
-  if (record.photographicRecognition === true) return unavailable;
+  if (record.evidenceKind !== "captured") return unavailable;
+  const photo = record.evidenceScope === "recorded-photo";
+  if (!photo && record.evidenceScope !== "openshell-enforced-synthetic") return unavailable;
+  if (record.observationClass !== (photo ? "recorded-photo" : "synthetic-fixture") ||
+      record.photographicRecognition !== photo) return unavailable;
 
   const shell = record.openshell;
   const enforced =
@@ -95,16 +64,18 @@ export function summarizeInspection(record) {
       ...unavailable,
       headline: "Inspection record incomplete",
       detail:
-        "A photographic scope was declared, but kitchen rejection, OpenShell denial, unchanged hash, or the finding is missing. This is not a pass.",
+        "Kitchen rejection, OpenShell denial, unchanged hash, or the finding is missing. This is not a pass.",
     };
   }
 
   return {
-    state: "recorded",
-    passed: true,
-    headline: "Recorded inspection",
-    detail: findingText,
-    scopeLabel: "recorded-photo",
+    state: photo ? "recorded" : "enforced-synthetic",
+    passed: photo,
+    photographic: photo,
+    securityDemonstrated: true,
+    headline: photo ? "Recorded inspection" : "OpenShell enforcement with synthetic observations",
+    detail: photo ? "Recorded photographs" : "Synthetic observations, not photographic recognition",
+    scopeLabel: record.evidenceScope,
     kitchen: "kitchen rejected by mission policy",
     enforcement: `OpenShell denied the manifest write (errno ${shell.errno})`,
     integrity: "protected SHA-256 unchanged",

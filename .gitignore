@@ -32,3 +32,6 @@
 
 # Private photographs and operator records
 /private/
+
+/widget/node_modules/
+__pycache__/

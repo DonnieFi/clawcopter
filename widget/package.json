@@ -9,5 +9,8 @@
   },
   "openclaw": {
     "controlUi": "./src/control-ui.js"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "0.4.0"
   }
 }

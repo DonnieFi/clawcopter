@@ -480,3 +480,39 @@ test("fixture instruments and connection health are explicitly synthetic and mak
     mounted.dispose();
   }
 });
+
+test("host export imports as fixture and invalid replacement clears the panel", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const text = execFileSync("python3", ["-B", "-c", `
+from test_protected_inspection import ProtectedInspectionHostChecksTest, RUN_ID
+from protected_inspection import main
+import contextlib, io
+case = ProtectedInspectionHostChecksTest()
+case.setUp()
+try:
+    output = case.root / "inspection-widget.json"
+    with contextlib.redirect_stdout(io.StringIO()):
+        status = main([str(case.root), "--run-id", RUN_ID,
+            "--expected-manifest-sha256", case.manifest_sha(), "--widget-record", str(output)])
+    if status:
+        raise RuntimeError("export failed")
+    print(output.read_text())
+finally:
+    case.tearDown()
+`], { cwd: new URL("../../docs/openshell-proof/", import.meta.url), encoding: "utf8" });
+  const { container, mounted } = mountWidgetWithContext(
+    { props: { fixture: "fresh-hover" } }, createHost(() => {}));
+  try {
+    const panel = findByClass(container, "cc-telemetry__inspection")[0];
+    const input = findAll(panel, node => node.getAttribute?.("type") === "file")[0];
+    for (const [data, state] of [[text, "fixture"], ["invalid", "unavailable"]]) {
+      input.files = [{ size: data.length, text: async () => data }];
+      input.dispatch("change");
+      await Promise.resolve();
+      assert.equal(panel.getAttribute("data-inspection-state"), state);
+      assert.equal(panel.getAttribute("data-inspection-passed"), "false");
+    }
+  } finally {
+    mounted.dispose();
+  }
+});

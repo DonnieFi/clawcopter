@@ -345,6 +345,7 @@ PY
 
 python3 "$PROOF_DIR/protected_inspection.py" "$EVIDENCE_DIR" \
   --run-id "$RUN_ID" --expected-manifest-sha256 "$source_sha" \
+  --widget-record "$EVIDENCE_DIR/inspection-widget.json" \
   > "$EVIDENCE_DIR/host-verification-module.txt" 2>&1
 
 run_capture "$EVIDENCE_DIR/sandbox-logs.txt" \

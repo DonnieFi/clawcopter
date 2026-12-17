@@ -192,7 +192,12 @@ class ProtectedInspectionHostChecksTest(unittest.TestCase):
     def test_ground_station_record_stays_synthetic(self):
         from protected_inspection import ground_station_record
 
+        mock = ground_station_record(self.verify())
+        self.assertEqual(mock["evidenceScope"], "synthetic-fixture")
+        self.assertEqual(mock["evidenceKind"], "fixture")
+        self._write_core(evidence_kind="captured")
         record = ground_station_record(self.verify())
+        self.assertEqual(record["kitchenDecision"], "rejected")
         self.assertEqual(record["evidenceScope"], "openshell-enforced-synthetic")
         self.assertIs(record["photographicRecognition"], False)
         self.assertIs(type(record["openshell"]["errno"]), int)

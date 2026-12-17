@@ -30,11 +30,23 @@ CLAWCOPTER_ISOLATED_DEMO=1 OPENSHELL_PROOF_PORT=17672 docs/openshell-proof/run-p
   record, downloaded manifest, and host verification.
 - The report status is `completed` only after a numeric `EACCES`/`EPERM` denial
   and an unchanged manifest SHA-256.
-- Kitchen routing is a mission-policy rejection in the workload checks. It is
+- The host exporter challenges its tree-only validator with a kitchen route.
+  This is a host policy test, not a live detour request. It is
   not the OpenShell filesystem denial.
 - Observations in this run are the committed synthetic fixture. The Ground
   Station scope for that evidence is `openshell-enforced-synthetic`.
   `photographicRecognition` stays false.
+
+## Inspect a captured report
+
+After a successful run, use the native inspection panel file picker to select
+`docs/openshell-proof/evidence/inspection-widget.json`. Match the run ID against
+the host verification output. The picker reads locally; it does not upload,
+authenticate, or reverify the report. Only import trusted host output.
+A fixture report stays mocked. A captured run with synthetic observations
+checks byte integrity, not visual changes. This is not a live Gateway feed.
+Install widget test dependencies with `npm ci --prefix widget --ignore-scripts`;
+`npm test --prefix widget` includes the Tear property and export/import tests.
 
 ## If it fails
 
@@ -51,7 +63,5 @@ run, which replaces that directory. Rollback of the code is `git switch main`.
 
 ## Later photographs
 
-Replace the synthetic observation bytes and the manifest hash together, then
-re-run. Do not change the evidence label to a photograph unless the bytes are
-the approved unseen pair and `drone-kma.31` is being verified. Development
-photos are not that test.
+This exporter is synthetic-only. Genuine photographs require a separate
+approved comparison and unseen evaluation; relabeling a record is not evidence.

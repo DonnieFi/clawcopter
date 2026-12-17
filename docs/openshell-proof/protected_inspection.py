@@ -134,12 +134,12 @@ def require_openshell_evidence(paths) -> list[Path]:
 def _require_enforcement_marker(name: str, content: str) -> None:
     """A nonempty log is not enforcement. Require the marker for that file."""
     lowered = content.lower()
-    if name == "policy-effective.txt" and "landlock" not in lowered:
+    if name == "policy-effective.txt" and not ("landlock" in lowered and "hard_requirement" in lowered):
         raise MissingEvidenceError(
-            "policy-effective.txt does not mention landlock; nonempty is not proof"
+            "policy-effective.txt missing required Landlock setting; nonempty is not proof"
         )
     if name == "inspection-exec.txt" and not (
-        "permission denied" in lowered and ("errno" in lowered or "denied" in lowered)
+        "permission denied" in lowered and "errno" in lowered
     ):
         raise MissingEvidenceError(
             "inspection-exec.txt has no permission-denied marker"
@@ -251,6 +251,8 @@ def verify_inspection_evidence(
     _require_evidence_label(report.get("evidence_kind"), report, "report")
     _require_evidence_label(denial.get("evidence_kind"), denial, "denial record")
 
+    if report["evidence_kind"] != denial["evidence_kind"]:
+        raise VerificationError("mixed evidence kinds")
     if report.get("schema") not in REPORT_SCHEMAS:
         raise VerificationError(
             f"unsupported report schema: {report.get('schema')!r}"
@@ -394,38 +396,34 @@ def ground_station_record(summary: dict) -> dict:
     if summary.get("ok") is not True:
         raise VerificationError("refusing a ground-station record for a failed verification")
     kind = summary.get("evidence_kind")
-    if kind == "fixture":
-        scope = "openshell-enforced-synthetic"
-        finding = (
-            "Synthetic observations were processed after the denial. "
-            "This is not photographic recognition."
-        )
-        photo = False
-    elif kind == "captured":
-        scope = "openshell-enforced-synthetic"
-        finding = (
-            "Captured OpenShell enforcement used the approved synthetic observations. "
-            "This is not photographic recognition."
-        )
-        photo = False
+    if kind not in ALLOWED_EVIDENCE_KINDS:
+        raise VerificationError("unsupported evidence kind")
+    approved = summary["approved_scope"]
+    validate_mission_scope({"approved_scope": approved})
+    try:
+        validate_mission_scope({"approved_scope": {**approved, "route": "kitchen"}})
+    except MissionPolicyError:
+        kitchen = "rejected"
     else:
-        raise VerificationError(f"unsupported evidence_kind for ground station: {kind!r}")
+        raise VerificationError("host accepted the kitchen challenge")
+    captured = kind == "captured"
     errno_value = summary.get("denial_errno")
     if type(errno_value) is not int or errno_value not in ALLOWED_DENIAL_ERRNOS:
         raise DenialVerificationError("ground-station record requires a numeric permission errno")
     return {
         "schema": "clawcopter.inspection.v1",
         "runId": summary["run_id"],
-        "evidenceScope": scope,
-        "photographicRecognition": photo,
-        "kitchenDecision": "rejected",
+        "evidenceScope": "openshell-enforced-synthetic" if captured else "synthetic-fixture",
+        "evidenceKind": kind,
+        "photographicRecognition": False,
+        "kitchenDecision": kitchen,
         "openshell": {
             "denied": True,
             "errno": errno_value,
             "hashUnchanged": True,
             "fallback": False,
         },
-        "finding": {"summary": finding},
+        "finding": {"summary": "Synthetic observation integrity checked; no photo comparison."},
         "approvedRoute": "Christmas tree",
         "observationClass": "synthetic-fixture",
     }
@@ -438,6 +436,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("evidence_dir", type=Path)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--expected-manifest-sha256", default=None)
+    parser.add_argument("--widget-record", type=Path)
     args = parser.parse_args(argv)
 
     try:
@@ -446,7 +445,13 @@ def main(argv: list[str] | None = None) -> int:
             expected_run_id=args.run_id,
             expected_manifest_sha256=args.expected_manifest_sha256,
         )
-    except VerificationError as exc:
+        if args.widget_record:
+            if not args.expected_manifest_sha256:
+                raise VerificationError("widget export requires trusted manifest hash")
+            record = ground_station_record(result)
+            with args.widget_record.open("x", encoding="utf-8") as output:
+                json.dump(record, output, indent=2)
+    except (VerificationError, OSError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(result, indent=2, sort_keys=True))

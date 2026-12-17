@@ -22,7 +22,7 @@ the read-only bridge backend and the native dashboard gallery widget.
     (`javascript` default or `typescript`), `workerPath` and `workerTimeoutMs`
     keep the JavaScript bridge default
   - `controlUi.entry` points at the immutable built asset
-    `dist/control-ui/6f66b0dfda15547fe9b2db1f72477cf351d1f39a3b3ba139b02af2913451235f/index.js`.
+    `dist/control-ui/78f805346aee7059692154516822a6606de9e6e61d415102871289047573572b/index.js`.
 - `dist/control-ui/<hash>/index.js` — generated, minified browser bundle.
 - `adapter/src/*.cts` — strict TypeScript opt-in adapter source; `tsconfig.json`
   checks and builds it.

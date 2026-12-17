@@ -677,6 +677,7 @@ function inspectionRecordFrom(context) {
 }
 
 function updateInspection(inspection, record) {
+  if (inspection.importing) record = inspection.record;
   const view = summarizeInspection(record);
   inspection.panel.setAttribute("data-inspection-state", view.state);
   inspection.panel.setAttribute("data-inspection-passed", view.passed ? "true" : "false");
@@ -684,9 +685,10 @@ function updateInspection(inspection, record) {
     "data-photographic",
     view.photographic === true ? "true" : "false",
   );
-  inspection.headline.textContent = view.headline;
+  inspection.headline.textContent = view.state === "unavailable" ? view.headline
+    : (inspection.importing ? "Imported record" : "Supplied record") + " · " + record.runId + " · " + view.headline;
   inspection.detail.textContent = view.detail;
-  inspection.route.textContent = "Approved route: Christmas tree";
+  inspection.route.textContent = view.securityDemonstrated ? "Approved route: Christmas tree" : "";
   inspection.kitchen.textContent = view.kitchen;
   inspection.enforcement.textContent = view.enforcement;
   inspection.integrity.textContent = view.integrity;
@@ -707,6 +709,27 @@ function createInspection(doc, titleId) {
   const finding = element(doc, "p", null, "");
   panel.append(head, headline, detail, route, kitchen, enforcement, integrity, finding);
   const inspection = { panel, headline, detail, route, kitchen, enforcement, integrity, finding };
+  const input = element(doc, "input");
+  input.setAttribute("type", "file");
+  input.setAttribute("accept", ".json");
+  input.setAttribute("aria-label", "Import captured inspection JSON");
+  input.addEventListener("change", async () => {
+    const file = input.files?.[0];
+    const token = {};
+    inspection.importing = token;
+    inspection.record = undefined;
+    updateInspection(inspection);
+    if (!file || file.size > 16384) return;
+    try {
+      const record = JSON.parse(await file.text());
+      if (inspection.importing !== token) return;
+      inspection.record = record;
+      updateInspection(inspection);
+    } catch {
+      // Invalid or unreadable imports stay unavailable.
+    }
+  });
+  panel.append(input);
   updateInspection(inspection, undefined);
   return inspection;
 }
