@@ -121,6 +121,29 @@ test("a string errno is not OpenShell enforcement", () => {
   assert.equal(view.passed, false);
 });
 
+test("recorded scope without denial does not pass", () => {
+  const record = fullRecord();
+  record.openshell = { denied: false, errno: null, hashUnchanged: true, fallback: true };
+  const view = trusted(record);
+  assert.equal(view.passed, false);
+  assert.equal(view.state, "incomplete");
+  assert.equal(view.securityDemonstrated, false);
+});
+
+test("recorded evidence requires nonblank fields and numeric permission errors", () => {
+  for (const errno of [1, 13, true, "EPERM", 5]) {
+    const record = fullRecord();
+    record.openshell.errno = errno;
+    if (typeof errno === "number") record.openshell.errnoName = errno === 1 ? "EPERM" : "EACCES";
+    const view = trusted(record);
+    assert.equal(view.passed, errno === 1 || errno === 13);
+  }
+  for (const patch of [{ runId: " " }, { finding: { ...fullRecord().finding, summary: " " } }]) {
+    const view = trusted({ ...fullRecord(), ...patch });
+    assert.equal(view.passed, false);
+  }
+});
+
 test("imported or supplied JSON claiming trust remains unverified and never passes", () => {
   const record = fullRecord();
   for (const options of [
