@@ -179,7 +179,9 @@ function redactSensitive(value, seen = new Set()) {
         seen.add(value);
         const output = {};
         for (const [key, item] of Object.entries(value)) {
-            output[key] = SENSITIVE_KEY.test(key) ? REDACTED : redactSensitive(item, seen);
+            // Diagnostics reports a connection flag; Wi-Fi reports a private address under the same key.
+            const connectionFlag = key === 'gateway' && typeof item === 'boolean';
+            output[key] = !connectionFlag && SENSITIVE_KEY.test(key) ? REDACTED : redactSensitive(item, seen);
         }
         return output;
     }

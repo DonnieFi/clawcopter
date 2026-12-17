@@ -6,6 +6,15 @@
 
 ClawCopter is a motor-free test bench for an OpenClaw inspection agent. One ESP32 runs both the [ESP-Drone](https://github.com/espressif/esp-drone) attitude estimator and an [OpenClaw node](https://github.com/openclaw/esp-openclaw-node). The hardware is real. The motion is simulated.
 
+## Watch recorded video in Ground Station
+
+Open the native ClawCopter widget, choose **Choose local MP4 clips**, and press
+Play. Switch clips with the named buttons. Under **Compare local photos**, pick
+Before and After images and drag the slider. Use **Clear local media** to
+release the selections. Recordings stay in the browser and are not included
+in the plugin. They are separate from the reconstructed flight, live board
+diagnostics and verified inspection evidence.
+
 ## Operation Santa’s Flyby · planned demo
 
 Primary goal: the NVIDIA DGX Spark through the **North Pole Security Award**.
@@ -64,7 +73,7 @@ OpenShell controls access to resources. It doesn’t interpret a floor plan. A c
 
 ### 4. Review the inspection
 
-The planned Ground Station brings the camera comparison, virtual route and security records into one native OpenClaw dashboard. Each panel identifies its source: **live device diagnostics**, **simulated motion**, **recorded or synthetic observations**, and **verified enforcement events**. Missing evidence stays unavailable.
+Ground Station brings the camera comparison, virtual route and security records into one native OpenClaw dashboard. Each panel identifies its source: **live device diagnostics**, **simulated motion**, **recorded or synthetic observations**, and **verified enforcement events**. Missing evidence stays unavailable.
 
 ### Acceptance: one viewing, about 90 seconds
 

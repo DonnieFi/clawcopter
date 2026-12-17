@@ -27,6 +27,7 @@ import {
   INSPECTION_REHEARSAL_STAGES,
   buildSyntheticInspectionRecord,
 } from "./inspection-fixtures.mjs";
+import { mountRecorded } from "./recorded.js";
 import { mountFlightPanel } from "./house/panel.mjs";
 import { attemptKitchenEntry, evaluateSegment } from "./house/policy.mjs";
 import { mountHouseScene } from "./house/renderer.mjs";
@@ -58,6 +59,12 @@ const WIDGET_CSS = `
   line-height: 1.4;
 }
 .cc-telemetry * { box-sizing: border-box; }
+.cc-recordings { min-width: 0; overflow-wrap: anywhere; }
+.cc-recordings video:not([src]) { display: none !important; }
+.cc-house-host, .cc-local-pair, .cc-local-pair input { min-width: 0; max-width: 100%; }
+.cc-local-pair { margin: 10px 0; }
+.cc-local-pair label { margin: 8px 0; }
+.cc-telemetry summary { cursor: pointer; }
 .cc-telemetry__eyebrow {
   font-size: 0.72rem;
   font-weight: 700;
@@ -217,8 +224,8 @@ const WIDGET_CSS = `
 .cc-house-controls .cc-house-play, .cc-house-controls .cc-house-show { background: #10665f; color: white; }
 .cc-house-controls .cc-house-kitchen { color: #ffc7be; border-color: #a95953; }
 .cc-house-toggle, .cc-house-field { display: inline-flex; gap: 5px; align-items: center; }
-.cc-house-panel { display: grid; gap: 8px; border: 1px solid var(--cc-border); border-radius: 10px; padding: 10px; }
-.cc-house-scene:not(:empty) { height: clamp(300px, 52vw, 540px); overflow: hidden; }
+.cc-house-panel { display: grid; gap: 8px; border: 1px solid var(--cc-border); border-radius: 10px; padding: 10px; min-width: 0; }
+.cc-house-scene { min-height: 320px; height: clamp(320px, 42vw, 520px); overflow: hidden; }
 .cc-house-controls, .cc-house-toggles { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .cc-house-button, .cc-house-speed, .cc-house-view { font: inherit; }
 .cc-house-canvas, .cc-house-fallback { width: 100%; min-height: 280px; border-radius: 8px; background: #eef2f4; }
@@ -1088,6 +1095,54 @@ function renderObservationItem(doc, item, check) {
   return card;
 }
 
+// A manual pair is never submitted to the inspection verifier or reported as a finding.
+function mountLocalPair(doc, container) {
+  const files = [];
+  const listeners = [];
+  const preview = element(doc, "div");
+  const panel = element(doc, "details", "cc-local-pair");
+  panel.append(element(doc, "summary", null, "Compare local photos · manual review only"));
+  function release() {
+    for (const [input, change] of listeners) input.removeEventListener("change", change);
+    for (const url of files) if (url) URL.revokeObjectURL(url);
+    files.length = 0;
+    panel.remove();
+  }
+  for (const [i, role] of ["Before", "After"].entries()) {
+    const label = element(doc, "label", "cc-telemetry__control", role);
+    const input = element(doc, "input");
+    input.setAttribute("type", "file");
+    input.setAttribute("accept", "image/jpeg,image/png");
+    input.setAttribute("aria-label", role + " local photo");
+    const change = () => {
+      if (files[i]) URL.revokeObjectURL(files[i]);
+      files[i] = null;
+      preview.replaceChildren();
+      const file = input.files?.[0];
+      if (!file) return;
+      if (!["image/jpeg", "image/png"].includes(file.type)) {
+        preview.textContent = "Choose a JPEG or PNG photograph.";
+        return;
+      }
+      files[i] = URL.createObjectURL(file);
+      if (!files[0] || !files[1]) return;
+      const wipe = comparisonWipe(doc, {
+        label: "Local photos · not inspection evidence",
+        items: files.map(dataUri => ({ resource: { dataUri } })),
+      });
+      preview.append(wipe);
+      wipe.open = true;
+    };
+    input.addEventListener("change", change);
+    listeners.push([input, change]);
+    label.append(input);
+    panel.append(label);
+  }
+  panel.append(preview);
+  container.append(panel);
+  return release;
+}
+
 function comparisonWipe(doc, observations) {
   const details = element(doc, "details", "cc-compare");
   details.append(element(doc, "summary", null, `Compare before / after · ${observations.label}`));
@@ -1338,7 +1393,17 @@ function updateInspection(inspection, context) {
         ? INSPECTION_PROVENANCE.HOST_VERIFIED
         : INSPECTION_PROVENANCE.HOST_SUPPLIED;
   }
-  const view = summarizeInspection(record, { provenance, verification, now: Date.now() });
+  // Telemetry ticks must not destroy a comparison in progress or restart pending hashes.
+  const now = Date.now();
+  const last = inspection.lastInput;
+  if (last && last.record === record && last.verification === verification &&
+      last.provenance === provenance && now <= last.refreshAfter) return;
+  const view = summarizeInspection(record, { provenance, verification, now });
+  const deadlines = [view.expiresAt, view.authorization.expiresAt].map(value => Date.parse(value));
+  inspection.lastInput = {
+    record, verification, provenance,
+    refreshAfter: Math.min(Infinity, ...deadlines.filter(time => time >= now)),
+  };
   inspection.currentView = view;
   const checks = view.observations.items.map((item) =>
     item.valid && item.resource?.ok ? verifyObservationResourceHash(item) : null);
@@ -1734,7 +1799,7 @@ function fixtureModeRequested(context) {
   );
 }
 
-function buildCommonLayout(doc, rootTitleId) {
+function buildCommonLayout(doc, rootTitleId, housePlan) {
   const heading = element(doc, "header");
   const eyebrow = element(doc, "div", "cc-telemetry__eyebrow", "CLAWCOPTER · NATIVE DASHBOARD WIDGET");
   const title = element(doc, "h3", "cc-telemetry__title", "Board telemetry & simulated flight");
@@ -1753,6 +1818,27 @@ function buildCommonLayout(doc, rootTitleId) {
   hero.append(graphic.panel, groups);
   const instruments = createInstruments(doc);
   const camera = createCamera(doc, `${rootTitleId}-camera`);
+  const liveCamera = element(doc, "details");
+  liveCamera.append(element(doc, "summary", null, "Live camera · not connected"), camera.panel);
+  const recordings = element(doc, "div", "cc-recordings");
+  const media = element(doc, "div");
+  const clear = element(doc, "button", "cc-house-button", "Clear local media");
+  clear.setAttribute("type", "button");
+  recordings.append(media, clear);
+  let disposeVideo = mountRecorded(media);
+  let disposePhotos = mountLocalPair(doc, media);
+  function clearMedia() {
+    disposePhotos();
+    disposeVideo();
+    disposeVideo = mountRecorded(media);
+    disposePhotos = mountLocalPair(doc, media);
+  }
+  clear.addEventListener("click", clearMedia);
+  function disposeRecorded() {
+    clear.removeEventListener("click", clearMedia);
+    disposePhotos();
+    disposeVideo();
+  }
   const inspection = createInspection(doc, `${rootTitleId}-inspection`);
   const note = element(doc, "p", "cc-telemetry__note");
   const meta = element(doc, "p", "cc-telemetry__meta");
@@ -1760,21 +1846,29 @@ function buildCommonLayout(doc, rootTitleId) {
   const root = element(doc, "section", "cc-telemetry");
   root.setAttribute("aria-labelledby", rootTitleId);
   const houseHost = element(doc, "div", "cc-house-host");
-  const house = mountFlightPanel(houseHost, {
-    evaluateSegment,
-    attemptKitchenEntry,
-    mountHouseScene,
-  });
+  let house;
+  try {
+    house = mountFlightPanel(houseHost, {
+      evaluateSegment,
+      attemptKitchenEntry,
+      mountHouseScene,
+      plan: housePlan,
+    });
+  } catch (error) {
+    if (housePlan === undefined) throw error;
+    houseHost.replaceChildren(element(doc, "p", null, "House plan unavailable. No fallback route was loaded."));
+  }
   root.append(
     heading,
     banner,
+    recordings,
     status.status,
     connection.panel,
     hero,
     instruments.panel,
-    camera.panel,
-    inspection.panel,
     houseHost,
+    inspection.panel,
+    liveCamera,
     note,
     meta,
     footer,
@@ -1788,7 +1882,7 @@ function buildCommonLayout(doc, rootTitleId) {
     board,
     simulation,
     instruments,
-    camera,
+    disposeRecorded,
     inspection,
     note,
     meta,
@@ -1931,6 +2025,7 @@ function mountFixtureWidget(container, context, doc, layout, requestedFixture) {
     disposed = true;
     clearInterval(timer);
     select.removeEventListener("change", onSelect);
+    layout.disposeRecorded();
     layout.house?.dispose?.();
     layout.root.remove();
   };
@@ -2093,6 +2188,7 @@ function mountLiveWidget(container, context, doc, layout) {
     clearInterval(tickTimer);
     cancelInFlight();
     if (typeof unsubscribe === "function") unsubscribe();
+    layout.disposeRecorded();
     layout.house?.dispose?.();
     const signal = currentContext?.signal;
     if (signal && typeof signal.removeEventListener === "function") {
@@ -2112,6 +2208,7 @@ function mountLiveWidget(container, context, doc, layout) {
   return {
     update(next) {
       if (disposed) return;
+      layout.inspection.lastInput = null;
       currentContext = next;
       render();
     },
@@ -2133,7 +2230,11 @@ export function mountWidget(container, initialContext) {
   style.textContent = WIDGET_CSS;
 
   const rootTitleId = `cc-telemetry-title-${Math.random().toString(36).slice(2, 10)}`;
-  const layout = buildCommonLayout(doc, rootTitleId);
+  const layout = buildCommonLayout(
+    doc,
+    rootTitleId,
+    initialContext?.props?.widget?.props?.housePlan,
+  );
   container.append(style, layout.root);
 
   if (fixtureModeRequested(initialContext)) {

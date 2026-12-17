@@ -12,10 +12,14 @@ const CRUISE_ALTITUDE_M = 2.2;
 const EAST_SIDE_MARGIN_M = 0.8;
 const OPENING_BACK_MARGIN_M = 0.6;
 
-function clampTime(timeS) {
+export function replayDuration(dimensions) {
+  return dimensions.waypoints?.at(-1)?.timeS ?? RECONSTRUCTION_DURATION_S;
+}
+
+function clampTime(timeS, dimensions) {
   const numeric = Number.isFinite(timeS) ? timeS : 0;
   if (numeric < 0) return 0;
-  if (numeric > RECONSTRUCTION_DURATION_S) return RECONSTRUCTION_DURATION_S;
+  if (numeric > replayDuration(dimensions)) return replayDuration(dimensions);
   return numeric;
 }
 
@@ -24,6 +28,12 @@ function freezePosition(x, y, z) {
 }
 
 export function reconstructionKeyframes(dimensions = DEFAULT_HOUSE) {
+  if (Array.isArray(dimensions.waypoints) && dimensions.waypoints.length >= 2) {
+    return Object.freeze(dimensions.waypoints.map((frame) => Object.freeze({
+      timeS: frame.timeS,
+      position: freezePosition(frame.position.x, frame.position.y, frame.position.z),
+    })));
+  }
   const { boxes, table } = dimensions;
   const dining = boxes.dining;
   const living = boxes.living;
@@ -60,7 +70,7 @@ function interpolatePosition(from, to, alpha) {
 }
 
 export function sampleReconstruction(timeS, dimensions = DEFAULT_HOUSE) {
-  const clamped = clampTime(timeS);
+  const clamped = clampTime(timeS, dimensions);
   const frames = reconstructionKeyframes(dimensions);
 
   let index = frames.length - 1;
@@ -118,7 +128,7 @@ export function createPlayback(dimensions = DEFAULT_HOUSE) {
   }
 
   function seek(nextTimeS) {
-    timeS = clampTime(Number(nextTimeS));
+    timeS = clampTime(Number(nextTimeS), dimensions);
   }
 
   function restart() {
@@ -136,9 +146,9 @@ export function createPlayback(dimensions = DEFAULT_HOUSE) {
     if (!playing) return getState();
     const dt = Number(dtSeconds);
     if (!Number.isFinite(dt) || dt <= 0) return getState();
-    timeS = clampTime(timeS + dt * speed);
-    if (timeS >= RECONSTRUCTION_DURATION_S) {
-      timeS = RECONSTRUCTION_DURATION_S;
+    timeS = clampTime(timeS + dt * speed, dimensions);
+    if (timeS >= replayDuration(dimensions)) {
+      timeS = replayDuration(dimensions);
       playing = false;
     }
     return getState();

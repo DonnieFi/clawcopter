@@ -209,17 +209,19 @@ def _input(inspection_id: str, *, perform_comparison: bool) -> dict:
 def _place_scene(out: Path, scene: str, before: Path | None, after: Path | None) -> None:
     obs = out / "observations"
     obs.mkdir(mode=0o700)
+    if before is not None and after is not None:
+        shutil.copy2(before, obs / "before.ppm")
+        shutil.copy2(after, obs / "after.ppm")
+        return
     if scene == "invalid":
         (obs / "before.ppm").write_bytes(b"")
         (obs / "after.ppm").write_bytes(b"not-a-ppm")
         return
-    if scene == "files":
-        if before is None or after is None:
-            raise FlybyError("file observations require both paths")
-        shutil.copy2(before, obs / "before.ppm")
-        shutil.copy2(after, obs / "after.ppm")
-        return
-    _provider().write_scene(obs, scene)
+    provider = _provider()
+    try:
+        provider.write_scene(obs, scene)
+    except provider.ComparisonError as exc:
+        raise FlybyError(str(exc)) from exc
 
 
 def _stage_workload(out: Path) -> Path:
@@ -308,6 +310,8 @@ def execute(
 ) -> dict:
     if mode not in {"offline", "openshell", "photograph"}:
         raise FlybyError(f"unknown mode {mode}")
+    if (before is None) != (after is None):
+        raise FlybyError("file observations require both paths")
     if out.exists() and any(out.iterdir()):
         raise FlybyError(f"refusing to overwrite {out}")
     out.mkdir(parents=True, mode=0o700)
@@ -360,7 +364,7 @@ def execute(
         raise FlybyError("authorization digest does not match the Rust canonical digest")
     events.add("route-authorized")
 
-    _place_scene(out, "files" if before else scene, before, after)
+    _place_scene(out, scene, before, after)
     before_path = out / "observations" / "before.ppm"
     after_path = out / "observations" / "after.ppm"
     binding = _binding(inspection_id, before_path, after_path)
@@ -447,7 +451,11 @@ def main(argv: list[str] | None = None) -> int:
     run_cmd.add_argument("--mode", choices=("offline", "openshell", "photograph"), required=True)
     run_cmd.add_argument("--out", type=Path, required=True)
     run_cmd.add_argument("--grant", type=Path)
-    run_cmd.add_argument("--scene", default="added")
+    run_cmd.add_argument(
+        "--scene",
+        default="added",
+        choices=("added", "unchanged", "ambiguous", "invalid"),
+    )
     run_cmd.add_argument("--before", type=Path)
     run_cmd.add_argument("--after", type=Path)
     run_cmd.add_argument("--approve-exact-route", action="store_true")

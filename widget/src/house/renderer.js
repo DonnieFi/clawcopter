@@ -37,6 +37,8 @@ const COLORS = Object.freeze({
   aircraftTrim: [0.97, 0.95, 0.9, 1],
   aircraftDark: [0.16, 0.17, 0.18, 1],
   tree: "#2e6b45",
+  treeGold: "#e6be43",
+  sofaThrow: "#c27289",
   archieFur: "#c49568",
   archieWhite: [0.97, 0.94, 0.88, 1],
   dark: [0.12, 0.1, 0.09, 1],
@@ -49,11 +51,14 @@ attribute vec3 aPos;
 attribute vec3 aNormal;
 attribute vec4 aColor;
 uniform mat4 uMvp;
+uniform float uWarm;
 varying vec4 vColor;
 void main() {
   vec3 n = normalize(aNormal);
-  float light = 0.72 + 0.28 * abs(dot(n, normalize(vec3(0.35, 0.9, 0.28))));
-  vColor = vec4(aColor.rgb * light, aColor.a);
+  float ndl = abs(dot(n, normalize(vec3(0.35, 0.9, 0.28))));
+  float light = uWarm > 0.5 ? (0.48 + 0.52 * ndl) : (0.72 + 0.28 * ndl);
+  vec3 tint = uWarm > 0.5 ? vec3(1.08, 0.95, 0.82) : vec3(1.0);
+  vColor = vec4(aColor.rgb * light * tint, aColor.a);
   gl_Position = uMvp * vec4(aPos, 1.0);
 }
 `;
@@ -386,6 +391,7 @@ function makeHouse(rawModel) {
       trimColor: room.trimColor,
       floorColor: room.floorColor,
       floor: room.floor,
+      footprint: Array.isArray(room.footprint) && room.footprint.length >= 3 ? room.footprint : null,
       raw: room,
     });
   });
@@ -539,6 +545,7 @@ function makeHouse(rawModel) {
     archieEntry,
     hasArchie: Boolean(archieEntry),
     hasOttoman,
+    warmLight: model.warmLight === true,
   };
 }
 
@@ -751,11 +758,122 @@ function createBuilder() {
 // ---------------------------------------------------------------------------
 // House geometry
 
+function addFootprintShell(builder, room, rooms, openings, toggles, roomIndex) {
+  const poly = room.footprint;
+  const b = room.box;
+  const floorColor = rgba(room.floorColor, 1, COLORS.floor);
+  const wallColor = rgba(room.wallColor, 1, COLORS.wall);
+  const trimColor = rgba(room.trimColor, 1, COLORS.trim);
+  let cx = 0;
+  let cz = 0;
+  for (const point of poly) {
+    cx += point.x;
+    cz += point.z;
+  }
+  cx /= poly.length;
+  cz /= poly.length;
+  const y = b.minY + 0.012 + roomIndex * 0.0004;
+  for (let i = 0; i < poly.length; i += 1) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    builder.addTriangle([cx, y, cz], [p.x, y, p.z], [q.x, y, q.z], floorColor, [0, 1, 0]);
+  }
+  const eps = 0.02;
+  for (let i = 0; i < poly.length; i += 1) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    const dx = q.x - p.x;
+    const dz = q.z - p.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.04) continue;
+    const nx = -dz / len;
+    const nz = dx / len;
+    const mid = { x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 };
+    const inward = mid.x * nx + mid.z * nz > cx * nx + cz * nz ? -1 : 1;
+    const shift = 0.006 + roomIndex * 0.0008;
+    const cuts = [];
+    const axisAligned = Math.abs(dx) < 0.02 || Math.abs(dz) < 0.02;
+    if (axisAligned) {
+      for (const opening of openings) {
+        const ob = opening.box;
+        const horizontal = Math.abs(dz) < 0.02;
+        const across = horizontal ? mid.z : mid.x;
+        if (across < (horizontal ? ob.minZ : ob.minX) - eps ||
+            across > (horizontal ? ob.maxZ : ob.maxX) + eps) continue;
+        const start = horizontal ? p.x : p.z;
+        const delta = horizontal ? dx : dz;
+        const a = ((horizontal ? ob.minX : ob.minZ) - start) / delta;
+        const end = ((horizontal ? ob.maxX : ob.maxZ) - start) / delta;
+        const t0 = Math.max(0, Math.min(a, end));
+        const t1 = Math.min(1, Math.max(a, end));
+        if (t1 > t0) cuts.push({ t0, t1, yTop: ob.maxY });
+      }
+    }
+    const outward = { x: mid.x + nx * inward * -0.12, z: mid.z + nz * inward * -0.12 };
+    let exterior = true;
+    for (const other of rooms) {
+      if (other === room) continue;
+      const ob = other.box;
+      if (outward.x > ob.minX - eps && outward.x < ob.maxX + eps && outward.z > ob.minZ - eps && outward.z < ob.maxZ + eps) {
+        exterior = false;
+        break;
+      }
+    }
+    let top = b.maxY;
+    if (toggles.cutaway) top = Math.min(top, b.minY + (exterior ? CUTAWAY_HEIGHT : INTERIOR_CUTAWAY_HEIGHT));
+    const spans = [{ t0: 0, t1: 1, yLow: b.minY, yHigh: top }];
+    for (const cut of cuts) {
+      const next = [];
+      for (const span of spans) {
+        if (cut.t1 <= span.t0 || cut.t0 >= span.t1) {
+          next.push(span);
+          continue;
+        }
+        if (cut.t0 > span.t0) next.push({ ...span, t1: cut.t0 });
+        if (span.yHigh - cut.yTop > 0.015) next.push({ t0: Math.max(span.t0, cut.t0), t1: Math.min(span.t1, cut.t1), yLow: cut.yTop, yHigh: span.yHigh });
+        if (cut.t1 < span.t1) next.push({ ...span, t0: cut.t1 });
+      }
+      spans.length = 0;
+      spans.push(...next);
+    }
+    for (const span of spans) {
+      if (span.t1 - span.t0 < 0.01 || span.yHigh - span.yLow < 0.015) continue;
+      const a = { x: p.x + dx * span.t0, z: p.z + dz * span.t0 };
+      const c = { x: p.x + dx * span.t1, z: p.z + dz * span.t1 };
+      const ox = nx * inward * shift;
+      const oz = nz * inward * shift;
+      builder.addQuad(
+        [a.x + ox, span.yLow, a.z + oz],
+        [a.x + ox, span.yHigh, a.z + oz],
+        [c.x + ox, span.yHigh, c.z + oz],
+        [c.x + ox, span.yLow, c.z + oz],
+        wallColor,
+      );
+      if (span.yLow <= b.minY + 0.02 && span.yHigh > b.minY + 0.14) {
+        const trimTop = b.minY + Math.min(0.1, span.yHigh - b.minY - 0.03);
+        const tx = nx * inward * (shift + 0.012);
+        const tz = nz * inward * (shift + 0.012);
+        builder.addQuad(
+          [a.x + tx, b.minY + 0.004, a.z + tz],
+          [a.x + tx, trimTop, a.z + tz],
+          [c.x + tx, trimTop, c.z + tz],
+          [c.x + tx, b.minY + 0.004, c.z + tz],
+          trimColor,
+        );
+      }
+    }
+  }
+}
+
 function addHouseFloorsAndWalls(builder, house, toggles) {
   const nested = new Set(house.rooms.filter((room) => isNestedRoom(room, house.rooms)));
   const rooms = house.rooms.filter((room) => !nested.has(room));
 
   rooms.forEach((room, index) => {
+    if (room.footprint) {
+      addFootprintShell(builder, room, rooms, house.openings, toggles, index);
+      return;
+    }
     const b = room.box;
     const floorColor = rgba(room.floorColor, 1, COLORS.floor);
     const y = b.minY + 0.012 + index * 0.0004;
@@ -1001,24 +1119,48 @@ function drawDog(builder, b, raw) {
 
 function drawTree(builder, b, raw) {
   const green = rgba(raw.color, 1, COLORS.tree);
+  const gold = rgba("#e6be43", 1, COLORS.treeGold);
   const cx = b.cx;
   const cz = b.cz;
   const H = b.sy;
   const R = Math.max(0.1, Math.max(b.sx, b.sz) / 2) * 0.92;
   const trunk = rgba("#6b4a32", 1, "#6b4a32");
-  builder.addCylinder(cx, cz, b.minY, b.minY + H * 0.24, Math.max(0.04, R * 0.16), trunk, 10);
-  builder.addCone(cx, cz, b.minY + H * 0.14, b.minY + H * 0.6, R, green, 18);
-  builder.addCone(cx, cz, b.minY + H * 0.36, b.minY + H * 0.8, R * 0.74, shade(green, 0.88), 16);
-  builder.addCone(cx, cz, b.minY + H * 0.56, b.minY + H, R * 0.5, shade(green, 1.08), 14);
+  builder.addCylinder(cx, cz, b.minY, b.minY + H * 0.16, Math.max(0.04, R * 0.16), trunk, 10);
+  // Layered evergreen silhouette adapted from the supplied procedural house.
+  const tiers = [
+    [0.08, 0.36, 1],
+    [0.24, 0.54, 0.82],
+    [0.4, 0.71, 0.64],
+    [0.56, 0.86, 0.46],
+    [0.7, 0.99, 0.3],
+  ];
+  for (let i = 0; i < tiers.length; i += 1) {
+    const [base, apex, radius] = tiers[i];
+    builder.addCone(
+      cx, cz,
+      b.minY + H * base, b.minY + H * apex,
+      R * radius,
+      shade(green, i % 2 === 0 ? 1 : 0.9),
+      18 - i,
+    );
+  }
+  builder.addCenterBox(
+    { x: cx, y: b.minY + H + Math.max(0.03, H * 0.025), z: cz },
+    { x: 0.08, y: Math.max(0.05, H * 0.05), z: 0.08 },
+    gold,
+    { skipBottom: true },
+  );
   const ornaments = [
     [0.86, 0.16, 0.13, 1],
     [0.95, 0.75, 0.2, 1],
     [0.2, 0.45, 0.85, 1],
+    [0.95, 0.66, 0.15, 1],
   ];
-  for (let i = 0; i < 6; i += 1) {
-    const frac = 0.28 + ((i * 0.113) % 0.55);
-    const ring = R * Math.max(0.14, 1 - frac * 0.85) * 0.82;
-    const angle = i * 1.73 + 0.4;
+  for (let i = 0; i < 12; i += 1) {
+    const t = (i + 0.5) / 12;
+    const frac = 0.16 + t * 0.66;
+    const ring = R * Math.max(0.16, 1 - frac * 0.86) * 0.8;
+    const angle = i * 2.399 + 0.4;
     builder.addCenterBox(
       {
         x: cx + Math.cos(angle) * ring,
@@ -1055,6 +1197,20 @@ function drawSofa(builder, b, raw, house) {
     builder.addBox(b.minX, b.maxX, b.minY, b.maxY, bz0, bz1, backColor, { skipBottom: true });
     builder.addBox(b.minX, b.minX + armT, b.minY, seatTop + b.sy * 0.16, sz0, sz1, color, { skipBottom: true });
     builder.addBox(b.maxX - armT, b.maxX, b.minY, seatTop + b.sy * 0.16, sz0, sz1, color, { skipBottom: true });
+    const inner0 = b.minX + armT + 0.02;
+    const inner1 = b.maxX - armT - 0.02;
+    const split = (inner0 + inner1) / 2;
+    const cushion = Math.min(0.07, b.sy * 0.14);
+    builder.addBox(inner0, split - 0.02, seatTop, seatTop + cushion, sz0, sz1, shade(color, 1.08), { skipBottom: true });
+    builder.addBox(split + 0.02, inner1, seatTop, seatTop + cushion, sz0, sz1, shade(color, 1.08), { skipBottom: true });
+    const throwSpan = Math.min(inner1 - inner0, Math.max(0.25, (inner1 - inner0) * 0.24));
+    builder.addBox(
+      inner0, inner0 + throwSpan,
+      seatTop + cushion, b.maxY + 0.01,
+      backAtMax ? bz0 : bz1 - 0.03, backAtMax ? bz0 + 0.03 : bz1,
+      rgba("#c27289", 1, COLORS.sofaThrow),
+      { skipBottom: true },
+    );
   } else {
     const backAtMax = b.cx - rcX >= 0;
     const bx0 = backAtMax ? b.maxX - backT : b.minX;
@@ -1065,6 +1221,20 @@ function drawSofa(builder, b, raw, house) {
     builder.addBox(bx0, bx1, b.minY, b.maxY, b.minZ, b.maxZ, backColor, { skipBottom: true });
     builder.addBox(sx0, sx1, b.minY, seatTop + b.sy * 0.16, b.minZ, b.minZ + armT, color, { skipBottom: true });
     builder.addBox(sx0, sx1, b.minY, seatTop + b.sy * 0.16, b.maxZ - armT, b.maxZ, color, { skipBottom: true });
+    const inner0 = b.minZ + armT + 0.02;
+    const inner1 = b.maxZ - armT - 0.02;
+    const split = (inner0 + inner1) / 2;
+    const cushion = Math.min(0.07, b.sy * 0.14);
+    builder.addBox(sx0, sx1, seatTop, seatTop + cushion, inner0, split - 0.02, shade(color, 1.08), { skipBottom: true });
+    builder.addBox(sx0, sx1, seatTop, seatTop + cushion, split + 0.02, inner1, shade(color, 1.08), { skipBottom: true });
+    const throwSpan = Math.min(inner1 - inner0, Math.max(0.25, (inner1 - inner0) * 0.24));
+    builder.addBox(
+      backAtMax ? bx0 : bx1 - 0.03, backAtMax ? bx0 + 0.03 : bx1,
+      seatTop + cushion, b.maxY + 0.01,
+      inner0, inner0 + throwSpan,
+      rgba("#c27289", 1, COLORS.sofaThrow),
+      { skipBottom: true },
+    );
   }
 }
 
@@ -1083,6 +1253,16 @@ function drawFireplace(builder, b, raw, house) {
     b.minY + b.sy * 0.14, b.minY + b.sy * 0.68,
     b.minZ + b.sz * 0.22, b.minZ + b.sz * 0.78,
     COLORS.dark,
+    { skipBottom: true },
+  );
+  const mantelY = b.minY + b.sy * 0.7;
+  const mantelDepth = Math.max(0.06, b.sx * 0.14);
+  builder.addBox(
+    sign > 0 ? b.minX : b.minX - mantelDepth,
+    sign > 0 ? b.maxX + mantelDepth : b.maxX,
+    mantelY, mantelY + Math.min(0.1, b.sy * 0.08),
+    b.minZ - 0.02, b.maxZ + 0.02,
+    rgba("#6f4021", 1, "#6f4021"),
     { skipBottom: true },
   );
 }
@@ -1178,6 +1358,42 @@ function addBoundaries(builder, house) {
 
   for (const room of permitted) {
     const b = room.box;
+    if (room.footprint && room.footprint.length >= 3) {
+      const y0 = Math.min(house.minAltitude, b.maxY);
+      const y1 = Math.min(house.ceiling, b.maxY);
+      const poly = room.footprint;
+      let cx = 0;
+      let cz = 0;
+      for (const point of poly) { cx += point.x; cz += point.z; }
+      cx /= poly.length;
+      cz /= poly.length;
+      if (y1 > y0 + 0.02) {
+        for (let i = 0; i < poly.length; i += 1) {
+          const p = poly[i];
+          const q = poly[(i + 1) % poly.length];
+          builder.addTriangle([cx, y0, cz], [p.x, y0, p.z], [q.x, y0, q.z], teal, [0, 1, 0]);
+          builder.addTriangle([cx, y1, cz], [q.x, y1, q.z], [p.x, y1, p.z], teal, [0, 1, 0]);
+          builder.addQuad([p.x, y0, p.z], [q.x, y0, q.z], [q.x, y1, q.z], [p.x, y1, p.z], teal);
+          builder.addLine([p.x, y0, p.z], [q.x, y0, q.z], tealEdge);
+          builder.addLine([p.x, y1, p.z], [q.x, y1, q.z], tealEdge);
+        }
+      }
+      const amberTop = Math.min(house.minAltitude, b.maxY - 0.02);
+      if (amberTop > b.minY + 0.04) {
+        for (let i = 0; i < poly.length; i += 1) {
+          const p = poly[i];
+          const q = poly[(i + 1) % poly.length];
+          builder.addQuad(
+            [p.x, b.minY + 0.025, p.z],
+            [q.x, b.minY + 0.025, q.z],
+            [q.x, amberTop, q.z],
+            [p.x, amberTop, p.z],
+            amber,
+          );
+        }
+      }
+      continue;
+    }
     const y0 = Math.min(house.minAltitude, b.maxY);
     const y1 = Math.min(house.ceiling, b.maxY);
     if (y1 > y0 + 0.02) {
@@ -1356,7 +1572,6 @@ function initGl(canvas) {
       alpha: false,
       antialias: true,
       depth: true,
-      preserveDrawingBuffer: false,
       powerPreference: "low-power",
     });
     if (!gl) {
@@ -1410,7 +1625,8 @@ function initGl(canvas) {
     const aNormal = gl.getAttribLocation(program, "aNormal");
     const aColor = gl.getAttribLocation(program, "aColor");
     const uMvp = gl.getUniformLocation(program, "uMvp");
-    return { gl, program, vs, fs, buffer, aPos, aNormal, aColor, uMvp };
+    const uWarm = gl.getUniformLocation(program, "uWarm");
+    return { gl, program, vs, fs, buffer, aPos, aNormal, aColor, uMvp, uWarm };
   } catch {
     return null;
   }
@@ -1478,7 +1694,7 @@ export function mountHouseScene(target, options = {}) {
     return fallbackHandle(canvas, host, doc);
   }
 
-  const { gl, program, vs, fs, buffer, aPos, aNormal, aColor, uMvp } = glInfo;
+  const { gl, program, vs, fs, buffer, aPos, aNormal, aColor, uMvp, uWarm } = glInfo;
 
   // ----- House and view state -----
   const house = makeHouse(opts.model ?? buildHouseModel(opts.dimensions));
@@ -1647,7 +1863,7 @@ export function mountHouseScene(target, options = {}) {
       state.view = "orbit";
     } else if (requested === "overhead") {
       view.name = "overhead";
-      view.yaw = 0;
+      view.yaw = Math.PI;
       view.pitch = 1.45;
       view.distance = defaultDistance() * 1.02;
       view.target = [house.center[0], house.center[1], house.center[2]];
@@ -1655,8 +1871,8 @@ export function mountHouseScene(target, options = {}) {
       state.view = "overhead";
     } else if (requested === "isometric") {
       view.name = "isometric";
-      view.yaw = Math.PI - Math.PI / 4;
-      view.pitch = 0.615;
+      view.yaw = Math.PI + 0.55;
+      view.pitch = 0.72;
       view.distance = defaultDistance();
       view.target = [house.center[0], house.center[1], house.center[2]];
       view.followOffset = [0, 0, 0];
@@ -1954,6 +2170,7 @@ export function mountHouseScene(target, options = {}) {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(program);
     gl.uniformMatrix4fv(uMvp, false, mvp);
+    if (uWarm) gl.uniform1f(uWarm, house.warmLight ? 1 : 0);
     if (typeof gl.enable === "function") gl.enable(gl.DEPTH_TEST);
     if (typeof gl.depthFunc === "function") gl.depthFunc(gl.LEQUAL);
     if (typeof gl.disable === "function") gl.disable(gl.CULL_FACE);
@@ -2032,6 +2249,11 @@ export function mountHouseScene(target, options = {}) {
 
   const observer = typeof ResizeObserver === "function" ? new ResizeObserver(windowResize) : null;
   observer?.observe(target);
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      if (!disposed) resize();
+    });
+  }
 
   return {
     fallback: false,

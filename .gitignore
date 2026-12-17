@@ -35,3 +35,7 @@
 
 /widget/node_modules/
 __pycache__/
+
+# Local session notes and inbound media
+/memory/
+/media/

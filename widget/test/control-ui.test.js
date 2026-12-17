@@ -450,10 +450,11 @@ test("camera viewport is reserved, labelled, and contains no video or image feed
     assert.match(allText(camera), /NO FEED/);
     assert.match(allText(camera), /No video is available, replayed, or synthesized/);
     const media = findAll(
-      container,
+      camera,
       (node) => ["VIDEO", "IMG", "CANVAS", "IFRAME"].includes(node.tagName),
     );
     assert.equal(media.length, 0);
+    assert.ok(findByClass(container, "cc-house-scene")[0], "house view is separate from the camera");
   } finally {
     mounted.dispose();
   }

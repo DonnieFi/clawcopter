@@ -1,9 +1,9 @@
 // Accessible controls for the reconstructed flight and the simulated kitchen attempt.
 // No three.js and no network access live here; the scene and domain logic are injected.
 
-import { DEFAULT_HOUSE } from "./dimensions.mjs";
+import { DEFAULT_HOUSE, dimensionsFromPlan } from "./dimensions.mjs";
 import {
-  RECONSTRUCTION_DURATION_S,
+  replayDuration,
   RECONSTRUCTION_LABEL,
   createPlayback as defaultCreatePlayback,
   reconstructionKeyframes,
@@ -21,7 +21,8 @@ function formatPosition(position) {
 }
 
 export function mountFlightPanel(container, deps = {}) {
-  const dimensions = deps.dimensions || DEFAULT_HOUSE;
+  const dimensions = deps.plan === undefined ? deps.dimensions || DEFAULT_HOUSE : dimensionsFromPlan(deps.plan);
+  const duration = replayDuration(dimensions);
   const documentRef = container.ownerDocument || globalThis.document;
   if (!documentRef) {
     throw new Error("mountFlightPanel requires a DOM container with ownerDocument");
@@ -62,7 +63,7 @@ export function mountFlightPanel(container, deps = {}) {
   const scrubber = make("input", "cc-house-scrubber");
   scrubber.setAttribute("type", "range");
   scrubber.setAttribute("min", "0");
-  scrubber.setAttribute("max", String(RECONSTRUCTION_DURATION_S));
+  scrubber.setAttribute("max", String(duration));
   scrubber.setAttribute("step", "0.05");
   scrubber.setAttribute("value", "0");
   scrubber.setAttribute("aria-label", "Reconstruction time in seconds");
@@ -192,7 +193,7 @@ export function mountFlightPanel(container, deps = {}) {
     scrubber.value = String(state.timeS);
     scrubber.setAttribute("value", String(state.timeS));
     scrubber.setAttribute("aria-valuetext", `${state.timeS.toFixed(2)} seconds`);
-    timeLine.textContent = `Replay · ${state.timeS.toFixed(2)} / ${RECONSTRUCTION_DURATION_S} s · estimated altitude ${state.position.y.toFixed(2)} m`;
+    timeLine.textContent = `Replay · ${state.timeS.toFixed(2)} / ${duration} s · estimated altitude ${state.position.y.toFixed(2)} m`;
   }
 
   function applyCommandResult(result) {
@@ -305,6 +306,7 @@ export function mountFlightPanel(container, deps = {}) {
     frame = requestAnimationFrame(tick);
   };
   if (typeof requestAnimationFrame === "function") frame = requestAnimationFrame(tick);
+  showScene();
 
   function advance(dtSeconds) {
     const state = playback.advance(dtSeconds);

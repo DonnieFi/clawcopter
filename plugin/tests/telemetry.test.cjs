@@ -112,7 +112,10 @@ test('returns raw configured-node objects and redacts sensitive fields', async (
   assert.equal(result.payload.wifi.netmask, REDACTED);
   assert.equal(result.payload.wifi.gateway, REDACTED);
   assert.equal(result.payload.estimator.altitudeM, 1.2);
+  assert.equal(result.payload.diagnostics.real.gateway, true);
   assert.equal(result.payload.diagnostics.real.gatewayAuth, REDACTED);
+  const { isValidDiagnosticsPayload } = await import('../../widget/src/live.js');
+  assert.equal(isValidDiagnosticsPayload(result.payload.diagnostics), true);
   assert.equal(result.payload.diagnostics.real.freeHeapBytes, 198432);
   assert.equal(result.payload.diagnostics.motorOutputs, false);
 

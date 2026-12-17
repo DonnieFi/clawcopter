@@ -99,7 +99,8 @@ export function isValidDiagnosticsPayload(payload) {
     return false;
   }
   if (real.rssiDbm !== null && !isFiniteNumber(real.rssiDbm)) return false;
-  if (!GATEWAY_AUTH.has(real.gatewayAuth)) return false;
+  // The read-only bridge redacts authentication metadata after wire validation.
+  if (real.gatewayAuth !== "[redacted]" && !GATEWAY_AUTH.has(real.gatewayAuth)) return false;
 
   return isValidSimulation(payload.simulation);
 }

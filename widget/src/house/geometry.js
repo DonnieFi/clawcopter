@@ -79,8 +79,13 @@ export function buildHouseModel(dimensions = DEFAULT_HOUSE) {
   const { boxes, measured, estimated, table } = house;
   const ceiling = measured.ceilingM;
 
-  const rooms = ROOM_DEFS.map((definition) => {
+  const roomDefs = Array.isArray(house.roomMeta) && house.roomMeta.length
+    ? house.roomMeta
+    : ROOM_DEFS.filter((definition) => boxes[definition.id]);
+  const rooms = roomDefs.map((definition) => {
     const footprint = boxes[definition.id];
+    if (!footprint) return null;
+    const polygon = house.footprints && house.footprints[definition.id];
     return {
       id: definition.id,
       zone: definition.zone,
@@ -92,15 +97,16 @@ export function buildHouseModel(dimensions = DEFAULT_HOUSE) {
         minZ: footprint.minZ,
         maxZ: footprint.maxZ,
       },
+      footprint: Array.isArray(polygon) ? polygon.map((point) => ({ x: point.x, z: point.z })) : null,
       label: definition.label,
-      estimated: true,
+      estimated: !house.footprints,
       floor: "hardwood",
-      floorColor: COLORS.hardwoodFloor,
-      wallColor: definition.wallColor,
+      floorColor: definition.floorColor || COLORS.hardwoodFloor,
+      wallColor: definition.wallColor || COLORS.otherWall,
       trim: "white",
-      trimColor: COLORS.whiteTrim,
+      trimColor: definition.trimColor || COLORS.whiteTrim,
     };
-  });
+  }).filter(Boolean);
 
   const openings = Object.values(house.openings).map((opening) => ({
     ...opening,
@@ -117,6 +123,23 @@ export function buildHouseModel(dimensions = DEFAULT_HOUSE) {
       opacity: 0.35,
       translucent: true,
     }));
+
+  if (house.footprints) {
+    return {
+      status: house.status,
+      estimated: false,
+      warmLight: house.warmLight === true,
+      rooms,
+      openings,
+      furnishings: Array.isArray(house.furnishings) ? house.furnishings : [],
+      barriers,
+      flightVolume: {
+        minAltitude: measured.normalMinimumFlightAltitudeM,
+        ceiling: measured.ceilingM - estimated.ceilingClearanceM,
+        permittedRoomIds: rooms.filter((room) => room.zone === "permitted").map((room) => room.id),
+      },
+    };
+  }
 
   const dining = boxes.dining;
   const living = boxes.living;

@@ -22,7 +22,7 @@ the read-only bridge backend and the native dashboard gallery widget.
     (`javascript` default or `typescript`), `workerPath` and `workerTimeoutMs`
     keep the JavaScript bridge default
   - `controlUi.entry` points at the immutable built asset
-    `dist/control-ui/e3b35a796fd4f59263b0e8571b361eaee5292eab5f6704d5ee9be69637a71452/index.js`.
+    `dist/control-ui/cb207f283ccd9c5f75590f406ae6fad0e20c5c9d162a6b0785deb17dd6e49089/index.js`.
 - `dist/control-ui/<hash>/index.js` — generated, minified browser bundle.
 - `adapter/src/*.cts` — strict TypeScript opt-in adapter source; `tsconfig.json`
   checks and builds it.
@@ -43,15 +43,17 @@ manifest entry exists, names the widget/endpoint strings, and that
 
 ## Source sync and current-tree verification
 
-`browser/*.mjs` is a copy of `widget/src/{control-ui,live,telemetry,inspection,inspection-fixtures,house/*}.js` with
-import extensions adjusted for an `.mjs` browser entry. The current bundle was
+Run `node widget/sync-browser.mjs` from the repository root, then
+`node widget/sync-browser.mjs --check` to check every approved browser module.
+The ES module package keeps the player as `browser/recorded.js`; the other
+sources use `.mjs` with local imports adjusted by the sync script. The current bundle was
 rebuilt from that synced source and is the only generation committed under
 `dist/control-ui/`.
 
 Verified in the current tree:
 
 - `openclaw plugins lint --root plugin --json` → `complete: true`,
-  `scannedPackages: 1`, `scannedFiles: 20`, `warnings: []`.
+  `scannedPackages: 1`, `scannedFiles: 28`, `warnings: []`.
 - `openclaw plugins validate --root plugin --json` → `valid: true`,
   `pluginId: "clawcopter"`, `errors: []`.
 - Backend/package checks in `tests/package.test.cjs` pass: manifest metadata,
@@ -60,10 +62,10 @@ Verified in the current tree:
 - `node --test tests/*.test.cjs` validates the bridge contract (see README).
 - `cd widget && node --test test/*.test.js` validates the widget source model.
 - `python3 -B docs/contract/validate.py` →
-  `OK: 6 valid payloads, 5 rejected invalid payloads, 7 RPC envelopes, 8 freshness cases`.
+  `OK: telemetry, RPC, freshness, invocation and inspection fixtures`.
 - The Control UI bundle was rebuilt twice from the synced browser source; both
   builds produced the same generation directory
-  `dist/control-ui/e3b35a796fd4f59263b0e8571b361eaee5292eab5f6704d5ee9be69637a71452/`
+  `dist/control-ui/cb207f283ccd9c5f75590f406ae6fad0e20c5c9d162a6b0785deb17dd6e49089/`
   and identical `index.js` bytes. The older generation directory was retired;
   only the manifest-referenced generation remains.
 
@@ -73,9 +75,8 @@ Verified in the current tree:
    has no committed `node_modules`. A clean rebuild needs `npm install` (or an
    equivalent esbuild `0.28.2` install) before running the installed OpenClaw
    `2026.12.15-beta.1` `scripts/build-plugin-control-ui.mts` tooling.
-2. **Install/pack not exercised:** `openclaw plugins pack` / `npm pack` and a
-   clean consumer installation were not run (would write outside `plugin/`);
-   installability is verified only by metadata, lint, and offline bundle tests.
+2. **Activation is separate:** archive inspection and package validation do not
+   install the plugin or grant new node commands on a running Gateway.
 3. **Hash directory meaning:** the directory name is the build tool's output id,
    not the file's sha256 (computed sha256 differs). Reproducibility must be
    checked by rebuilding and comparing the build tool output, not by hashing

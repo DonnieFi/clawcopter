@@ -133,4 +133,149 @@ export function createHouseDimensions(overrides = {}) {
   };
 }
 
+function polygonBounds(polygon) {
+  const xs = polygon.map((point) => point.x);
+  const zs = polygon.map((point) => point.z);
+  return {
+    minX: Math.min(...xs),
+    maxX: Math.max(...xs),
+    minZ: Math.min(...zs),
+    maxZ: Math.max(...zs),
+  };
+}
+
+function asPoint(point) {
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.z)) {
+    throw new Error("Plan footprint points must be finite {x, z} metres");
+  }
+  return { x: point.x, z: point.z };
+}
+
+function requireNumber(value, name, { min = -Infinity, positive = false } = {}) {
+  if (!Number.isFinite(value) || (positive ? value <= 0 : value < min)) {
+    throw new Error(`Plan ${name} must be a ${positive ? "positive " : ""}finite number`);
+  }
+  return value;
+}
+
+// Injected plan. Precise surveys stay outside tracked assets.
+// Doorway passage stays disabled unless the plan explicitly enables it.
+export function dimensionsFromPlan(plan) {
+  if (!plan || !Array.isArray(plan.rooms) || plan.rooms.length === 0) {
+    throw new Error("A plan needs at least one room footprint");
+  }
+  const measured = { ...MEASURED, ...(plan.measured || {}) };
+  const estimated = {
+    ...ESTIMATED,
+    ...(plan.estimated || {}),
+    doorwayTransitionEnabled: plan.estimated?.doorwayTransitionEnabled === true,
+  };
+  requireNumber(measured.ceilingM, "ceilingM", { positive: true });
+  requireNumber(measured.normalMinimumFlightAltitudeM, "normalMinimumFlightAltitudeM", { min: 0 });
+  if (measured.normalMinimumFlightAltitudeM >= measured.ceilingM) {
+    throw new Error("Plan normalMinimumFlightAltitudeM must be below ceilingM");
+  }
+  requireNumber(measured.livingToDiningWidthM, "livingToDiningWidthM", { positive: true });
+  requireNumber(measured.livingToDiningHeightM, "livingToDiningHeightM", { positive: true });
+  requireNumber(measured.livingToHallwayWidthM, "livingToHallwayWidthM", { positive: true });
+  requireNumber(measured.livingToHallwayHeightM, "livingToHallwayHeightM", { positive: true });
+  for (const key of ["ceilingClearanceM", "safetyMarginM"]) {
+    requireNumber(estimated[key], `estimated.${key}`, { min: 0 });
+  }
+  if (estimated.ceilingClearanceM >= measured.ceilingM) {
+    throw new Error("Plan ceiling clearance leaves no flightable ceiling height");
+  }
+  for (const key of ["defaultAircraftHeightM", "defaultAircraftRadiusM"]) {
+    requireNumber(estimated[key], `estimated.${key}`, { positive: true });
+  }
+  const footprints = {};
+  const boxes = {};
+  const roomMeta = [];
+  for (const room of plan.rooms) {
+    if (!room || typeof room.id !== "string" || !Array.isArray(room.footprint) || room.footprint.length < 3) {
+      throw new Error("Each plan room needs an id and a footprint of at least 3 points");
+    }
+    if (!/^[a-z][a-z0-9_-]*$/i.test(room.id) || room.id in footprints) {
+      throw new Error("Invalid or repeated room id");
+    }
+    const permitted = room.id === "living" || room.id === "dining";
+    if (room.zone !== (permitted ? "permitted" : "prohibited")) {
+      throw new Error("Only the dining and living rooms may be permitted");
+    }
+    const footprint = room.footprint.map(asPoint);
+    footprints[room.id] = footprint;
+    boxes[room.id] = polygonBounds(footprint);
+    roomMeta.push({
+      id: room.id,
+      zone: room.zone === "permitted" ? "permitted" : "prohibited",
+      label: room.label || room.id,
+      wallColor: room.wallColor,
+      floorColor: room.floorColor,
+      trimColor: room.trimColor,
+    });
+  }
+  for (const id of ["living", "dining", "kitchen", "hallway", "stairs", "entrance"]) {
+    if (!Object.hasOwn(footprints, id)) throw new Error("Missing required room: " + id);
+  }
+  const openings = {};
+  for (const opening of plan.openings || []) {
+    if (!opening || typeof opening.id !== "string") throw new Error("Plan openings need ids");
+    if (opening.id in openings) throw new Error("Repeated opening id");
+    for (const key of ["minX", "maxX", "minZ", "maxZ", "minY", "maxY"]) {
+      if (!Number.isFinite(opening[key])) throw new Error(`Opening ${opening.id} is missing ${key}`);
+    }
+    if (opening.minX >= opening.maxX || opening.minZ >= opening.maxZ || opening.minY >= opening.maxY) {
+      throw new Error(`Opening ${opening.id} has inverted bounds`);
+    }
+    if (opening.id === "diningLiving") {
+      const wall = opening.partition;
+      if (!wall || ![wall.minX, wall.maxX, wall.minZ, wall.maxZ].every(Number.isFinite) ||
+          wall.minX > opening.minX || wall.maxX < opening.maxX ||
+          wall.minZ > opening.minZ || wall.maxZ < opening.maxZ) {
+        throw new Error("Dining partition must contain the opening");
+      }
+    }
+    openings[opening.id] = { ...opening, measured: opening.measured !== false };
+  }
+  if (!openings.diningLiving || !openings.kitchen || !openings.hallway) {
+    throw new Error("Plan must name diningLiving, kitchen and hallway openings");
+  }
+  if (plan.waypoints != null) {
+    if (!Array.isArray(plan.waypoints) || plan.waypoints.length < 2) {
+      throw new Error("A replay requires at least two waypoints");
+    }
+    for (const [i, frame] of plan.waypoints.entries()) {
+      const p = frame?.position;
+      if (!p || ![p.x, p.y, p.z, frame.timeS].every(Number.isFinite) ||
+          (i === 0 ? frame.timeS !== 0 : frame.timeS <= plan.waypoints[i - 1].timeS)) {
+        throw new Error("Waypoints need finite positions and increasing times from zero");
+      }
+    }
+  }
+  const table = plan.table || {};
+  if (![table.x, table.z, table.radiusM, table.heightM].every(Number.isFinite)) {
+    throw new Error("Plan table needs x, z, radiusM and heightM");
+  }
+  if (table.radiusM <= 0 || table.heightM < 0) {
+    throw new Error("Plan table radius must be positive and height non-negative");
+  }
+  return {
+    status: plan.status || "injected-plan",
+    units: "m",
+    up: "y",
+    measured,
+    estimated,
+    boxes,
+    openings,
+    table: { x: table.x, z: table.z, radiusM: table.radiusM, heightM: table.heightM },
+    footprints,
+    roomMeta,
+    furnishings: Array.isArray(plan.furnishings) ? plan.furnishings : [],
+    waypoints: Array.isArray(plan.waypoints) ? plan.waypoints : null,
+    warmLight: plan.warmLight === true,
+    doorwayClearanceAboveFlightFloorM:
+      measured.livingToDiningHeightM - measured.normalMinimumFlightAltitudeM,
+  };
+}
+
 export const DEFAULT_HOUSE = createHouseDimensions();

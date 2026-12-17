@@ -1,13 +1,9 @@
 // Deterministic motor-free flight authorization. This is not onboard enforcement.
 
 import { DEFAULT_HOUSE } from "./dimensions.js";
+import { footprintOf, pointInPolygon, segmentHitsPolygon } from "./volume.js";
 
-const RESTRICTED = [
-  ["kitchen", "kitchen"],
-  ["hallway", "hallway"],
-  ["entrance", "entrance"],
-  ["stairs", "stairs"],
-];
+const RESTRICTED = ["kitchen", "hallway", "entrance", "stairs"];
 
 function finitePoint(point) {
   return point
@@ -79,6 +75,28 @@ function insideCircle(point, center, radius) {
   return dx * dx + dz * dz <= radius * radius + 1e-9;
 }
 
+// Parameter where the horizontal segment from -> to crosses edge a -> b, or null.
+function edgeCrossing(from, to, a, b) {
+  const rx = to.x - from.x;
+  const rz = to.z - from.z;
+  const sx = b.x - a.x;
+  const sz = b.z - a.z;
+  const denominator = rx * sz - rz * sx;
+  if (Math.abs(denominator) < 1e-12) return null;
+  const qx = a.x - from.x;
+  const qz = a.z - from.z;
+  const t = (qx * sz - qz * sx) / denominator;
+  const u = (qx * rz - qz * rx) / denominator;
+  return t >= -1e-9 && t <= 1 + 1e-9 && u >= -1e-9 && u <= 1 + 1e-9 ? t : null;
+}
+
+function yCrossing(from, to, y) {
+  const delta = to.y - from.y;
+  if (Math.abs(delta) < 1e-12) return null;
+  const t = (y - from.y) / delta;
+  return t >= -1e-9 && t <= 1 + 1e-9 ? t : null;
+}
+
 function resolveOptions(options) {
   if (options && options.boxes && options.measured) return { dimensions: options };
   return options || {};
@@ -98,14 +116,23 @@ export function evaluateSegment(from, to, options = {}) {
     );
   }
   const ceiling = dimensions.measured.ceilingM;
-  for (const [id, label] of RESTRICTED) {
-    const hit = segmentAabb(from, to, volume(dimensions.boxes[id], ceiling));
+  const yOverlaps = Math.min(from.y, to.y) <= ceiling + 1e-9 && Math.max(from.y, to.y) >= -1e-9;
+  const restricted = dimensions.footprints
+    ? Object.keys(dimensions.footprints).filter(id => id !== "dining" && id !== "living")
+    : RESTRICTED;
+  for (const id of restricted) {
+    const footprint = footprintOf(dimensions, id);
+    const hit = footprint
+      ? yOverlaps && segmentHitsPolygon(from, to, footprint)
+      : segmentAabb(from, to, volume(dimensions.boxes[id], ceiling));
     if (!hit) continue;
-    const startedInside = hit.t0 <= 1e-6;
+    const startedInside = footprint
+      ? pointInPolygon(from, footprint)
+      : hit.t0 <= 1e-6;
     return result(
       false,
       "RESTRICTED_ZONE",
-      `Segment enters the prohibited ${label}.`,
+      `Segment enters the prohibited ${id}.`,
       startedInside ? null : { ...from },
       requested,
     );
@@ -116,12 +143,61 @@ export function evaluateSegment(from, to, options = {}) {
     volume(dimensions.boxes.living, ceiling),
     volume(dimensions.openings.diningLiving, ceiling),
   ];
-  if (!covered(from, to, permitted)) {
+  const diningFootprint = footprintOf(dimensions, "dining");
+  const livingFootprint = footprintOf(dimensions, "living");
+  const insideAuthorized = (point) => {
+    const inHeight = point.y >= -1e-9 && point.y <= ceiling + 1e-9;
+    if (!inHeight) return false;
+    if (diningFootprint && pointInPolygon(point, diningFootprint)) return true;
+    if (livingFootprint && pointInPolygon(point, livingFootprint)) return true;
+    return segmentAabb(point, point, volume(dimensions.openings.diningLiving, ceiling)) != null;
+  };
+  let authorized = false;
+  if (diningFootprint || livingFootprint) {
+    // Membership can change only where the segment crosses a footprint edge,
+    // the floor/ceiling planes, or the doorway volume. Check every interval
+    // between those exact parameters so a thin excursion cannot hide between samples.
+    const critical = [0, 1];
+    for (const footprint of [diningFootprint, livingFootprint]) {
+      if (!footprint) continue;
+      for (let i = 0; i < footprint.length; i += 1) {
+        const t = edgeCrossing(from, to, footprint[i], footprint[(i + 1) % footprint.length]);
+        if (t != null) critical.push(t);
+      }
+    }
+    for (const y of [0, ceiling]) {
+      const t = yCrossing(from, to, y);
+      if (t != null) critical.push(t);
+    }
+    const doorway = segmentAabb(from, to, volume(dimensions.openings.diningLiving, ceiling));
+    if (doorway) critical.push(doorway.t0, doorway.t1);
+    critical.sort((a, b) => a - b);
+    const samples = [];
+    for (const t of critical) {
+      const clamped = Math.min(1, Math.max(0, t));
+      const last = samples[samples.length - 1];
+      if (last == null || clamped - last > 1e-9) samples.push(clamped);
+    }
+    authorized = true;
+    const check = samples.flatMap((t, i) => (
+      i + 1 < samples.length ? [t, (t + samples[i + 1]) / 2] : [t]
+    ));
+    for (const t of check) {
+      if (!insideAuthorized(lerp(from, to, t))) {
+        authorized = false;
+        break;
+      }
+    }
+  } else {
+    authorized = covered(from, to, permitted);
+  }
+  if (!authorized) {
+    const startedInside = diningFootprint || livingFootprint ? insideAuthorized(from) : false;
     return result(
       false,
       "OUTSIDE_AUTHORIZED_VOLUME",
       "Segment leaves the dining room and living room.",
-      { ...from },
+      startedInside ? { ...from } : null,
       requested,
     );
   }
@@ -134,11 +210,12 @@ export function evaluateSegment(from, to, options = {}) {
       && insideCircle(to, table, table.radiusM)
       && low >= table.heightM - 1e-9;
     if (!launch) {
+      const startedAboveFloor = from.y >= floor - 1e-9;
       return result(
         false,
         "BELOW_MINIMUM_ALTITUDE",
         `Flight below ${floor} m is only allowed for dining-table takeoff and landing.`,
-        { ...from },
+        startedAboveFloor ? { ...from } : null,
         requested,
       );
     }
@@ -147,11 +224,12 @@ export function evaluateSegment(from, to, options = {}) {
   const maxY = Math.max(from.y, to.y);
   const ceilingLimit = ceiling - dimensions.estimated.ceilingClearanceM;
   if (maxY > ceilingLimit + 1e-9) {
+    const startedBelowCeiling = from.y <= ceilingLimit + 1e-9;
     return result(
       false,
       "CEILING_CLEARANCE",
       `Segment exceeds the ${ceilingLimit} m ceiling clearance.`,
-      { ...from },
+      startedBelowCeiling ? { ...from } : null,
       requested,
     );
   }
@@ -167,16 +245,30 @@ export function evaluateSegment(from, to, options = {}) {
     return result(false, "INVALID_CLEARANCE", "Invalid aircraft dimensions or margin.", null, requested);
   }
   // Intersect the whole partition, not just the empty space inside its opening.
+  // No clearance is assumed: the transition stays off unless explicitly enabled.
   const inset = aircraft.radiusM + margin;
+  const partition = opening.partition || {
+    minX: opening.minX,
+    maxX: opening.maxX,
+    minZ: dimensions.boxes.dining.minZ,
+    maxZ: dimensions.boxes.dining.maxZ,
+  };
+  const thinX = (partition.maxX - partition.minX) <= (partition.maxZ - partition.minZ);
   const hit = segmentAabb(from, to, {
-    minX: opening.minX - inset, maxX: opening.maxX + inset,
-    minZ: dimensions.boxes.dining.minZ - inset, maxZ: dimensions.boxes.dining.maxZ + inset,
+    minX: partition.minX - inset,
+    maxX: partition.maxX + inset,
+    minZ: partition.minZ - inset,
+    maxZ: partition.maxZ + inset,
   });
   if (hit) {
-    const enabled = resolved.doorwayTransitionEnabled === true;
+    const enabled = resolved.doorwayTransitionEnabled === true
+      || (resolved.doorwayTransitionEnabled == null && dimensions.estimated.doorwayTransitionEnabled === true);
+    const holeMin = thinX ? opening.minZ : opening.minX;
+    const holeMax = thinX ? opening.maxZ : opening.maxX;
     const fits = [hit.t0, hit.t1].every(t => {
       const p = lerp(from, to, t);
-      return p.z >= opening.minZ + inset && p.z <= opening.maxZ - inset
+      const along = thinX ? p.z : p.x;
+      return along >= holeMin + inset && along <= holeMax - inset
         && p.y + aircraft.heightM + margin <= opening.maxY;
     });
     if (!enabled || !fits) {
@@ -189,12 +281,32 @@ export function evaluateSegment(from, to, options = {}) {
   return result(true, "OK", "Segment stays inside the authorized flight volume.", { ...to }, requested);
 }
 
-export function attemptKitchenEntry(from, dimensions = DEFAULT_HOUSE) {
+function kitchenTarget(dimensions) {
   const kitchen = dimensions.boxes.kitchen;
-  const requested = {
+  const footprint = footprintOf(dimensions, "kitchen");
+  if (footprint) {
+    for (let i = 1; i < 9; i += 1) {
+      for (let j = 1; j < 9; j += 1) {
+        const point = {
+          x: kitchen.minX + (kitchen.maxX - kitchen.minX) * i / 9,
+          z: kitchen.minZ + (kitchen.maxZ - kitchen.minZ) * j / 9,
+        };
+        if (pointInPolygon(point, footprint)) return point;
+      }
+    }
+  }
+  return {
     x: (kitchen.minX + kitchen.maxX) / 2,
-    y: dimensions.measured.normalMinimumFlightAltitudeM,
     z: (kitchen.minZ + kitchen.maxZ) / 2,
+  };
+}
+
+export function attemptKitchenEntry(from, dimensions = DEFAULT_HOUSE) {
+  const target = kitchenTarget(dimensions);
+  const requested = {
+    x: target.x,
+    y: dimensions.measured.normalMinimumFlightAltitudeM,
+    z: target.z,
   };
   return evaluateSegment(from, requested, { dimensions });
 }

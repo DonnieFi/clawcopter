@@ -55,9 +55,19 @@ The widget also renders:
   compass heading (yaw normalized to 000–359°), and roll/pitch attitude.
   Values are driven by the same validated synthetic estimator snapshot as the
   quadcopter graphic and freeze or clear with its state.
-- **Reserved camera viewport** (`CAMERA VIEWPORT — RESERVED`) marked
-  `NO FEED`. It is a labelled placeholder for future footage only: no video,
-  image, canvas, replay, or synthesized feed is embedded or played.
+- **Recorded video**: choose one or more local MP4 files, select a clip and press
+  Play. The browser supplies the decoder. There is no upload, autoplay or
+  telemetry synchronization. **Clear local media** releases the video and photo
+  object URLs. The separate live camera panel remains marked `NO FEED`.
+- **Compare local photos**: select a JPEG or PNG for each side. Drag the wipe or
+  use the arrow keys. This manual comparison does not enter the verified
+  inspection record, change the finding or grant a pass.
+- **Reconstructed route**: the optional `housePlan` mount prop accepts raw room
+  polygons, openings (including the dining partition), a launch table and
+  timed waypoints in metres with Y up. Keep private geometry out of saved
+  dashboard configuration. Invalid plans disable the map, not the player.
+  Without a plan the built-in layout is an estimate, not a survey.
+  Replaying a path does not authorize it or imply physical clearance.
 
 ### Explicit fixture prop
 
