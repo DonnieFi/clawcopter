@@ -1,6 +1,7 @@
 // Geometry is a provisional estimate, not a survey.
 
-import { createHouseDimensions, DEFAULT_HOUSE } from "./dimensions.js";
+import { createHouseDimensions, DEFAULT_HOUSE, flightCeiling } from "./dimensions.js";
+import { treeBounds } from "./policy.js";
 
 const COLORS = Object.freeze({
   hardwoodFloor: "#b8895a",
@@ -124,6 +125,16 @@ export function buildHouseModel(dimensions = DEFAULT_HOUSE) {
       translucent: true,
     }));
 
+  if (house.treeBox !== undefined) {
+    const bounds = treeBounds(house.treeBox, estimated.defaultAircraftRadiusM + estimated.safetyMarginM);
+    if (!bounds) throw new Error("Invalid tree exclusion.");
+    barriers.push({
+      id: "tree-exclusion", purpose: "restricted", minY: 0, maxY: measured.ceilingM,
+      ...bounds,
+      color: COLORS.barrierRed, opacity: 0.15, translucent: true,
+    });
+  }
+
   if (house.footprints) {
     return {
       status: house.status,
@@ -135,7 +146,7 @@ export function buildHouseModel(dimensions = DEFAULT_HOUSE) {
       barriers,
       flightVolume: {
         minAltitude: measured.normalMinimumFlightAltitudeM,
-        ceiling: measured.ceilingM - estimated.ceilingClearanceM,
+        ceiling: flightCeiling(measured, estimated),
         permittedRoomIds: rooms.filter((room) => room.zone === "permitted").map((room) => room.id),
       },
     };
@@ -377,7 +388,7 @@ export function buildHouseModel(dimensions = DEFAULT_HOUSE) {
     barriers,
     flightVolume: {
       minAltitude: measured.normalMinimumFlightAltitudeM,
-      ceiling: measured.ceilingM - estimated.ceilingClearanceM,
+      ceiling: flightCeiling(measured, estimated),
       permittedRoomIds: rooms.filter((room) => room.zone === "permitted").map((room) => room.id),
     },
   };

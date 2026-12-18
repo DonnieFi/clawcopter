@@ -1,6 +1,6 @@
 // Deterministic motor-free flight authorization. This is not onboard enforcement.
 
-import { DEFAULT_HOUSE } from "./dimensions.js";
+import { DEFAULT_HOUSE, flightCeiling } from "./dimensions.js";
 import { footprintOf, pointInPolygon, segmentHitsPolygon } from "./volume.js";
 
 const RESTRICTED = ["kitchen", "hallway", "entrance", "stairs"];
@@ -222,7 +222,7 @@ export function evaluateSegment(from, to, options = {}) {
   }
 
   const maxY = Math.max(from.y, to.y);
-  const ceilingLimit = ceiling - dimensions.estimated.ceilingClearanceM;
+  const ceilingLimit = flightCeiling(dimensions.measured, dimensions.estimated, resolved.aircraft?.heightM);
   if (maxY > ceilingLimit + 1e-9) {
     const startedBelowCeiling = from.y <= ceilingLimit + 1e-9;
     return result(
@@ -247,6 +247,16 @@ export function evaluateSegment(from, to, options = {}) {
   // Intersect the whole partition, not just the empty space inside its opening.
   // No clearance is assumed: the transition stays off unless explicitly enabled.
   const inset = aircraft.radiusM + margin;
+  const tree = dimensions.treeBox;
+  if (tree !== undefined) {
+    const box = treeBounds(tree, inset);
+    if (!box) {
+      return result(false, "INVALID_CLEARANCE", "Invalid tree exclusion.", null, requested);
+    }
+    if (segmentAabb(from, to, box)) {
+      return result(false, "TREE_EXCLUSION", "Tree protection includes boundary contact.", null, requested);
+    }
+  }
   const partition = opening.partition || {
     minX: opening.minX,
     maxX: opening.maxX,
@@ -269,7 +279,7 @@ export function evaluateSegment(from, to, options = {}) {
       const p = lerp(from, to, t);
       const along = thinX ? p.z : p.x;
       return along >= holeMin + inset && along <= holeMax - inset
-        && p.y + aircraft.heightM + margin <= opening.maxY;
+        && p.y + aircraft.heightM + margin <= opening.maxY + 1e-9;
     });
     if (!enabled || !fits) {
       return result(false, "DOORWAY_CLEARANCE",
@@ -309,4 +319,16 @@ export function attemptKitchenEntry(from, dimensions = DEFAULT_HOUSE) {
     z: target.z,
   };
   return evaluateSegment(from, requested, { dimensions });
+}
+
+// Full-height exclusion for the aircraft reference point, including margin.
+export function treeBounds(tree, inset) {
+  if (!tree || ![tree.x, tree.z, tree.halfWidthM, tree.halfDepthM].every(Number.isFinite)
+      || tree.halfWidthM <= 0 || tree.halfDepthM <= 0) return null;
+  const halfWidth = tree.halfWidthM + inset;
+  const halfDepth = tree.halfDepthM + inset;
+  return {
+    minX: tree.x - halfWidth, maxX: tree.x + halfWidth,
+    minZ: tree.z - halfDepth, maxZ: tree.z + halfDepth,
+  };
 }

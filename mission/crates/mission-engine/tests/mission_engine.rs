@@ -536,3 +536,16 @@ fn host_grant_cannot_be_forged_or_replayed() {
     assert_eq!(run(&proposal)["error"]["code"], "DUPLICATE_REQUEST");
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn denied_detour_preserves_original_approval_and_request_slot() {
+    let map = base_map();
+    let original = valid_request(&map);
+    let mut changed = original.clone();
+    changed.mission.route[1].x += 1;
+    let mut authorizer = MissionAuthorizer::new();
+    let error = authorizer.authorize(&map, &changed, 1500).unwrap_err();
+    assert_eq!(error.code(), MISSION_MODIFIED);
+    let accepted = authorizer.authorize(&map, &original, 1500).unwrap();
+    assert_eq!(accepted.mission_digest, original.approval.mission_digest);
+}

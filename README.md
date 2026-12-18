@@ -27,18 +27,15 @@ The operator authorizes one inspection: visit the Christmas tree, compare the sc
 
 ### 1. Fly the approved path
 
-The simulated ClawCopter starts on the dining room table, crosses into the living room and pauses at the bay window. After the inspection it retraces the approved path. No propellers turn.
+**Can the agent get there?** The Rust mission validator checks every segment of the **2D** dining table → living room → bay window route. A kitchen shortcut fails even if it ends at the tree. A changed route needs fresh operator approval. A 2D approval does not establish 3D clearance.
 
-```text
-       VIRTUAL MISSION · not to scale
+The Ground Station’s JavaScript policy checks simulated **3D** segments. Altitude is measured from the floor to the aircraft’s underside. With an estimated 0.28 m aircraft height and a 0.05 m margin, the normal band is **2.0000–2.8704 m** under a 3.2004 m ceiling. The doorway needs 2.3300 m but measures only 2.1336 m. **The crossing is blocked.** Treat the dining-table launch and the living-room inspection as separate simulations, not one continuous flight.
 
-       Dining room table  ◄───►  Living room  ◄───►  Bay window
-       Launch / return           Transit             Tree inspection
+For the living-room test, start inside the room and observe the tree from outside its configurable full-height exclusion box. The policy adds aircraft radius and margin to the box. Even touching it midway between two legal endpoints fails. Hiding an overlay does not grant clearance.
 
-       Outside the mission: stairs and kitchen
-```
+**What may the agent see?** A legal position near the window does not authorize an exterior inspection. Without approved observations, the answer to “Are there reindeer tracks?” is “I don’t know.” OpenShell protects resources such as the mission manifest; it does not interpret room geometry.
 
-The Rust mission validator checks **every segment**, not just the destination. A shortcut through the kitchen fails even if it ends at the tree. A changed route needs fresh operator approval. The map shows virtual position; the ESP32 estimates attitude from synthetic sensor inputs, not location inside a house.
+No propellers turn. The ESP32 estimates attitude from synthetic sensor inputs, not location inside a house.
 
 ### 2. Detect what changed under the tree
 

@@ -270,6 +270,7 @@ export function dimensionsFromPlan(plan) {
     table: { x: table.x, z: table.z, radiusM: table.radiusM, heightM: table.heightM },
     footprints,
     roomMeta,
+    treeBox: plan.treeBox,
     furnishings: Array.isArray(plan.furnishings) ? plan.furnishings : [],
     waypoints: Array.isArray(plan.waypoints) ? plan.waypoints : null,
     warmLight: plan.warmLight === true,
@@ -279,3 +280,8 @@ export function dimensionsFromPlan(plan) {
 }
 
 export const DEFAULT_HOUSE = createHouseDimensions();
+
+// Reference point is the underside. Preserve both existing and envelope limits.
+export function flightCeiling(measured, estimated, height = estimated.defaultAircraftHeightM) {
+  return measured.ceilingM - Math.max(estimated.ceilingClearanceM, height + estimated.safetyMarginM);
+}
