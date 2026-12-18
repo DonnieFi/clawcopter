@@ -393,6 +393,15 @@ class PhotographicProviderTests(unittest.TestCase):
                     self.compare()
                 server.close()
 
+    def test_substituted_model_is_rejected(self):
+        payload = json.dumps({"model": "substitute", "message": {
+            "content": json.dumps({"verdict": "changed", "summary": "A box moved."})
+        }}).encode()
+        server = self.stub(raw_response(payload))
+        self.configure(server.url)
+        with self.assertRaisesRegex(provider.PhotographicResponseFieldError, "model identity"):
+            self.compare()
+
     def test_missing_and_invalid_response_fields_fail_typed(self) -> None:
         cases = [
             {"verdict": "changed"},
@@ -490,6 +499,22 @@ class PhotographicProviderTests(unittest.TestCase):
 
         with self.assertRaises(provider.PhotographicInputError):
             self.compare(self.root / "missing-before.png", self.after)
+        self.assertEqual(len(server.requests), 0)
+
+    def test_compressed_ztxt_answer_bearing_input_rejected_before_http(self) -> None:
+        server = self.stub(
+            lambda path, body: ollama_response(
+                {"verdict": "changed", "summary": "A visible arrangement difference is present."}
+            )
+        )
+        self.configure(server.url)
+        image = Image.new("RGB", (24, 18), (10, 20, 30))
+        info = PngImagePlugin.PngInfo()
+        info.add_text("Description", "ground truth: changed", zip=True)
+        compressed = self.root / "compressed-ztxt.png"
+        image.save(compressed, format="PNG", pnginfo=info)
+        with self.assertRaises(provider.AnswerBearingInputError):
+            self.compare(compressed, self.after)
         self.assertEqual(len(server.requests), 0)
 
     def test_bounded_response_and_content_limits(self) -> None:

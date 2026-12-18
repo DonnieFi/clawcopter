@@ -1217,6 +1217,23 @@ function observationMetaRow(doc, label, value) {
   return row;
 }
 
+function observationPreview(doc, resource) {
+  if (resource.mediaType !== "image/x-portable-pixmap") return resource.dataUri;
+  const { width, height } = resource;
+  const raw = atob(resource.data);
+  const canvas = doc.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  const pixels = ctx.createImageData(width, height);
+  let offset = raw.length - width * height * 3;
+  for (let i = 0; i < pixels.data.length; i++) {
+    pixels.data[i] = i % 4 === 3 ? 255 : raw.charCodeAt(offset++);
+  }
+  ctx.putImageData(pixels, 0, 0);
+  return canvas.toDataURL();
+}
+
 function renderObservationItem(doc, item, check) {
   const card = element(doc, "article", "cc-telemetry__observation");
   card.setAttribute("data-observation-id", item.id);
@@ -1233,7 +1250,7 @@ function renderObservationItem(doc, item, check) {
   const frame = element(doc, "div", "cc-telemetry__observation-frame");
   if (item.resource?.ok) {
     const image = doc.createElement("img");
-    image.setAttribute("src", item.resource.dataUri);
+    image.setAttribute("src", observationPreview(doc, item.resource));
     image.setAttribute(
       "alt",
       `${item.roleLabel} observation ${item.id}; ${item.sourceLabel}`,
@@ -1576,7 +1593,7 @@ function formatEvidenceRows(view) {
   return rows;
 }
 
-function applyHouseRouteState(inspection, view) {
+function applyHouseRouteState(inspection, view, byteValidation = "verified") {
   const house = inspection.house;
   if (!house || typeof house.setRouteAuthorization !== "function") return;
   const hasRoute =
@@ -1591,12 +1608,14 @@ function applyHouseRouteState(inspection, view) {
     "fixture",
   ].includes(view.state);
   const approved =
+    byteValidation === "verified" &&
     view.authorization?.status === "approved" &&
     hasRoute &&
     !routeIssues &&
     verifiedRouteState;
   house.setRouteAuthorization({
     approved,
+    byteValidation,
     label: view.route?.label ?? null,
     digest: view.route?.digest ?? null,
     simulated:
@@ -1625,7 +1644,7 @@ function updateInspection(inspection, context) {
     verification = request.verification;
     provenance = request.replay
       ? INSPECTION_PROVENANCE.REPLAY
-      : verification
+      : request.source === "host-delivery" && verification
         ? INSPECTION_PROVENANCE.HOST_VERIFIED
         : INSPECTION_PROVENANCE.HOST_SUPPLIED;
   }
@@ -1634,7 +1653,13 @@ function updateInspection(inspection, context) {
   const last = inspection.lastInput;
   if (last && last.record === record && last.verification === verification &&
       last.provenance === provenance && now <= last.refreshAfter) {
-    if (inspection.currentView) applyHouseRouteState(inspection, inspection.currentView);
+    if (inspection.currentView) {
+      applyHouseRouteState(
+        inspection,
+        inspection.currentView,
+        inspection.byteValidation ?? "verified",
+      );
+    }
     return;
   }
   let view = summarizeInspection(record, { provenance, verification, now });
@@ -1656,9 +1681,10 @@ function updateInspection(inspection, context) {
     refreshAfter: Math.min(Infinity, ...deadlines.filter(time => time >= now)),
   };
   inspection.currentView = view;
-  applyHouseRouteState(inspection, view);
   const checks = view.observations.items.map((item) =>
     item.valid && item.resource?.ok ? verifyObservationResourceHash(item) : null);
+  inspection.byteValidation = checks.some(Boolean) ? "pending" : "verified";
+  applyHouseRouteState(inspection, view, inspection.byteValidation);
   updateObservationsPanel(inspection.observations, view, checks);
   if (view.passed) {
     const pending = summarizeInspection(record, { provenance: INSPECTION_PROVENANCE.HOST_SUPPLIED, now: Date.now() });
@@ -1670,13 +1696,19 @@ function updateInspection(inspection, context) {
   Promise.all(checks).then((results) => {
     if (inspection.currentView !== view) return;
     const resourceChecks = checks.filter(Boolean).length;
-    if (resourceChecks === 0) return;
+    if (resourceChecks === 0) {
+      inspection.byteValidation = "verified";
+      applyHouseRouteState(inspection, view, "verified");
+      return;
+    }
     const allVerified =
       checks.length === 2 &&
       resourceChecks === 2 &&
       results.length === 2 &&
       results.every((result) => result?.verified === true);
     if (allVerified) {
+      inspection.byteValidation = "verified";
+      applyHouseRouteState(inspection, view, "verified");
       inspection.panel.setAttribute("data-observation-integrity", "true");
       const grid = inspection.observations.grid;
       const existingComparisons = Array.from(grid.children ?? []).filter((node) => {
@@ -1687,6 +1719,8 @@ function updateInspection(inspection, context) {
       grid.append(comparisonWipe(grid.ownerDocument, view.observations));
       if (view.passed) renderInspectionDecision(inspection, view);
     } else {
+      inspection.byteValidation = "failed";
+      applyHouseRouteState(inspection, view, "failed");
       inspection.panel.setAttribute("data-observation-integrity", "false");
       inspection.headline.textContent = "Observation integrity not verified — inspection did not pass.";
       inspection.panel.setAttribute("data-inspection-passed", "false");
@@ -1700,6 +1734,8 @@ function updateInspection(inspection, context) {
     }
   }).catch(() => {
     if (inspection.currentView !== view) return;
+    inspection.byteValidation = "failed";
+    applyHouseRouteState(inspection, view, "failed");
     inspection.panel.setAttribute("data-observation-integrity", "false");
     inspection.headline.textContent = "Observation verification failed.";
     inspection.panel.setAttribute("data-inspection-passed", "false");

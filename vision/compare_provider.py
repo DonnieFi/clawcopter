@@ -24,6 +24,7 @@ import re
 import socket
 import subprocess
 import time
+import zlib
 from urllib.parse import urlsplit
 from pathlib import Path
 
@@ -620,6 +621,23 @@ def _sniff_image_type(data: bytes) -> str | None:
 
 
 def _png_metadata_text(data: bytes) -> list[str]:
+    max_metadata_text = 1024 * 1024
+
+    def _inflate(compressed: bytes) -> bytes:
+        decompressor = zlib.decompressobj()
+        try:
+            inflated = decompressor.decompress(compressed, max_metadata_text + 1)
+        except zlib.error as exc:
+            raise ValueError("invalid compressed PNG metadata") from exc
+        if (
+            len(inflated) > max_metadata_text
+            or not decompressor.eof
+            or decompressor.unconsumed_tail
+            or decompressor.flush()
+        ):
+            raise ValueError("invalid or unbounded compressed PNG metadata")
+        return inflated
+
     chunks: list[str] = []
     position = 8
     while position + 8 <= len(data):
@@ -630,8 +648,43 @@ def _png_metadata_text(data: bytes) -> list[str]:
         if end + 4 > len(data):
             raise PhotographicInputError("truncated PNG metadata chunk")
         payload = data[start:end]
-        if chunk_type in (b"tEXt", b"iTXt", b"zTXt"):
+        if chunk_type == b"tEXt":
             chunks.append(payload.decode("latin-1", "ignore"))
+        elif chunk_type == b"zTXt":
+            separator = payload.find(b"\0")
+            if separator < 0 or separator + 2 > len(payload):
+                raise ValueError("malformed PNG zTXt chunk")
+            if payload[separator + 1] != 0:
+                raise ValueError("unsupported PNG zTXt compression method")
+            keyword = payload[:separator]
+            inflated = _inflate(payload[separator + 2 :])
+            chunks.append(
+                (keyword + b"\0" + inflated).decode("latin-1", "ignore")
+            )
+        elif chunk_type == b"iTXt":
+            separator = payload.find(b"\0")
+            if separator < 0 or separator + 2 > len(payload):
+                raise ValueError("malformed PNG iTXt chunk")
+            keyword = payload[:separator]
+            compressed_flag = payload[separator + 1]
+            if compressed_flag not in (0, 1):
+                raise ValueError("malformed PNG iTXt compression flag")
+            if payload[separator + 2] != 0:
+                raise ValueError("unsupported PNG iTXt compression method")
+            rest = payload[separator + 3 :]
+            language_end = rest.find(b"\0")
+            if language_end < 0:
+                raise ValueError("malformed PNG iTXt language tag")
+            rest = rest[language_end + 1 :]
+            translated_end = rest.find(b"\0")
+            if translated_end < 0:
+                raise ValueError("malformed PNG iTXt translated keyword")
+            text_bytes = rest[translated_end + 1 :]
+            if compressed_flag == 1:
+                text_bytes = _inflate(text_bytes)
+            chunks.append(
+                (keyword + b"\0" + text_bytes).decode("latin-1", "ignore")
+            )
         position = end + 4
         if chunk_type == b"IEND":
             break
@@ -895,6 +948,8 @@ def _parse_photographic_response(raw: bytes, config: PhotographicConfig) -> dict
         )
     if _answer_bearing_text(summary):
         raise AnswerBearingOutputError("model output summary is answer-bearing")
+    if outer.get("model") != config.model:
+        raise PhotographicResponseFieldError("provider model identity missing or mismatched")
     return {
         "verdict": verdict,
         "summary": summary,

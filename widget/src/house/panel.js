@@ -175,7 +175,10 @@ export function mountFlightPanel(container, deps = {}) {
   let routeAuthorization = null;
 
   function renderRouteStatus() {
-    if (routeAuthorization && routeAuthorization.approved === true) {
+    const byteValidation = routeAuthorization?.byteValidation;
+    const bytesValidated =
+      byteValidation === undefined || byteValidation === "verified";
+    if (routeAuthorization && routeAuthorization.approved === true && bytesValidated) {
       const label =
         typeof routeAuthorization.label === "string" &&
         routeAuthorization.label.trim() &&

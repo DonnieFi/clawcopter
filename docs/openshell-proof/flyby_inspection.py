@@ -880,6 +880,7 @@ def execute(
         context = _stage_workload(out)
         _run_openshell(out, inspection_id, context)
         events.add("denial-recorded")
+        events.add("comparison-started")
 
     if simulated:
         try:
@@ -910,10 +911,10 @@ def execute(
     events.add("comparison-completed")
 
     if simulated:
-        return verify_simulated_prototype(out)
+        return verify_simulated_prototype(out, produce=True)
     if mode == "openshell":
         return _finish_live_capture(out, inspection_id)
-    return verify_offline(out)
+    return verify_offline(out, produce=True)
 
 
 def main(argv: list[str] | None = None) -> int:

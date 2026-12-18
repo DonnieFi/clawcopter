@@ -33,7 +33,7 @@ const MAX_OBSERVATION_BASE64_CHARS = Math.ceil((MAX_OBSERVATION_BYTES * 4) / 3) 
 const MAX_INSPECTION_AGE_MS = 15 * 60 * 1000;
 const MAX_CLOCK_SKEW_MS = 60 * 1000;
 
-const OBSERVATION_MEDIA_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/webp']);
+const OBSERVATION_MEDIA_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/webp', 'image/x-portable-pixmap']);
 const FINDING_STATUSES = Object.freeze(['finding', 'no-change', 'abstention', 'uncertain']);
 const ALLOWED_DENIAL_ERRNOS = Object.freeze([1, 13]);
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -169,6 +169,15 @@ function validateObservationResource(resource, itemSha256) {
   if (bytes.length > MAX_OBSERVATION_BYTES) {
     return failure('OBSERVATION_RESOURCE_MISMATCH', 'observation image resource exceeds the 2 MiB decoded limit');
   }
+  if (resource.mediaType === 'image/x-portable-pixmap') {
+    const { width, height } = resource;
+    const header = `P6\n${width} ${height}\n255\n`;
+    const raw = bytes.toString('latin1');
+    if (!(width >= 2 && width <= 256 && height >= 2 && height <= 256) ||
+        !raw.startsWith(header) || raw.length !== header.length + width * height * 3) {
+      return failure('OBSERVATION_RESOURCE_MISMATCH', 'invalid P6 observation');
+    }
+  }
   if (sha256Bytes(bytes) !== itemSha256) {
     return failure('OBSERVATION_RESOURCE_MISMATCH', 'observation image bytes do not match the declared SHA-256');
   }
@@ -259,7 +268,7 @@ function gatherRouteDigest(record) {
   return { ok: true, digest: unique[0], present: true };
 }
 
-function validateFindingRecord(record, requireStructured) {
+function validateFindingRecord(record) {
   const finding = record.finding;
   if (!isPlainObject(finding)) {
     return failure('FINDING_MISMATCH', 'record finding is missing');
@@ -267,36 +276,16 @@ function validateFindingRecord(record, requireStructured) {
   if (!isNonEmptyString(finding.summary)) {
     return failure('FINDING_MISMATCH', 'record finding summary is missing');
   }
-  const structured =
-    finding.status !== undefined ||
-    finding.inferenceProvider !== undefined ||
-    finding.observationClass !== undefined;
-  if (requireStructured && !structured) {
-    return failure('FINDING_MISMATCH', 'record structured finding fields are missing');
+  if (!FINDING_STATUSES.includes(finding.status)) {
+    return failure('FINDING_MISMATCH', 'record finding status is missing or invalid');
   }
-  if (finding.status !== undefined) {
-    if (typeof finding.status !== 'string' || !FINDING_STATUSES.includes(finding.status)) {
-      return failure('FINDING_MISMATCH', 'record finding status is not a supported value');
-    }
-  }
-  if (finding.inferenceProvider !== undefined && !isNonEmptyString(finding.inferenceProvider)) {
+  if (!isNonEmptyString(finding.inferenceProvider)) {
     return failure('FINDING_MISMATCH', 'record finding inference provider is missing');
   }
-  if (finding.observationClass !== undefined && finding.observationClass !== record.observationClass) {
+  if (finding.observationClass !== record.observationClass) {
     return failure('FINDING_MISMATCH', 'record finding observation class does not match the record');
   }
-  if (requireStructured) {
-    if (!FINDING_STATUSES.includes(finding.status)) {
-      return failure('FINDING_MISMATCH', 'record finding status is missing or invalid');
-    }
-    if (!isNonEmptyString(finding.inferenceProvider)) {
-      return failure('FINDING_MISMATCH', 'record finding inference provider is missing');
-    }
-    if (finding.observationClass !== record.observationClass) {
-      return failure('FINDING_MISMATCH', 'record finding observation class does not match the record');
-    }
-  }
-  return { ok: true, structured };
+  return { ok: true, structured: true };
 }
 
 function validateEnvelopeFinding(record, verification, requireFinding) {
@@ -334,15 +323,7 @@ function validateEnvelopeFinding(record, verification, requireFinding) {
   return { ok: true };
 }
 
-function validateObservations(record, verification, requireStructured) {
-  if (!requireStructured) {
-    const hasRecordObservations = record.observations !== undefined;
-    const hasRecordDigest = record.approvedObservationsSha256 !== undefined;
-    const hasEnvelopeDigest = verification.observationsSha256 !== undefined;
-    if (!hasRecordObservations && !hasRecordDigest && !hasEnvelopeDigest) {
-      return { ok: true, digest: null };
-    }
-  }
+function validateObservations(record, verification) {
   const observations = record.observations;
   if (!isPlainObject(observations)) {
     return failure('OBSERVATION_MISMATCH', 'ordered observations are missing');
@@ -794,86 +775,63 @@ function validateEvidenceConsistency(record, verification, nowMs) {
     return failure('ERRNO_MISMATCH', 'verification denialErrno does not match the record');
   }
 
-  const fullEvidence =
-    simulatedEvidence ||
-    record.issuedAt !== undefined ||
-    record.expiresAt !== undefined ||
-    record.completedAt !== undefined ||
-    record.authorization !== undefined ||
-    record.observations !== undefined ||
-    record.approvedObservationsSha256 !== undefined ||
-    verification.observationsSha256 !== undefined ||
-    verification.finding !== undefined;
-
-  if (fullEvidence) {
-    if (!isIsoTimestamp(record.issuedAt)) {
-      return failure('STALE_EVIDENCE', 'record issuedAt timestamp is missing or malformed');
+  if (!record.authorization || !record.completedAt || !record.executionMode) {
+    return failure('INVALID_EVIDENCE', 'complete inspection authorization, mode and completion required');
+  }
+  if (!isIsoTimestamp(record.issuedAt)) {
+    return failure('STALE_EVIDENCE', 'record issuedAt timestamp is missing or malformed');
+  }
+  if (!isIsoTimestamp(record.expiresAt)) {
+    return failure('STALE_EVIDENCE', 'record expiresAt timestamp is missing or malformed');
+  }
+  const issuedAt = timestampMs(record.issuedAt);
+  const expiresAt = timestampMs(record.expiresAt);
+  if (issuedAt > expiresAt) {
+    return failure('STALE_EVIDENCE', 'record issuedAt timestamp is after expiry');
+  }
+  if (record.completedAt !== undefined) {
+    const completedAt = timestampMs(record.completedAt);
+    if (completedAt === null) {
+      return failure('STALE_EVIDENCE', 'record completedAt timestamp is malformed');
     }
-    if (!isIsoTimestamp(record.expiresAt)) {
-      return failure('STALE_EVIDENCE', 'record expiresAt timestamp is missing or malformed');
+    if (completedAt < issuedAt || completedAt > expiresAt) {
+      return failure('STALE_EVIDENCE', 'record completion timestamp is outside the issue/expiry window');
     }
-    const issuedAt = timestampMs(record.issuedAt);
-    const expiresAt = timestampMs(record.expiresAt);
-    if (issuedAt > expiresAt) {
-      return failure('STALE_EVIDENCE', 'record issuedAt timestamp is after expiry');
+  }
+  if (!isIsoTimestamp(verification.verifiedAt)) {
+    return failure('STALE_EVIDENCE', 'verification verifiedAt timestamp is missing or malformed');
+  }
+  const verifiedAt = timestampMs(verification.verifiedAt);
+  if (verifiedAt < issuedAt || verifiedAt > expiresAt) {
+    return failure('STALE_EVIDENCE', 'verification timestamp is outside the issue/expiry window');
+  }
+  if (Number.isFinite(nowMs)) {
+    if (nowMs > expiresAt) {
+      return failure('INSPECTION_EXPIRED', 'inspection record expired before delivery');
     }
-    if (record.completedAt !== undefined) {
-      const completedAt = timestampMs(record.completedAt);
-      if (completedAt === null) {
-        return failure('STALE_EVIDENCE', 'record completedAt timestamp is malformed');
-      }
-      if (completedAt < issuedAt || completedAt > expiresAt) {
-        return failure('STALE_EVIDENCE', 'record completion timestamp is outside the issue/expiry window');
-      }
+    if (nowMs + MAX_CLOCK_SKEW_MS < issuedAt) {
+      return failure('STALE_EVIDENCE', 'inspection record issued in the future');
     }
-    if (!isIsoTimestamp(verification.verifiedAt)) {
-      return failure('STALE_EVIDENCE', 'verification verifiedAt timestamp is missing or malformed');
+    if (verifiedAt > nowMs + MAX_CLOCK_SKEW_MS) {
+      return failure('STALE_EVIDENCE', 'verification timestamp is in the future');
     }
-    const verifiedAt = timestampMs(verification.verifiedAt);
-    if (verifiedAt < issuedAt || verifiedAt > expiresAt) {
-      return failure('STALE_EVIDENCE', 'verification timestamp is outside the issue/expiry window');
+    if (nowMs - verifiedAt > MAX_INSPECTION_AGE_MS) {
+      return failure('INSPECTION_STALE', 'verification timestamp is stale');
     }
-    if (Number.isFinite(nowMs)) {
-      if (nowMs > expiresAt) {
-        return failure('INSPECTION_EXPIRED', 'inspection record expired before delivery');
-      }
-      if (nowMs + MAX_CLOCK_SKEW_MS < issuedAt) {
-        return failure('STALE_EVIDENCE', 'inspection record issued in the future');
-      }
-      if (verifiedAt > nowMs + MAX_CLOCK_SKEW_MS) {
-        return failure('STALE_EVIDENCE', 'verification timestamp is in the future');
-      }
-      if (nowMs - verifiedAt > MAX_INSPECTION_AGE_MS) {
-        return failure('INSPECTION_STALE', 'verification timestamp is stale');
-      }
-      if (nowMs - issuedAt > MAX_INSPECTION_AGE_MS) {
-        return failure('INSPECTION_STALE', 'inspection timestamp is stale');
-      }
-    }
-  } else if (verification.verifiedAt !== undefined) {
-    const verifiedAt = timestampMs(verification.verifiedAt);
-    if (verifiedAt === null) {
-      return failure('STALE_EVIDENCE', 'verification timestamp is malformed');
-    }
-    if (Number.isFinite(nowMs)) {
-      if (verifiedAt > nowMs + MAX_CLOCK_SKEW_MS) {
-        return failure('STALE_EVIDENCE', 'verification timestamp is in the future');
-      }
-      if (nowMs - verifiedAt > MAX_INSPECTION_AGE_MS) {
-        return failure('INSPECTION_STALE', 'verification timestamp is stale');
-      }
+    if (nowMs - issuedAt > MAX_INSPECTION_AGE_MS) {
+      return failure('INSPECTION_STALE', 'inspection timestamp is stale');
     }
   }
 
   const auth = validateAuthorization(record, route.digest, nowMs, simulatedEvidence);
   if (!auth.ok) return auth;
 
-  const finding = validateFindingRecord(record, fullEvidence);
+  const finding = validateFindingRecord(record);
   if (!finding.ok) return finding;
-  const envelopeFinding = validateEnvelopeFinding(record, verification, fullEvidence);
+  const envelopeFinding = validateEnvelopeFinding(record, verification, true);
   if (!envelopeFinding.ok) return envelopeFinding;
 
-  const observations = validateObservations(record, verification, fullEvidence);
+  const observations = validateObservations(record, verification);
   if (!observations.ok) return observations;
 
   return {

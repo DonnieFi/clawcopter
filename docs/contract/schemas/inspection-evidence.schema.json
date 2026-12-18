@@ -188,6 +188,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "consumedAtMs": {
+          "type": "integer",
+          "minimum": 0
+        },
         "receiptDigest": {
           "$ref": "#/$defs/sha256"
         }
@@ -465,6 +469,19 @@
             "null"
           ]
         },
+        "policyHash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "preStateSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "postStateSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "independentProbeSha256": {
+          "$ref": "#/$defs/sha256"
+        },
         "policyRulesDigest": {
           "oneOf": [
             {
@@ -628,6 +645,7 @@
             "kitchen-rejected",
             "manifest-sealed",
             "denial-recorded",
+            "comparison-started",
             "comparison-completed",
             "host-verified"
           ]

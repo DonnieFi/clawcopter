@@ -24,6 +24,7 @@ import {
   SYNTHETIC_PNG,
   buildSyntheticInspectionRecord,
 } from "../src/inspection-fixtures.js";
+import { mountFlightPanel } from "../src/house/panel.js";
 import { fullRecord, verificationFor } from "./inspection-helpers.js";
 import {
   FakeElement,
@@ -111,14 +112,18 @@ function trustedSimulated(record = simulatedRecord(), verification = simulatedEn
   });
 }
 
-function deliveryResponse(record = simulatedRecord(), verification = simulatedEnvelope(record)) {
+function deliveryResponse(
+  record = simulatedRecord(),
+  verification = simulatedEnvelope(record),
+  simulated = true,
+) {
   return {
     ok: true,
     schema: "clawcopter.inspection-delivery.v1",
     available: true,
     trustedHost: true,
     deliveredAt: DELIVERED_AT,
-    simulated: true,
+    simulated,
     record,
     verification,
   };
@@ -232,12 +237,60 @@ test("simulated-enforcement scope with simulated envelope is never live enforcem
   assert.equal(view.events.some((event) => /Host independently verified/.test(event.label)), false);
 });
 
+test("simulated inspection requires every section even when simulated", () => {
+  const record = simulatedRecord();
+  delete record.continuation;
+  const view = trustedSimulated(record, simulatedEnvelope(record));
+  assert.equal(view.state, "incomplete");
+  assert.equal(view.passed, false);
+  assert.equal(view.hostVerified, false);
+  assert.match(view.issues.join(" "), /missing required sections/i);
+  assert.doesNotMatch(view.provenanceLabel, /SIMULATION VERIFIED/);
+});
+
+test("house panel withholds route approval while byte validation is pending or failed", () => {
+  const doc = createFakeDocument();
+  const container = new FakeElement(doc, "div");
+  const panel = mountFlightPanel(container, {});
+  try {
+    const routeStatus = findByClass(container, "cc-house-route-status")[0];
+    panel.setRouteAuthorization({
+      approved: true,
+      byteValidation: "pending",
+      label: "Christmas tree",
+      simulated: true,
+    });
+    assert.equal(routeStatus.getAttribute("data-route-approved"), "false");
+    assert.match(allText(container), /not a host-approved mission|not approved/i);
+
+    panel.setRouteAuthorization({
+      approved: true,
+      byteValidation: "verified",
+      label: "Christmas tree",
+      simulated: true,
+    });
+    assert.equal(routeStatus.getAttribute("data-route-approved"), "true");
+    assert.match(allText(container), /route approved by host route policy/i);
+
+    panel.setRouteAuthorization({
+      approved: true,
+      byteValidation: "failed",
+      label: "Christmas tree",
+      simulated: true,
+    });
+    assert.equal(routeStatus.getAttribute("data-route-approved"), "false");
+    assert.match(allText(container), /not a host-approved mission|not approved/i);
+  } finally {
+    panel.dispose();
+  }
+});
+
 test("simulated-enforcement labels present in the native panel without HOST VERIFIED or LIVE DEVICE", async () => {
   const record = simulatedRecord();
-  const { container, mounted } = mountLive({
-    inspection: record,
-    inspectionVerification: simulatedEnvelope(record),
+  const host = createHost({
+    inspection: () => Promise.resolve(deliveryResponse(record, simulatedEnvelope(record))),
   });
+  const { container, mounted } = mountLive({}, host);
   try {
     await flush();
     const panel = inspectionPanel(container);
@@ -529,10 +582,11 @@ test("swapping resource bytes between before and after fails browser byte verifi
     assert.equal(check.reason, "hash-mismatch");
   }
 
-  const { container, mounted } = mountLive({
-    inspection: record,
-    inspectionVerification: verificationFor(record),
+  const host = createHost({
+    inspection: () =>
+      Promise.resolve(deliveryResponse(record, verificationFor(record), false)),
   });
+  const { container, mounted } = mountLive({}, host);
   try {
     await flush();
     const panel = inspectionPanel(container);
@@ -638,7 +692,7 @@ test("failed or malformed live delivery is unavailable and never substitutes fix
   }
 });
 
-test("explicit props path still renders inspection in live mode", async () => {
+test("explicit props with a matching envelope stay unverified without trusted host delivery", async () => {
   const record = simulatedRecord();
   const host = createHost({
     inspection: () => Promise.resolve({ ok: true, available: false, reason: "not-configured" }),
@@ -650,8 +704,12 @@ test("explicit props path still renders inspection in live mode", async () => {
   try {
     await flush();
     const panel = inspectionPanel(container);
-    assert.equal(panel.getAttribute("data-inspection-state"), "simulated-verified");
-    assert.match(allText(panel), /SIMULATION VERIFIED · NOT LIVE ENFORCEMENT/);
+    assert.equal(panel.getAttribute("data-inspection-state"), "unverified");
+    assert.equal(panel.getAttribute("data-host-verified"), "false");
+    assert.equal(panel.getAttribute("data-inspection-passed"), "false");
+    const text = allText(panel);
+    assert.match(text, /SIMULATION NOT VERIFIED/);
+    assert.doesNotMatch(text, /SIMULATION VERIFIED · NOT LIVE ENFORCEMENT/);
   } finally {
     mounted.dispose();
   }
@@ -740,11 +798,11 @@ test("inspection delivery deadline is bounded, does not retry and disposal ignor
 
 test("host-authorised virtual route removes the not-approved contradiction without claiming physical flight", async () => {
   const record = simulatedRecord();
-  const host = createHost({ inspection: () => Promise.resolve({ ok: true, available: false, reason: "not-configured" }) });
-  const { container, mounted } = mountLive({
-    inspection: record,
-    inspectionVerification: simulatedEnvelope(record),
-  }, host);
+  const host = createHost({
+    inspection: () =>
+      Promise.resolve(deliveryResponse(record, simulatedEnvelope(record))),
+  });
+  const { container, mounted } = mountLive({}, host);
   try {
     await flush();
     const house = findByClass(container, "cc-house-panel")[0];

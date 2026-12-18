@@ -56,7 +56,7 @@ def _input_record(role: str, path: Path) -> dict:
 
 def _resolve_private_output(path: Path) -> Path:
     candidate = path.expanduser()
-    if candidate.exists():
+    if candidate.is_symlink() or candidate.exists():
         raise DevelopmentPhotoError(f"refusing to overwrite existing output: {candidate}")
     resolved = candidate.resolve()
     if resolved.is_relative_to(ROOT.resolve()):
@@ -64,6 +64,52 @@ def _resolve_private_output(path: Path) -> Path:
             "development-photo verification output must stay outside the repository"
         )
     return resolved
+
+
+def _ensure_private_parent(parent: Path) -> None:
+    if parent.is_symlink():
+        raise DevelopmentPhotoError(
+            f"refusing to write through symlinked output directory: {parent}"
+        )
+    missing: list[Path] = []
+    cursor = parent
+    while not cursor.exists():
+        if cursor.is_symlink():
+            raise DevelopmentPhotoError(
+                f"refusing to write through symlinked output directory: {cursor}"
+            )
+        missing.append(cursor)
+        if cursor.parent == cursor:
+            break
+        cursor = cursor.parent
+    if cursor.is_symlink():
+        raise DevelopmentPhotoError(
+            f"refusing to write through symlinked output directory: {cursor}"
+        )
+    for directory in reversed(missing):
+        directory.mkdir(mode=0o700)
+
+
+def _write_private_new(path: Path, text: str) -> None:
+    if path.is_symlink():
+        raise DevelopmentPhotoError(f"refusing to write through symlink: {path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        descriptor = os.open(path, flags, 0o600)
+    except FileExistsError as exc:
+        raise DevelopmentPhotoError(
+            f"refusing to overwrite existing output: {path}"
+        ) from exc
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            descriptor = -1
+            handle.write(text)
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
 
 
 def run(
@@ -172,10 +218,9 @@ def run(
         ],
     }
 
-    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     payload = json.dumps(document, indent=2) + "\n"
-    with target.open("x", encoding="utf-8") as handle:
-        handle.write(payload)
+    _ensure_private_parent(target.parent)
+    _write_private_new(target, payload)
     result_sha = hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     # Human comparison is a separate, post-output record. It never rewrites the
@@ -192,8 +237,9 @@ def run(
             "notAcceptance": True,
         }
         human_path = target.with_name(target.stem + "-human.json")
-        with human_path.open("x", encoding="utf-8") as handle:
-            handle.write(json.dumps(human_document, indent=2) + "\n")
+        _write_private_new(
+            human_path, json.dumps(human_document, indent=2) + "\n"
+        )
 
     return {
         "out": str(target),
@@ -218,8 +264,11 @@ def record_human_comparison(
     source = result_path.expanduser()
     if not source.is_file():
         raise DevelopmentPhotoError(f"development result is missing: {source}")
+    resolved = source.resolve()
+    if resolved.is_relative_to(ROOT.resolve()):
+        raise DevelopmentPhotoError("development-photo result must stay outside the repository")
     try:
-        document = json.loads(source.read_text(encoding="utf-8"))
+        document = json.loads(resolved.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise DevelopmentPhotoError("development result is not readable JSON") from exc
     if (
@@ -228,10 +277,8 @@ def record_human_comparison(
         or document.get("developmentOnly") is not True
     ):
         raise DevelopmentPhotoError("not a development-photo verification result")
-    if source.resolve().is_relative_to(ROOT.resolve()):
-        raise DevelopmentPhotoError("development-photo result must stay outside the repository")
-    result_sha = hashlib.sha256(source.read_bytes()).hexdigest()
-    human_path = source.with_name(source.stem + "-human.json")
+    result_sha = hashlib.sha256(resolved.read_bytes()).hexdigest()
+    human_path = resolved.with_name(resolved.stem + "-human.json")
     human_document = {
         "schema": "clawcopter.development-photo-human-comparison.v1",
         "label": "HUMAN COMPARISON AFTER RECORDED MODEL OUTPUT",
@@ -241,8 +288,8 @@ def record_human_comparison(
         "modelResultSha256": result_sha,
         "notAcceptance": True,
     }
-    with human_path.open("x", encoding="utf-8") as handle:
-        handle.write(json.dumps(human_document, indent=2) + "\n")
+    _ensure_private_parent(human_path.parent)
+    _write_private_new(human_path, json.dumps(human_document, indent=2) + "\n")
     return {
         "humanOut": str(human_path),
         "modelResultSha256": result_sha,

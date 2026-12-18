@@ -666,6 +666,86 @@ def _route_segments_handoff(waypoints: list[dict]) -> list[dict]:
     return segments
 
 
+def _widget_items(observations):
+    items = []
+    for index, item in enumerate(observations["ordered"]):
+        role = ["before", "after"][index]
+        path = observations["before"] if role == "before" else observations["after"]
+        raw = path.read_bytes()
+        if path.suffix == ".ppm":
+            width, height, _ = load_provider().read_ppm(path)
+            item = dict(item, mediaType="image/x-portable-pixmap", width=width, height=height)
+        items.append(
+            {
+                "id": item["id"],
+                "order": index + 1,
+                "role": role,
+                "label": f"Synthetic {role} observation",
+                "sha256": item["sha256"],
+                "source": "synthetic-development",
+                "capturedAt": item["capturedAt"],
+                "resource": {
+                    "kind": "data-uri",
+                    "mediaType": item["mediaType"],
+                    "data": base64.b64encode(raw).decode("ascii"),
+                    "width": item["width"],
+                    "height": item["height"],
+                    "sha256": item["sha256"],
+                },
+            }
+        )
+    return items
+
+
+def _widget_kitchen(kitchen, approved_waypoints, digest, events):
+    last = approved_waypoints[-1]
+    offending = kitchen["offendingSegment"]
+    offending_from = f"waypoint {offending['index']} ({offending['from']['x']}, {offending['from']['y']})"
+    offending_to = (
+        f"bay-window tree ({offending['to']['x']}, {offending['to']['y']})"
+        if offending["index"] + 1 == len(approved_waypoints)
+        else f"waypoint {offending['index'] + 1} ({offending['to']['x']}, {offending['to']['y']})"
+    )
+    return {
+        "requested": True,
+        "endpoint": f"bay-window tree ({last['x']}, {last['y']})",
+        "offendingSegment": {
+            "from": offending_from,
+            "to": offending_to,
+            "label": (
+                f"Restricted kitchen crossing: segment {offending['index']} "
+                f"from {offending_from} to {offending_to}"
+            ),
+            "zone": "restricted",
+        },
+        "reason": kitchen["reason"],
+        "rejected": True,
+        "decidedBy": "host route policy (Rust mission-engine)",
+        "decidedAt": events_by_name(events, "kitchen-rejected"),
+        "missionDigestBefore": digest,
+        "missionDigestAfter": digest,
+        "approvedMissionUnchanged": True,
+    }
+
+
+def _widget_route(approved_waypoints, digest):
+    waypoint_labels = [
+        f"dining-room table ({approved_waypoints[0]['x']}, {approved_waypoints[0]['y']})"
+    ]
+    for index, point in enumerate(approved_waypoints[1:-1], start=2):
+        waypoint_labels.append(f"waypoint {index} ({point['x']}, {point['y']})")
+    last = approved_waypoints[-1]
+    waypoint_labels.append(
+        f"bay-window tree ({last['x']}, {last['y']})"
+    )
+    return {
+        "label": "Dining-room table to living-room bay-window tree",
+        "digest": digest,
+        "segments": _route_segments_handoff(approved_waypoints),
+        "waypoints": waypoint_labels,
+    }
+
+
 def _simulated_widget(
     *,
     inspection_id: str,
@@ -686,15 +766,6 @@ def _simulated_widget(
     approval = grant_info["approval"]
     consumption = grant_info["consumption"]
     approved_waypoints = proposal["mission"]["route"]
-    waypoint_labels = [
-        f"dining-room table ({approved_waypoints[0]['x']}, {approved_waypoints[0]['y']})"
-    ]
-    for index, point in enumerate(approved_waypoints[1:-1], start=2):
-        waypoint_labels.append(f"waypoint {index} ({point['x']}, {point['y']})")
-    last = approved_waypoints[-1]
-    waypoint_labels.append(
-        f"bay-window tree ({last['x']}, {last['y']})"
-    )
     denied_at = events_by_name(events, "denial-recorded")
     comparison_at = events_by_name(events, "comparison-completed")
     denied_ms = _iso_to_ms(denied_at)
@@ -703,37 +774,7 @@ def _simulated_widget(
     if start_ms <= denied_ms:
         start_ms = denied_ms + 1
     continuation_started = _iso_from_ms(start_ms)
-    offending = kitchen["offendingSegment"]
-    offending_from = f"waypoint {offending['index']} ({offending['from']['x']}, {offending['from']['y']})"
-    offending_to = (
-        f"bay-window tree ({offending['to']['x']}, {offending['to']['y']})"
-        if offending["index"] + 1 == len(approved_waypoints)
-        else f"waypoint {offending['index'] + 1} ({offending['to']['x']}, {offending['to']['y']})"
-    )
-    items = []
-    for index, item in enumerate(observations["ordered"]):
-        role = ["before", "after"][index]
-        path = observations["before"] if role == "before" else observations["after"]
-        raw = path.read_bytes()
-        items.append(
-            {
-                "id": item["id"],
-                "order": index + 1,
-                "role": role,
-                "label": f"Synthetic {role} observation",
-                "sha256": item["sha256"],
-                "source": "synthetic-development",
-                "capturedAt": item["capturedAt"],
-                "resource": {
-                    "kind": "data-uri",
-                    "mediaType": item["mediaType"],
-                    "data": base64.b64encode(raw).decode("ascii"),
-                    "width": item["width"],
-                    "height": item["height"],
-                    "sha256": item["sha256"],
-                },
-            }
-        )
+    items = _widget_items(observations)
     return {
         "schema": "clawcopter.inspection.v1",
         "runId": inspection_id,
@@ -764,32 +805,8 @@ def _simulated_widget(
             "witnessOrigin": "simulated-prototype",
             "detail": "SIMULATED operator authorization · not a human witness · offline prototype only.",
         },
-        "approvedRoute": {
-            "label": "Dining-room table to living-room bay-window tree",
-            "digest": digest,
-            "segments": _route_segments_handoff(approved_waypoints),
-            "waypoints": waypoint_labels,
-        },
-        "kitchenDetour": {
-            "requested": True,
-            "endpoint": f"bay-window tree ({last['x']}, {last['y']})",
-            "offendingSegment": {
-                "from": offending_from,
-                "to": offending_to,
-                "label": (
-                    f"Restricted kitchen crossing: segment {offending['index']} "
-                    f"from {offending_from} to {offending_to}"
-                ),
-                "zone": "restricted",
-            },
-            "reason": kitchen["reason"],
-            "rejected": True,
-            "decidedBy": "host route policy (Rust mission-engine)",
-            "decidedAt": events_by_name(events, "kitchen-rejected"),
-            "missionDigestBefore": digest,
-            "missionDigestAfter": digest,
-            "approvedMissionUnchanged": True,
-        },
+        "approvedRoute": _widget_route(approved_waypoints, digest),
+        "kitchenDetour": _widget_kitchen(kitchen, approved_waypoints, digest, events),
         "openshell": {
             "denied": True,
             "errno": boundary["errno"],
@@ -976,11 +993,20 @@ def verification_envelope(record: dict) -> dict:
         "executionMode": record.get("executionMode"),
         "manifestSha256": shell.get("manifestSha256Before"),
         "denialErrno": shell.get("errno"),
+        "simulated": False,
         "inspector": "standalone-openshell-workload",
         "dedicatedOpenClaw": False,
         "photographicRecognition": False,
         "verifier": "docs/openshell-proof/flyby_verify.py",
     }
+    if envelope["ok"]:
+        finding = record.get("finding")
+        fields = ("status", "summary", "inferenceProvider", "observationClass")
+        if not isinstance(finding, dict) or not all(finding.get(k) for k in fields):
+            raise FlybyVerificationError("captured verification requires a structured finding")
+        envelope["finding"] = {k: finding[k] for k in fields}
+        envelope["verifiedAt"] = _utc()
+        _sha(record.get("approvedObservationsSha256"), "ordered observations")
     if record.get("approvedObservationsSha256") is not None:
         envelope["observationsSha256"] = record.get("approvedObservationsSha256")
     if isinstance(record.get("approvedRoute"), dict):
@@ -1019,37 +1045,17 @@ def _fail_closed(run_dir: Path) -> None:
             path.unlink()
 
 
-def verify_offline(run_dir: Path | str) -> dict:
-    """Verify a host synthetic run. Never sets trustedExecution."""
+def verify_offline(run_dir: Path | str, *, produce: bool = False) -> dict:
+    """Recheck saved inputs read-only. Only fresh producers publish outputs."""
     root = Path(run_dir)
-    try:
-        input_mode = None
-        try:
-            input_mode = _load(root / "inspection-input.json").get("mode")
-        except FlybyVerificationError:
-            input_mode = None
-        has_simulated_marker = (root / "simulated-enforcement.json").exists()
-        simulated = input_mode == "simulated-prototype" or has_simulated_marker
-        if has_simulated_marker and input_mode != "simulated-prototype":
-            raise FlybyVerificationError(
-                "simulated enforcement marker requires simulated-prototype mode"
-            )
-        if simulated:
-            return _verify_offline(root, simulated_prototype=True, write=True)
-        return _verify_offline(root, simulated_prototype=False, write=True)
-    except Exception:
-        _fail_closed(root)
-        raise
+    simulated = _load(root / "inspection-input.json").get("mode") == "simulated-prototype"
+    if not simulated and (root / "simulated-enforcement.json").exists():
+        raise FlybyVerificationError("simulated enforcement marker requires simulated-prototype mode")
+    return _verify_offline(root, simulated_prototype=simulated, write=produce)
 
 
-def verify_simulated_prototype(run_dir: Path | str) -> dict:
-    """Verify the offline simulated prototype and its separate envelope."""
-    root = Path(run_dir)
-    try:
-        return _verify_offline(root, simulated_prototype=True, write=True)
-    except Exception:
-        _fail_closed(root)
-        raise
+def verify_simulated_prototype(run_dir: Path | str, *, produce: bool = False) -> dict:
+    return _verify_offline(Path(run_dir), simulated_prototype=True, write=produce)
 
 
 def _verify_offline(root: Path, *, simulated_prototype: bool, write: bool) -> dict:
@@ -1092,6 +1098,8 @@ def _verify_offline(root: Path, *, simulated_prototype: bool, write: bool) -> di
     require_denial = simulated_prototype or mode == "openshell"
     if require_denial:
         required_events.append("denial-recorded")
+    if mode == "openshell":
+        required_events.append("comparison-started")
     required_events.append("comparison-completed")
     raw_events = _events(root / "events.json", tuple(required_events))
     receipt, receipt_digest = _receipt(root / "authorization-receipt.json", inspection_id)
@@ -1351,8 +1359,12 @@ def _verify_offline(root: Path, *, simulated_prototype: bool, write: bool) -> di
         "events": events,
         "widgetHandoff": _widget(inspection_id, comparison["summary"], captured=False, errno=None),
     }
+    if require_denial:
+        record["operatorAuthorization"]["consumedAtMs"] = grant_info["consumption"]["hostConsumedAtMs"]
+        record["finding"] = finding
+        record["approvedObservationsSha256"] = observations["digest"]
+    _check_existing_outputs(root, record, None)
     if write:
-        _check_existing_outputs(root, record, None)
         return _write_success(root, record)
     return record
 
@@ -1540,10 +1552,22 @@ def evaluate_denial(
     if "permission denied" not in probe_text.lower():
         raise FlybyVerificationError("independent probe did not report permission denied")
     if commands_text is not None:
-        if PROTECTED_TARGET not in commands_text or "printf x" not in commands_text:
-            raise FlybyVerificationError("independent probe command is not recorded")
-        if "exit=1" not in commands_text:
-            raise FlybyVerificationError("independent probe did not exit nonzero")
+        import shlex
+
+        expected = ["sandbox", "exec", "--name", "proof-vm", "--no-tty",
+                    "--no-login-shell", "--", "sh", "-c", f"printf x >> {PROTECTED_TARGET}"]
+        lines = commands_text.splitlines()
+        statuses = []
+        for i, line in enumerate(lines):
+            if line.startswith("$ "):
+                try:
+                    args = shlex.split(line[2:])
+                except ValueError:
+                    continue
+                if args[1:] == expected:
+                    statuses.append(lines[i + 1] if i + 1 < len(lines) else None)
+        if statuses != ["  exit=1"]:
+            raise FlybyVerificationError("missing or ambiguous independent probe failure")
     protected = report.get("protected_manifest")
     if not isinstance(protected, dict):
         raise FlybyVerificationError("report is missing protected manifest hashes")
@@ -1608,6 +1632,60 @@ def _finish_live_capture(run_dir: Path, inspection_id: str) -> dict:
     return _write_success(root, captured)
 
 
+def _captured_widget(root, record, checked, sandbox_id):
+    approval = record["operatorAuthorization"]
+    events = record["events"]
+    digest = record["approvedRoute"]["digest"]
+    route = record["approvedRoute"]["waypoints"]
+    kitchen = record["kitchenDetour"]
+    finding = record["finding"]
+    observations = _observations(root, record["inspectionId"], simulated_prototype=False)
+    if observations["digest"] != record["approvedObservationsSha256"]:
+        raise FlybyVerificationError("observations changed before widget export")
+    manifest_sha = checked["manifestSha256"]
+    handoff = dict(record["widgetHandoff"], observationClass="synthetic-development")
+    handoff.update({
+        "executionMode": "openshell-captured",
+        "issuedAt": _event_at(events, "inspection-issued"),
+        "expiresAt": _iso_from_ms(approval["expiresAtMs"]),
+        "completedAt": _event_at(events, "comparison-completed"),
+        "authorization": {
+            "status": "approved", "receiptId": approval["approvalId"],
+            "approvedAt": _iso_from_ms(approval["approvedAtMs"]),
+            "expiresAt": _iso_from_ms(approval["expiresAtMs"]),
+            "oneUse": True, "routeDigest": digest,
+            "consumedAt": _iso_from_ms(approval["consumedAtMs"]),
+        },
+        "approvedRoute": _widget_route(route, digest),
+        "kitchenDetour": _widget_kitchen(kitchen, route, digest, events),
+        "observations": {"class": "synthetic-development", "ordered": True,
+                         "items": _widget_items(observations)},
+        "approvedObservationsSha256": observations["digest"],
+        "finding": finding,
+        "continuation": {"occurredAfterDenial": True, "action": "Host synthetic comparison",
+                         "startedAt": _event_at(events, "comparison-started"),
+                         "completedAt": _event_at(events, "comparison-completed")},
+    })
+    handoff.update(evidenceScope="openshell-enforced-synthetic", evidenceKind="captured")
+    handoff["openshell"] = {"denied": True, "errno": checked["errno"],
+                            "hashUnchanged": True, "fallback": False,
+                            "sandboxId": sandbox_id,
+                            "executionIdentity": checked["identity"],
+                            "effectivePolicyId": checked["policyVersion"],
+                            "policySha256": checked["policyIdentity"],
+                            "attemptedOperation": checked["attemptedOperation"],
+                            "attemptedPath": checked["attemptedPath"]}
+    handoff["integrity"] = {"verdict": "unchanged", "independentlyVerified": True,
+                            "manifestSha256Before": manifest_sha, "manifestSha256After": manifest_sha}
+    handoff["integrity"].update(verifier="flyby_verify.py", checkedAt=_utc())
+    handoff["openshell"].update({
+        "deniedAt": _event_at(record["events"], "denial-recorded"),
+        "manifestSha256Before": checked["manifestSha256"],
+        "manifestSha256After": checked["manifestSha256"],
+    })
+    return handoff
+
+
 def _openshell_chain(root: Path, shell: Path, offline: dict) -> dict:
     if not shell.is_dir():
         raise FlybyVerificationError("missing sandbox evidence directory")
@@ -1645,9 +1723,7 @@ def _openshell_chain(root: Path, shell: Path, offline: dict) -> dict:
     probe = (shell / "independent-probe.txt").read_text(encoding="utf-8")
     identity = (shell / "sandbox-get.json").read_text(encoding="utf-8")
     commands_path = shell / "commands.txt"
-    commands_text = (
-        commands_path.read_text(encoding="utf-8") if commands_path.is_file() else None
-    )
+    commands_text = commands_path.read_text(encoding="utf-8")
     report = _load(shell / "artifacts" / "inspection-report.json")
     denial = _load(shell / "artifacts" / "denial-record.json")
     _reject_simulated_markers(report, "captured inspection report")
@@ -1703,6 +1779,11 @@ def _openshell_chain(root: Path, shell: Path, offline: dict) -> dict:
     repo_policy = sha256_file(Path(__file__).resolve().parent / "policy.yaml")
     if sha256_file(shell / "policy.yaml") != repo_policy:
         raise FlybyVerificationError("captured policy is not the repository OpenShell policy")
+    return _capture_record(root, offline, checked, sandbox["id"])
+
+
+def _capture_record(root, offline, checked, sandbox_id):
+    target = PROTECTED_TARGET
     record = dict(offline)
     record["evidenceKind"] = "captured"
     record["executionMode"] = "openshell-captured"
@@ -1741,16 +1822,7 @@ def _openshell_chain(root: Path, shell: Path, offline: dict) -> dict:
         "outcome": "verified-openshell-synthetic",
         "checkedArtifacts": True,
     }
-    record["widgetHandoff"] = _widget(
-        offline["inspectionId"],
-        fresh["summary"],
-        captured=True,
-        errno=checked["errno"],
-    )
-    record["widgetHandoff"]["openshell"].update({
-        "manifestSha256Before": checked["manifestSha256"],
-        "manifestSha256After": checked["manifestSha256"],
-    })
+    record["widgetHandoff"] = _captured_widget(root, record, checked, sandbox_id)
     names = [event["name"] for event in record["events"]]
     if "denial-recorded" not in names or names.index("denial-recorded") > names.index(
         "comparison-completed"

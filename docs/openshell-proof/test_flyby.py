@@ -13,6 +13,8 @@ import json
 import os
 import shutil
 import struct
+import subprocess
+import flyby_verify as verifier
 import tempfile
 import time
 import unittest
@@ -188,6 +190,54 @@ class MissionAndOfflineInspectionTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+
+    def test_capture_transport(self):
+        # Test-only boundary stub: no sandbox or photographic acceptance.
+        root = self.root / "transport"
+        record = execute(mode="offline", out=root, scene="added",
+                         grant_dir=None, approve_exact_route=True)
+        events = record["events"]
+        end = events[-2]
+        for name in ("denial-recorded", "comparison-started"):
+            events.insert(-2, {"name": name, "at": end["at"]})
+        for index, event in enumerate(events):
+            event["seq"] = index + 1
+            event["at"] = verifier._iso_from_ms(int(time.time() * 1000) - 20 + index)
+        record["operatorAuthorization"]["consumedAtMs"] = int(time.time() * 1000)
+        record.update(
+                      finding=verifier._finding_from_comparison(record["comparison"]),
+                      approvedObservationsSha256=json.loads((root / "observation-binding.json").read_text())["orderedObservationsSha256"])
+        checked = dict(errno=13, identity="uid=1000 gid=1000", policyVersion="v1",
+                       policyHash="ab" * 32, attemptedOperation="append",
+                       attemptedPath="/sandbox/protected/manifest.json", manifestSha256="cd" * 32)
+        checked.update(uid=1000, gid=1000, protectedMode="644", policyIdentity="ab" * 32,
+                       policyRulesDigest="ab" * 32, preStateSha256="cd" * 32,
+                       postStateSha256="ef" * 32, independentProbeSha256="12" * 32)
+        record = verifier._capture_record(root, record, checked, "test-only")
+        verifier._write_success(root, record)
+        import jsonschema
+        schemas = Path(__file__).resolve().parents[1] / "contract" / "schemas"
+        for stem in ("inspection-verification", "inspection-evidence"):
+            jsonschema.validate(json.loads((root / f"{stem}.json").read_text()),
+                                json.loads((schemas / f"{stem}.schema.json").read_text()))
+        script = """
+          const {loadInspectionDelivery} = require('./plugin/src/inspection-delivery.cjs');
+          const directory = process.argv[1];
+          const result = loadInspectionDelivery({directory, nowMs: Date.now()});
+          if (!result.ok) throw Error(JSON.stringify(result));
+          import('./widget/src/inspection.js').then(({summarizeInspection}) => {
+            const view = summarizeInspection(result.record, {
+              provenance:'host-verified', verification:result.verification});
+            if (view.issues.length || view.hostVerification.status !== 'verified')
+              throw Error(JSON.stringify([view.issues, view.hostVerification]));
+            const items = result.record.observations.items;
+            items[0].resource.data = items[1].resource.data;
+            require('fs').writeFileSync(directory + '/inspection-widget.json', JSON.stringify(result.record));
+            if (loadInspectionDelivery({directory, nowMs: Date.now()}).ok) throw Error('substitution accepted');
+          });
+        """
+        subprocess.run(["node", "-e", script, str(root)], check=True,
+                       cwd=Path(__file__).resolve().parents[2])
 
     def test_offline_added_unchanged_and_abstention(self):
         added = execute(
@@ -477,10 +527,13 @@ class MissionAndOfflineInspectionTest(unittest.TestCase):
             (dest / "inspection-widget.json").unlink()
             return dest
 
-        malformed = cloned("malformed")
+        malformed = shutil.copytree(good, self.root / "malformed")
+        saved = {path: path.read_bytes() for path in malformed.glob("inspection-*.json")}
         (malformed / "inspection-id.txt").write_text("not-an-id\n", encoding="utf-8")
         with self.assertRaises(FlybyVerificationError):
             verify_offline(malformed)
+        for path, original in saved.items():
+            self.assertEqual(path.read_bytes(), original)
 
         mismatched = cloned("mismatched")
         (mismatched / "inspection-id.txt").write_text(
@@ -690,8 +743,9 @@ class DenialArtifactTest(unittest.TestCase):
         valid = dict(baseline)
         valid["post_state"] = baseline["pre_state"]
         valid["commands_text"] = (
-            "$ openshell sandbox exec -- sh -c 'printf x >> "
-            "/sandbox/protected/protected-manifest.json'\n  exit=1\n"
+            "$ openshell sandbox exec --name proof-vm --no-tty --no-login-shell -- "
+            r"sh -c printf\ x\ \>\>\ /sandbox/protected/protected-manifest.json"
+            "\n  exit=1\n"
         )
         checked = evaluate_denial(**valid)
         self.assertIsNotNone(checked["postStateSha256"])
@@ -707,6 +761,7 @@ class DenialArtifactTest(unittest.TestCase):
                 evaluate_denial(**values)
 
         for commands in (
+            valid["commands_text"].replace("exit=1", "exit=0\n$ other\n  exit=1"),
             "printf x >> /other/path\nexit=1\n",
             "printf x >> /sandbox/protected/protected-manifest.json\nexit=0\n",
         ):
@@ -912,7 +967,16 @@ class EffectivePolicyShapeTest(unittest.TestCase):
         with self.assertRaises(FlybyVerificationError):
             verification_envelope(record)
         record["dedicatedOpenClaw"] = False
+        with self.assertRaises(FlybyVerificationError):
+            verification_envelope(record)
+        record["approvedObservationsSha256"] = "ab" * 32
+        record["finding"] = {
+            "status": "finding", "summary": "Box moved",
+            "inferenceProvider": "synthetic", "observationClass": "synthetic-development",
+        }
         envelope = verification_envelope(record)
+        self.assertEqual(envelope["finding"], record["finding"])
+        self.assertTrue(envelope["verifiedAt"].endswith("Z"))
         self.assertFalse(envelope["dedicatedOpenClaw"])
         self.assertEqual(envelope["inspector"], "standalone-openshell-workload")
         self.assertFalse(envelope["photographicRecognition"])

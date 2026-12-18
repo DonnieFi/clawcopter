@@ -84,9 +84,19 @@ def _model_version(config: provider.PhotographicConfig) -> tuple[str | None, dic
                 selected = entry
                 break
         if selected is None:
-            base = config.model.split(":", 1)[0]
+            # An untagged Ollama model name means the implicit ":latest" tag.
+            # Never fall back to a different tag, whose digest is a different
+            # model artifact.
+            expected_name = (
+                config.model
+                if ":" in config.model
+                else f"{config.model}:latest"
+            )
             for entry in models:
-                if isinstance(entry, dict) and str(entry.get("name", "")).split(":", 1)[0] == base:
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("name") == expected_name
+                ):
                     selected = entry
                     break
     if selected is None:

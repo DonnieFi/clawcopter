@@ -854,15 +854,11 @@ test('symlink, relative path, non-file, excessive size and excessive observation
   }
 });
 
-test('genuine captured openshell standalone envelope remains compatible and is not marked simulated', async () => {
+test('reduced standalone captured handoff cannot establish host verification', async () => {
   const pair = buildCapturedStandalonePair();
   const { response } = await callInspection(pair);
-  assert.equal(response.ok, true, JSON.stringify(response.error));
-  assert.equal(response.payload.available, true);
-  assert.equal(response.payload.simulated, false);
-  assert.equal(response.payload.trustedHost, true);
-  assert.deepEqual(response.payload.record, pair.record);
-  assert.deepEqual(response.payload.verification, pair.envelope);
+  assert.equal(response.ok, false);
+  assert.equal(response.error.code, 'INVALID_EVIDENCE');
 
   const simulatedCaptured = clonePair(pair);
   simulatedCaptured.envelope.simulated = true;

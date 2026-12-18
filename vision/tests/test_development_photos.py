@@ -198,6 +198,71 @@ class DevelopmentPhotoToolTests(unittest.TestCase):
             hashlib.sha256(out.read_bytes()).hexdigest(),
         )
 
+    def test_output_is_private_and_refuses_symlink_targets(self) -> None:
+        server = StubVisionServer(
+            lambda path, body: ollama_response(
+                {"verdict": "unchanged", "summary": "No visible difference."}
+            )
+        )
+        self.addCleanup(server.close)
+        self.configure(server)
+        out = self.root / "private" / "nested" / "trace.json"
+        devtool.run(
+            before=self.before,
+            after=self.after,
+            out=out,
+            authorize_development_processing=True,
+        )
+        self.assertEqual(out.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(out.parent.stat().st_mode & 0o777, 0o700)
+
+        symlink_out = self.root / "symlink-trace.json"
+        symlink_out.symlink_to(self.root / "victim.json")
+        with self.assertRaises(devtool.DevelopmentPhotoError):
+            devtool.run(
+                before=self.before,
+                after=self.after,
+                out=symlink_out,
+                authorize_development_processing=True,
+            )
+        self.assertFalse((self.root / "victim.json").exists())
+
+        victim = self.root / "victim-human.json"
+        victim.write_text("keep", encoding="utf-8")
+        human_path = out.with_name(out.stem + "-human.json")
+        human_path.symlink_to(victim)
+        with self.assertRaises(devtool.DevelopmentPhotoError):
+            devtool.record_human_comparison(
+                out, human_verdict="unchanged", human_notes="Checked."
+            )
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep")
+
+    def test_human_output_derives_from_resolved_validated_trace_parent(self) -> None:
+        server = StubVisionServer(
+            lambda path, body: ollama_response(
+                {"verdict": "unchanged", "summary": "No visible difference."}
+            )
+        )
+        self.addCleanup(server.close)
+        self.configure(server)
+        real_out = self.root / "real" / "trace.json"
+        devtool.run(
+            before=self.before,
+            after=self.after,
+            out=real_out,
+            authorize_development_processing=True,
+        )
+        link = self.root / "link-trace.json"
+        link.symlink_to(real_out)
+        result = devtool.record_human_comparison(
+            link, human_verdict="unchanged", human_notes="Resolved parent."
+        )
+        self.assertEqual(
+            Path(result["humanOut"]),
+            real_out.with_name(real_out.stem + "-human.json"),
+        )
+        self.assertTrue(Path(result["humanOut"]).is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

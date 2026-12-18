@@ -140,8 +140,12 @@ JSON remains `IMPORTED / REPLAY`; a fixture record cannot be promoted to
   simulated verification envelope
 - a verified OpenShell run with synthetic observations uses
   `openshell-enforced-synthetic`, `photographicRecognition: false`, and
-  `observationClass: synthetic-fixture` (the widget’s word for “not a
-  photograph”)
+  `observationClass: synthetic-development` (legacy `synthetic-fixture` remains
+  readable). The standalone synthetic runner preserves the approved P6 bytes
+  as inline `image/x-portable-pixmap` resources (2–256 pixels per axis, RGB8).
+  Hashes cover the original PPM header and pixels, never the browser-only PNG
+  preview. New captures record `comparison-started` after `denial-recorded`;
+  older captures without this event cannot establish fresh continuation.
 - `recorded-photo` is not emitted until a real photographic provider and
   authorized photographs exist
 

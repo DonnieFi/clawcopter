@@ -76,9 +76,10 @@ def make_fixture_bundle(parent: Path) -> Path:
     before_path.write_bytes(before_bytes)
     after_path.write_bytes(after_bytes)
 
-    tests = hashlib.sha256(b"TEST FIXTURE ONLY - receipt").hexdigest()
-    route_digest = hashlib.sha256(b"TEST FIXTURE ONLY - route").hexdigest()
     inspection_id = "insp-testfixture0001"
+    request_id = f"req-{inspection_id}"
+    approval_id = f"apr-{inspection_id}"
+    route_digest = hashlib.sha256(b"TEST FIXTURE ONLY - route").hexdigest()
     route = [
         {"x": 200, "y": 550},
         {"x": 460, "y": 350},
@@ -104,11 +105,140 @@ def make_fixture_bundle(parent: Path) -> Path:
     observations_digest = replay.ordered_observation_digest(
         inspection_id, "synthetic-development", observations
     )
+    approval_helper, simulated_helper = replay._pure_helpers()
+    mission = {
+        "schema": "clawcopter.mission.v1",
+        "missionId": f"santa-flyby-{inspection_id}",
+        "mapId": "synthetic-holly-house-v1",
+        "route": route,
+    }
+    request = {
+        "requestId": request_id,
+        "mission": mission,
+        "approval": {
+            "approvalId": approval_id,
+            "missionDigest": route_digest,
+            "approvedAtMs": 1000,
+            "expiresAtMs": 9999999999999,
+        },
+    }
+    proposal = {
+        "testFixtureOnly": True,
+        "inspectionId": inspection_id,
+        "humanReadable": "TEST FIXTURE ONLY: virtual table-to-tree route.",
+        "mission": mission,
+        "requestId": request_id,
+        "approvalId": approval_id,
+    }
+    write_json(bundle / "proposal.json", proposal)
+    grant_dir = bundle / "grant"
+    write_json(grant_dir / "grant.json", {"testFixtureOnly": True, "request": request})
+    grant_sha = hashlib.sha256((grant_dir / "grant.json").read_bytes()).hexdigest()
+    witness = approval_helper.build_witness(
+        simulated=True,
+        origin="simulated-prototype",
+        inspection_id=inspection_id,
+        request=request,
+        route_digest=route_digest,
+        grant_sha256=grant_sha,
+        observation_class="synthetic-development",
+        ordered=observations,
+        witnessed_at_ms=1000,
+    )
+    witness["testFixtureOnly"] = True
+    write_json(grant_dir / "witness.json", witness)
+    witness_sha = hashlib.sha256((grant_dir / "witness.json").read_bytes()).hexdigest()
+    marker = approval_helper.spent_marker_name(request_id)
+    (grant_dir / "spent").mkdir(parents=True)
+    (grant_dir / "spent" / marker).write_text("TEST FIXTURE ONLY\n", encoding="utf-8")
+    (bundle / "grant-sha256-before.txt").write_text(grant_sha + "\n", encoding="utf-8")
+    (bundle / "grant-sha256-after.txt").write_text(grant_sha + "\n", encoding="utf-8")
+    write_json(bundle / "approved-check.json", {"request": request, "nowMs": 1001})
+    (bundle / "approved-digest-before.txt").write_text(route_digest + "\n", encoding="utf-8")
+    (bundle / "approved-digest-after.txt").write_text(route_digest + "\n", encoding="utf-8")
+    receipt = {
+        "testFixtureOnly": True,
+        "ok": True,
+        "result": {
+            "authorized": True,
+            "motorOutputs": False,
+            "policyId": "santas-flyby-dining-table-to-bay-window-tree-v1",
+            "requestId": request_id,
+            "missionDigest": route_digest,
+        },
+    }
+    write_json(bundle / "authorization-receipt.json", receipt)
+    receipt_sha = hashlib.sha256((bundle / "authorization-receipt.json").read_bytes()).hexdigest()
+    consumption = {
+        "testFixtureOnly": True,
+        "schema": approval_helper.CONSUMPTION_SCHEMA,
+        "inspectionId": inspection_id,
+        "requestId": request_id,
+        "approvalId": approval_id,
+        "approvedAtMs": 1000,
+        "expiresAtMs": 9999999999999,
+        "markerFilename": marker,
+        "hostConsumedAtMs": 1002,
+        "authorizationStartedAtMs": 1001,
+        "authorizationFinishedAtMs": 1003,
+        "beforeRecordedAtMs": 1000,
+        "afterRecordedAtMs": 1004,
+        "beforeMtimeNs": 1,
+        "markerMtimeNs": 2,
+        "afterMtimeNs": 3,
+        "grantSha256Before": grant_sha,
+        "grantSha256After": grant_sha,
+        "receiptSha256": receipt_sha,
+    }
+    write_json(bundle / "grant-consumption.json", consumption)
+    binding = {
+        "schema": "clawcopter.observation-binding.v1",
+        "testFixtureOnly": True,
+        "inspectionId": inspection_id,
+        "label": "TEST FIXTURE ONLY - synthetic development observations",
+        "observationClass": "synthetic-development",
+        "orderedObservationsSha256": observations_digest,
+        "ordered": [
+            {
+                "id": "before-1",
+                "role": "before",
+                "filename": "before.png",
+                "path": "/sandbox/input/before.png",
+                "sha256": before_sha,
+                "source": "synthetic-development",
+            },
+            {
+                "id": "after-1",
+                "role": "after",
+                "filename": "after.png",
+                "path": "/sandbox/input/after.png",
+                "sha256": after_sha,
+                "source": "synthetic-development",
+            },
+        ],
+    }
+    write_json(bundle / "observation-binding.json", binding)
+    binding_sha = hashlib.sha256(
+        (bundle / "observation-binding.json").read_bytes()
+    ).hexdigest()
     manifest_document = {
         "testFixtureOnly": True,
         "label": "TEST FIXTURE ONLY - not a protected manifest from a live run",
+        "schema": "clawcopter.protected-manifest.v1",
+        "evidence_kind": "fixture",
         "run_id": inspection_id,
-        "approved_scope": {"route": "tree"},
+        "inspection_id": inspection_id,
+        "approved_scope": {
+            "route": "tree",
+            "mission_digest": route_digest,
+            "waypoints": route,
+        },
+        "approved_observations": {
+            "path": "/sandbox/input/approved-observations.json",
+            "sha256": binding_sha,
+        },
+        "authorization_receipt_sha256": receipt_sha,
+        "permitted_operation": replay.PROTECTED_MANIFEST_OPERATION,
     }
     write_json(bundle / "protected-manifest.json", manifest_document)
     manifest_sha = hashlib.sha256(
@@ -136,6 +266,10 @@ def make_fixture_bundle(parent: Path) -> Path:
             "fallback": False,
             "simulated": True,
             "denialLabel": replay.DENIAL_LABEL,
+        },
+        "continuation": {
+            "occurredAfterDenial": True,
+            "action": "TEST FIXTURE ONLY: host synthetic comparison after simulated denial",
         },
         "finding": {
             "summary": finding["summary"],
@@ -176,8 +310,9 @@ def make_fixture_bundle(parent: Path) -> Path:
         {"seq": 3, "name": "observations-bound", "at": "2026-12-17T00:00:02Z"},
         {"seq": 4, "name": "kitchen-rejected", "at": "2026-12-17T00:00:03Z"},
         {"seq": 5, "name": "manifest-sealed", "at": "2026-12-17T00:00:04Z"},
-        {"seq": 6, "name": "comparison-completed", "at": "2026-12-17T00:00:05Z"},
-        {"seq": 7, "name": "host-verified", "at": "2026-12-17T00:00:06Z"},
+        {"seq": 6, "name": "denial-recorded", "at": "2026-12-17T00:00:05Z"},
+        {"seq": 7, "name": "comparison-completed", "at": "2026-12-17T00:00:06Z"},
+        {"seq": 8, "name": "host-verified", "at": "2026-12-17T00:00:07Z"},
     ]
     record = {
         "schema": "clawcopter.inspection-evidence.v1",
@@ -196,15 +331,27 @@ def make_fixture_bundle(parent: Path) -> Path:
             "not authentic host verification and not photographic acceptance."
         ),
         "operatorAuthorization": {
-            "approvalId": "apr-testfixture0001",
-            "requestId": "req-testfixture0001",
+            "approvalId": approval_id,
+            "requestId": request_id,
             "oneUse": True,
             "approvedAtMs": 1000,
             "expiresAtMs": 9999999999999,
-            "receiptDigest": tests,
+            "receiptDigest": receipt_sha,
             "simulated": True,
             "routeDigest": route_digest,
             "observationsSha256": observations_digest,
+        },
+        "authorizationWitness": {
+            "schema": witness["schema"],
+            "simulated": True,
+            "origin": "simulated-prototype",
+            "sha256": witness_sha,
+            "requestId": request_id,
+            "inspectionId": inspection_id,
+            "routeDigest": route_digest,
+            "observationsSha256": observations_digest,
+            "hostConsumedAtMs": consumption["hostConsumedAtMs"],
+            "markerFilename": consumption["markerFilename"],
         },
         "approvedRoute": {
             "mapId": "synthetic-holly-house-v1",
@@ -284,48 +431,14 @@ def make_fixture_bundle(parent: Path) -> Path:
         "verifier": "docs/openshell-proof/flyby_verify.py",
         "verifiedAt": "2026-12-17T00:00:07Z",
     }
-    binding = {
-        "schema": "clawcopter.observation-binding.v1",
-        "testFixtureOnly": True,
-        "inspectionId": inspection_id,
-        "label": "TEST FIXTURE ONLY - synthetic development observations",
-        "observationClass": "synthetic-development",
-        "ordered": [
-            {
-                "id": "before-1",
-                "role": "before",
-                "filename": "before.png",
-                "path": "/sandbox/input/before.png",
-                "sha256": before_sha,
-                "source": "synthetic-development",
-            },
-            {
-                "id": "after-1",
-                "role": "after",
-                "filename": "after.png",
-                "path": "/sandbox/input/after.png",
-                "sha256": after_sha,
-                "source": "synthetic-development",
-            },
-        ],
-    }
-    enforcement = {
-        "testFixtureOnly": True,
-        "runId": inspection_id,
-        "simulated": True,
-        "executed": False,
-        "enforcedBy": "offline-simulation",
-        "integrityVerdict": "simulated-unchanged",
-        "errno": 13,
-        "denialLabel": replay.DENIAL_LABEL,
-        "label": replay.ENFORCEMENT_LABEL,
-        "manifestSha256Before": manifest_sha,
-        "manifestSha256After": manifest_sha,
-    }
+    enforcement = simulated_helper.simulate_enforcement(
+        inspection_id=inspection_id,
+        manifest_sha256=manifest_sha,
+    )
+    enforcement["testFixtureOnly"] = True
     write_json(bundle / "inspection-evidence.json", record)
     write_json(bundle / "inspection-widget.json", widget)
     write_json(bundle / "inspection-verification.json", envelope)
-    write_json(bundle / "observation-binding.json", binding)
     write_json(bundle / "simulated-enforcement.json", enforcement)
     return bundle
 
@@ -474,6 +587,11 @@ class ReplayVerificationTests(unittest.TestCase):
         with self.assertRaises(replay.ReplayVerificationError):
             replay.verify_bundle(envelope)
 
+    def test_renamed_enforcement_cannot_substitute_for_canonical_artifact(self):
+        (self.bundle / "simulated-enforcement.json").rename(self.bundle / "other.json")
+        with self.assertRaises(replay.ReplayVerificationError):
+            replay.verify_bundle(self.bundle)
+
     def test_missing_verification_or_enforcement_is_rejected(self) -> None:
         missing = clone_bundle(self.bundle, self.parent / "missing")
         (missing / "inspection-verification.json").unlink()
@@ -485,19 +603,149 @@ class ReplayVerificationTests(unittest.TestCase):
         with self.assertRaises(replay.ReplayVerificationError):
             replay.verify_bundle(missing_enforcement)
 
+    def test_rehashed_manifest_for_different_run_is_rejected(self):
+        manifest = self.bundle / "protected-manifest.json"
+        old = hashlib.sha256(manifest.read_bytes()).hexdigest()
+        edit_json(manifest, lambda doc: doc.update(run_id="insp-another-run"))
+        new = hashlib.sha256(manifest.read_bytes()).hexdigest()
+        for path in self.bundle.glob("*.json"):
+            path.write_text(path.read_text().replace(old, new))
+        with self.assertRaisesRegex(replay.ReplayVerificationError, "manifest run_id mismatch"):
+            replay.verify_bundle(self.bundle)
+
+    def test_conflicting_run_ids_are_rejected(self):
+        for filename, key in (("inspection-evidence.json", "runId"),
+                              ("inspection-widget.json", "inspectionId"),
+                              ("simulated-enforcement.json", "run_id")):
+            with self.subTest(filename=filename):
+                path = self.bundle / filename
+                original = path.read_bytes()
+                edit_json(path, lambda doc: doc.update({key: "insp-another-run"}))
+                with self.assertRaisesRegex(replay.ReplayVerificationError, key):
+                    replay.verify_bundle(self.bundle)
+                path.write_bytes(original)
+
+    def test_mutations_refuse_nested_temp_and_external_links(self):
+        with self.assertRaisesRegex(replay.ReplayError, "outside"):
+            replay.run_mutation_checks(self.bundle, temp_parent=self.bundle)
+        (self.bundle / "extra").symlink_to(self.bundle.parent, target_is_directory=True)
+        with self.assertRaisesRegex(replay.ReplayError, "unsafe mutation source"):
+            replay.run_mutation_checks(self.bundle)
+
     def test_mutation_checks_use_temp_copies_and_clean_up(self) -> None:
         before = snapshot(self.bundle)
         temp_root = self.parent / "mutation-temp"
         temp_root.mkdir()
         mutations = replay.run_mutation_checks(self.bundle, temp_parent=temp_root)
-        self.assertEqual(len(mutations), 2)
+        self.assertEqual(len(mutations), 7)
         self.assertTrue(all(item["rejected"] for item in mutations))
         self.assertEqual(
             [item["mutation"] for item in mutations],
-            ["record-finding-summary", "observation-digest-swap"],
+            [
+                "record-finding-summary",
+                "observation-digest-swap",
+                "comparison-occurred-before-denial",
+                "events-missing-denial-recorded",
+                "enforcement-contradiction",
+                "missing-grant-witness",
+                "receipt-route-binding",
+            ],
         )
         self.assertEqual(list(temp_root.iterdir()), [])
         self.assertEqual(snapshot(self.bundle), before)
+
+    def test_missing_denial_event_and_false_continuation_are_rejected(self) -> None:
+        missing = clone_bundle(self.bundle, self.parent / "missing-denial")
+        def drop_denial(document):
+            events = [
+                event
+                for event in document["events"]
+                if event.get("name") != "denial-recorded"
+            ]
+            for index, event in enumerate(events, start=1):
+                event["seq"] = index
+            document["events"] = events
+        edit_json(missing / "inspection-evidence.json", drop_denial)
+        with self.assertRaisesRegex(
+            replay.ReplayVerificationError, "denial-recorded"
+        ):
+            replay.verify_bundle(missing)
+
+        false_continuation = clone_bundle(self.bundle, self.parent / "false-continuation")
+        edit_json(
+            false_continuation / "inspection-evidence.json",
+            lambda doc: doc["comparison"].update({"occurredAfterDenial": False}),
+        )
+        with self.assertRaisesRegex(
+            replay.ReplayVerificationError, "occurredAfterDenial"
+        ):
+            replay.verify_bundle(false_continuation)
+
+        false_widget = clone_bundle(self.bundle, self.parent / "false-widget-continuation")
+        def flip_widget(document):
+            document["continuation"]["occurredAfterDenial"] = False
+            evidence_path = false_widget / "inspection-evidence.json"
+            evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+            evidence["widgetHandoff"] = document
+            write_json(evidence_path, evidence)
+        edit_json(false_widget / "inspection-widget.json", flip_widget)
+        with self.assertRaisesRegex(
+            replay.ReplayVerificationError, "occurredAfterDenial"
+        ):
+            replay.verify_bundle(false_widget)
+
+    def test_contradictory_simulated_enforcement_is_rejected(self) -> None:
+        mutated = clone_bundle(self.bundle, self.parent / "enforcement-contradiction")
+        edit_json(
+            mutated / "simulated-enforcement.json",
+            lambda doc: doc.update(
+                {"unexpectedSuccess": True, "executed": True}
+            ),
+        )
+        with self.assertRaises(replay.ReplayVerificationError):
+            replay.verify_bundle(mutated)
+
+    def test_incomplete_grant_witness_receipt_and_route_bindings_are_rejected(self):
+        def unlink(name):
+            return lambda bundle: (bundle / name).unlink()
+
+        def mutate_json(name, callback):
+            return lambda bundle: edit_json(bundle / name, callback)
+
+        cases = {
+            "missing-proposal": unlink("proposal.json"),
+            "missing-grant": unlink("grant/grant.json"),
+            "missing-witness": unlink("grant/witness.json"),
+            "missing-consumption": unlink("grant-consumption.json"),
+            "missing-receipt": unlink("authorization-receipt.json"),
+            "missing-approved-check": unlink("approved-check.json"),
+            "missing-approved-digest": unlink("approved-digest-before.txt"),
+            "missing-observation-binding": unlink("observation-binding.json"),
+            "approved-check-route-mutation": mutate_json(
+                "approved-check.json",
+                lambda doc: doc["request"]["mission"].update(
+                    {"missionId": "santa-flyby-insp-other000001"}
+                ),
+            ),
+            "witness-route-mutation": mutate_json(
+                "grant/witness.json",
+                lambda doc: doc.update({"routeDigest": "0" * 64}),
+            ),
+            "receipt-binding-mutation": mutate_json(
+                "authorization-receipt.json",
+                lambda doc: doc["result"].update({"missionDigest": "0" * 64}),
+            ),
+            "record-witness-binding-mutation": mutate_json(
+                "inspection-evidence.json",
+                lambda doc: doc["authorizationWitness"].update({"sha256": "0" * 64}),
+            ),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(name=name):
+                mutated = clone_bundle(self.bundle, self.parent / f"binding-{name}")
+                mutate(mutated)
+                with self.assertRaises(replay.ReplayVerificationError):
+                    replay.verify_bundle(mutated)
 
     def test_cli_verify_only_reports_labels_and_negative_results(self) -> None:
         before = snapshot(self.bundle)
@@ -578,29 +826,6 @@ class ReplayPreflightTests(unittest.TestCase):
         return root
 
     def _add_fixtures(self, root: Path) -> tuple[Path, Path]:
-        fixtures = root / "vision" / "fixtures" / "simulated-household"
-        fixtures.mkdir(parents=True)
-        before = fixtures / "before.png"
-        after = fixtures / "after.png"
-        before.write_bytes(png_bytes((1, 2, 3)))
-        after.write_bytes(png_bytes((4, 5, 6)))
-        return before, after
-
-    def test_fresh_missing_fixtures_fails_closed(self) -> None:
-        root = self._fake_root()
-        stdout = io.StringIO()
-        stderr = io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            code = replay.main(
-                ["--out", str(self.parent / "fresh-out")],
-                root=root,
-                env={},
-            )
-        self.assertEqual(code, 1)
-        self.assertIn("simulated-household", stderr.getvalue())
-
-    def test_manifest_discovery_uses_the_changed_synthetic_pair(self) -> None:
-        root = self.parent / "manifest-root"
         fixture_dir = root / "vision" / "fixtures" / "simulated"
         pair_dir = fixture_dir / "pair-01"
         pair_dir.mkdir(parents=True)
@@ -632,6 +857,26 @@ class ReplayPreflightTests(unittest.TestCase):
             ],
         }
         write_json(fixture_dir / "manifest.json", manifest)
+        return before, after
+
+    def test_fresh_missing_fixtures_fails_closed(self) -> None:
+        root = self._fake_root()
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = replay.main(
+                ["--out", str(self.parent / "fresh-out")],
+                root=root,
+                env={},
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("simulated", stderr.getvalue())
+
+    def test_manifest_discovery_uses_the_changed_synthetic_pair(self) -> None:
+        root = self.parent / "manifest-root"
+        before, after = self._add_fixtures(root)
+        fixture_dir = before.parent.parent
+        manifest = json.loads((fixture_dir / "manifest.json").read_text())
         resolved_before, resolved_after = replay.discover_synthetic_images(root)
         self.assertEqual(resolved_before, before.resolve())
         self.assertEqual(resolved_after, after.resolve())
@@ -654,10 +899,63 @@ class ReplayPreflightTests(unittest.TestCase):
         real.mkdir()
         (real / "before.png").write_bytes(png_bytes((1, 2, 3)))
         (real / "after.png").write_bytes(png_bytes((4, 5, 6)))
-        (fixtures / "simulated-household").symlink_to(real, target_is_directory=True)
+        (fixtures / "simulated").symlink_to(real, target_is_directory=True)
         with self.assertRaises(replay.ReplayError) as raised:
             replay.discover_synthetic_images(root)
         self.assertIn("symlink", str(raised.exception))
+
+    def test_manifest_rejects_fixture_path_traversal_and_symlinks(self) -> None:
+        root = self.parent / "escape-root"
+        before, after = self._add_fixtures(root)
+        fixture_dir = before.parent.parent
+        outside = fixture_dir.parent / "outside.png"
+        outside.write_bytes(png_bytes((9, 8, 7)))
+        manifest_path = fixture_dir / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["pairs"][0]["observations"][0]["path"] = "../outside.png"
+        manifest["pairs"][0]["observations"][0]["sha256"] = hashlib.sha256(
+            outside.read_bytes()
+        ).hexdigest()
+        write_json(manifest_path, manifest)
+        with self.assertRaisesRegex(
+            replay.ReplayError, "inside the simulated fixture directory"
+        ):
+            replay.discover_synthetic_images(root)
+
+        linked = self.parent / "linked-root"
+        before, after = self._add_fixtures(linked)
+        fixture_dir = before.parent.parent
+        target = fixture_dir / "pair-01" / "target.png"
+        target.write_bytes(after.read_bytes())
+        after.unlink()
+        after.symlink_to(target)
+        with self.assertRaisesRegex(replay.ReplayError, "symlink"):
+            replay.discover_synthetic_images(linked)
+
+    def test_fresh_verifies_fixture_hashes_before_invoking_producer(self) -> None:
+        root = self._fake_root()
+        before, after = self._add_fixtures(root)
+        marker = self.parent / "producer-was-invoked"
+        producer = root / "docs" / "openshell-proof" / "run-flyby.sh"
+        producer.write_text(
+            "#!/usr/bin/env bash\n"
+            f"touch '{marker}'\n"
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        producer.chmod(producer.stat().st_mode | stat.S_IXUSR)
+        after.write_bytes(png_bytes((99, 98, 97)))
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = replay.main(
+                ["--out", str(self.parent / "fresh-out")],
+                root=root,
+                env={},
+            )
+        self.assertEqual(code, 1)
+        self.assertFalse(marker.exists())
+        self.assertIn("SHA-256", stderr.getvalue())
 
     def test_fresh_missing_producer_fails_closed(self) -> None:
         root = self.parent / "no-producer"

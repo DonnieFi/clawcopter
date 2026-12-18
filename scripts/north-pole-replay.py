@@ -13,6 +13,7 @@ import base64
 import binascii
 import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -55,12 +56,39 @@ WIDGET_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"}
 PRODUCER_RELATIVE = Path("docs/openshell-proof/run-flyby.sh")
 FIXTURE_RELATIVE = Path("vision/fixtures/simulated")
 FIXTURE_MANIFEST_RELATIVE = FIXTURE_RELATIVE / "manifest.json"
-LEGACY_FIXTURE_RELATIVE = Path("vision/fixtures/simulated-household")
 CORE_FILES = {
     "inspection-evidence.json",
     "inspection-widget.json",
     "inspection-verification.json",
 }
+PROTECTED_MANIFEST_OPERATION = "compare-approved-observations-and-write-report"
+PROTECTED_TARGET = "/sandbox/protected/protected-manifest.json"
+EXPECTED_POLICY_ID = "santas-flyby-dining-table-to-bay-window-tree-v1"
+
+_PURE_HELPERS: tuple | None = None
+
+
+def _pure_helpers():
+    """Load the pure, side-effect-free verifier helpers from docs/openshell-proof."""
+    global _PURE_HELPERS
+    if _PURE_HELPERS is None:
+        base = Path(__file__).resolve().parents[1] / "docs" / "openshell-proof"
+
+        def load(name: str):
+            path = base / f"{name}.py"
+            if not path.is_file():
+                raise ReplayVerificationError(f"verifier helper is missing: {path}")
+            spec = importlib.util.spec_from_file_location(f"_north_pole_{name}", path)
+            if spec is None or spec.loader is None:
+                raise ReplayVerificationError(f"verifier helper cannot be loaded: {name}")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+
+        approval = load("approval_witness")
+        simulated = load("simulated_enforcement")
+        _PURE_HELPERS = (approval, simulated)
+    return _PURE_HELPERS
 
 
 class ReplayError(Exception):
@@ -235,14 +263,14 @@ def _checked_synthetic_png(
     return checked
 
 
-def _discover_manifest_images(root: Path) -> tuple[Path, Path]:
-    fixtures_root = (root / "vision" / "fixtures").resolve()
-    fixture_dir = root / FIXTURE_RELATIVE
+def discover_synthetic_images(root: Path) -> tuple[Path, Path]:
+    raw_fixture_dir = root / FIXTURE_RELATIVE
+    fixture_dir = raw_fixture_dir.resolve()
     manifest_path = root / FIXTURE_MANIFEST_RELATIVE
     for component in (
         root / "vision",
         root / "vision" / "fixtures",
-        fixture_dir,
+        raw_fixture_dir,
         manifest_path,
     ):
         if component.is_symlink():
@@ -296,22 +324,42 @@ def _discover_manifest_images(root: Path) -> tuple[Path, Path]:
     )
     resolved: list[Path] = []
     for item in observations:
+        _require(isinstance(item, dict), "synthetic fixture observation is malformed")
         raw = item.get("path")
         _require(
             _is_nonempty_string(raw) and not Path(raw).is_absolute(),
             "synthetic fixture observation path is invalid",
         )
+        raw_parts = Path(raw).parts
+        _require(
+            bool(raw_parts)
+            and all(part not in {".", "..", ""} for part in raw_parts)
+            and "\\" not in raw,
+            "synthetic fixture observation path must stay inside the simulated fixture directory",
+        )
+        _require(
+            Path(raw).suffix.lower() == ".png",
+            "synthetic fixture observation must be a PNG",
+        )
         candidate = fixture_dir / raw
-        for parent in candidate.parents:
-            if parent == fixture_dir:
-                break
-            if parent.is_symlink():
+        if candidate.is_symlink():
+            raise ReplayError(
+                f"synthetic observation path must not use symlinks: {candidate}"
+            )
+        probe = candidate
+        while probe != fixture_dir:
+            if probe.is_symlink():
                 raise ReplayError(
-                    f"synthetic observation path must not use symlinks: {parent}"
+                    f"synthetic observation path must not use symlinks: {probe}"
                 )
+            if not probe.is_relative_to(fixture_dir):
+                raise ReplayError(
+                    "synthetic fixture observation path escapes the simulated fixture directory"
+                )
+            probe = probe.parent
         checked = _checked_synthetic_png(
             root,
-            fixtures_root,
+            fixture_dir,
             candidate,
             _require_sha(
                 item.get("sha256"), f"synthetic fixture {item.get('role')} sha256"
@@ -320,66 +368,6 @@ def _discover_manifest_images(root: Path) -> tuple[Path, Path]:
         )
         resolved.append(checked)
     return resolved[0], resolved[1]
-
-
-def _discover_legacy_images(root: Path) -> tuple[Path, Path]:
-    raw_fixture_dir = root / LEGACY_FIXTURE_RELATIVE
-    for component in (root / "vision", root / "vision" / "fixtures", raw_fixture_dir):
-        if component.is_symlink():
-            raise ReplayError(
-                f"synthetic fixture path must not use symlinks: {component}"
-            )
-    fixture_dir = raw_fixture_dir.resolve()
-    if not fixture_dir.is_dir():
-        raise ReplayError(
-            "generated synthetic fixtures are missing: expected "
-            f"{root / FIXTURE_MANIFEST_RELATIVE} (changed pair) or "
-            f"{root / LEGACY_FIXTURE_RELATIVE} before/after PNGs; "
-            "development and sealed photos are never used"
-        )
-    if not fixture_dir.is_relative_to((root / "vision" / "fixtures").resolve()):
-        raise ReplayError(
-            f"synthetic fixture directory escaped vision/fixtures: {fixture_dir}"
-        )
-    preferred = (
-        ("before.png", "after.png"),
-        ("simulated-before.png", "simulated-after.png"),
-        ("simulated_before.png", "simulated_after.png"),
-        ("household-before.png", "household-after.png"),
-    )
-    selected: tuple[Path, Path] | None = None
-    for before_name, after_name in preferred:
-        before = fixture_dir / before_name
-        after = fixture_dir / after_name
-        if before.is_file() and after.is_file():
-            selected = (before, after)
-            break
-    if selected is None:
-        pngs = sorted(
-            path
-            for path in fixture_dir.iterdir()
-            if path.is_file() and path.suffix.lower() == ".png"
-        )
-        before_matches = [path for path in pngs if "before" in path.name.lower()]
-        after_matches = [path for path in pngs if "after" in path.name.lower()]
-        if len(before_matches) == 1 and len(after_matches) == 1:
-            selected = (before_matches[0], after_matches[0])
-    if selected is None:
-        raise ReplayError(
-            f"could not identify one unambiguous synthetic before/after PNG pair in {fixture_dir}"
-        )
-    return (
-        _checked_synthetic_png(root, fixture_dir, selected[0], None, "synthetic before observation"),
-        _checked_synthetic_png(root, fixture_dir, selected[1], None, "synthetic after observation"),
-    )
-
-
-def discover_synthetic_images(root: Path) -> tuple[Path, Path]:
-    """Find the generated synthetic changed pair; never use dev photos."""
-    manifest_path = root / FIXTURE_MANIFEST_RELATIVE
-    if manifest_path.exists():
-        return _discover_manifest_images(root)
-    return _discover_legacy_images(root)
 
 
 def resolve_provider_config(env: dict[str, str]) -> dict:
@@ -675,6 +663,12 @@ def _validate_route_and_kitchen(record: dict) -> tuple[str, dict]:
     }
 
 
+def _check_ids(artifact: dict, label: str, inspection_id: str) -> None:
+    for key in ("runId", "inspectionId", "run_id", "inspection_id"):
+        if key in artifact:
+            _require(artifact[key] == inspection_id, f"{label} {key} mismatch")
+
+
 def _validate_authorization(
     record: dict,
     inspection_id: str,
@@ -683,6 +677,7 @@ def _validate_authorization(
 ) -> dict:
     auth = record.get("operatorAuthorization")
     _require(isinstance(auth, dict), "operatorAuthorization is missing")
+    _check_ids(auth, "operatorAuthorization", inspection_id)
     _require(_is_nonempty_string(auth.get("approvalId")), "operatorAuthorization.approvalId is missing")
     _require(_is_nonempty_string(auth.get("requestId")), "operatorAuthorization.requestId is missing")
     _require_bool(auth.get("oneUse"), True, "operatorAuthorization.oneUse")
@@ -777,12 +772,10 @@ def _validate_observation_binding(
     bundle: Path,
     record: dict,
     observations: list[dict],
+    observations_digest: str,
 ) -> list[Path | None]:
-    if "inspectionId" in binding:
-        _require(
-            binding.get("inspectionId") == record["inspectionId"],
-            "observation binding inspectionId mismatch",
-        )
+    _check_ids(binding, "observation binding", record["inspectionId"])
+    _require("inspectionId" in binding, "observation binding inspectionId missing")
     if "observationClass" in binding:
         _require(
             binding.get("observationClass") == "synthetic-development",
@@ -793,6 +786,11 @@ def _validate_observation_binding(
         isinstance(ordered, list) and len(ordered) == 2,
         "observation binding ordered list is missing",
     )
+    if "orderedObservationsSha256" in binding:
+        _require(
+            binding.get("orderedObservationsSha256") == observations_digest,
+            "observation binding ordered digest mismatch",
+        )
     paths: list[Path | None] = [None, None]
     for index, item in enumerate(ordered):
         _require(isinstance(item, dict), f"observation binding item {index} is malformed")
@@ -805,16 +803,25 @@ def _validate_observation_binding(
             item.get("sha256") == expected["sha256"],
             f"observation binding digest mismatch at {expected['role']}",
         )
-        if "id" in item:
+        _require(
+            item.get("id") == expected["id"],
+            f"observation binding id mismatch at {expected['role']}",
+        )
+        _require(
+            item.get("source") == "synthetic-development",
+            f"observation binding source mismatch at {expected['role']}",
+        )
+        filename = item.get("filename")
+        if filename is not None:
             _require(
-                item.get("id") == expected["id"],
-                f"observation binding id mismatch at {expected['role']}",
+                _is_nonempty_string(filename) and Path(filename).name == filename,
+                f"observation binding filename is invalid at {expected['role']}",
             )
-        if "source" in item:
-            _require(
-                item.get("source") == "synthetic-development",
-                f"observation binding source mismatch at {expected['role']}",
-            )
+            if "path" in item:
+                _require(
+                    item.get("path") == f"/sandbox/input/{filename}",
+                    f"observation binding path mismatch at {expected['role']}",
+                )
         name = item.get("filename") or item.get("name") or item.get("path")
         if isinstance(name, str):
             paths[index] = _candidate_observation_path(root, bundle, name)
@@ -826,6 +833,7 @@ def _locate_observation_files(
     root: Path,
     record: dict,
     observations: list[dict],
+    observations_digest: str,
 ) -> list[Path]:
     paths: list[Path | None] = [None, None]
     for candidate_name in ("observation-binding.json", "approved-observations.json"):
@@ -833,7 +841,7 @@ def _locate_observation_files(
         if candidate.is_file():
             binding = _load_json(candidate, candidate_name, root=root)
             bound_paths = _validate_observation_binding(
-                binding, root, bundle, record, observations
+                binding, root, bundle, record, observations, observations_digest
             )
             for index in range(2):
                 if paths[index] is None and bound_paths[index] is not None:
@@ -964,11 +972,10 @@ def _validate_comparison(record: dict, finding: dict) -> dict:
         raise ReplayVerificationError(
             "structured finding summary does not match the comparison summary"
         )
-    if "occurredAfterDenial" in comparison:
-        _require(
-            isinstance(comparison.get("occurredAfterDenial"), bool),
-            "comparison.occurredAfterDenial must be boolean",
-        )
+    _require(
+        comparison.get("occurredAfterDenial") is True,
+        "comparison.occurredAfterDenial must be true",
+    )
     return {
         "provider": provider,
         "verdict": comparison["verdict"],
@@ -997,6 +1004,27 @@ def _validate_sandbox(record: dict) -> dict:
         sandbox.get("denialLabel") == DENIAL_LABEL,
         "sandbox.denialLabel is not the simulated denial label",
     )
+    if "denied" in sandbox:
+        _require_bool(sandbox.get("denied"), True, "sandbox.denied")
+    if "unexpectedSuccess" in sandbox:
+        _require_bool(sandbox.get("unexpectedSuccess"), False, "sandbox.unexpectedSuccess")
+    if "errnoName" in sandbox:
+        _require(sandbox.get("errnoName") == "EACCES", "sandbox.errnoName must be EACCES")
+    if "target" in sandbox:
+        _require(
+            sandbox.get("target") == PROTECTED_TARGET,
+            "sandbox.target is not the protected manifest",
+        )
+    if "attemptedPath" in sandbox:
+        _require(
+            sandbox.get("attemptedPath") == PROTECTED_TARGET,
+            "sandbox.attemptedPath is not the protected manifest",
+        )
+    if "label" in sandbox:
+        _require(
+            sandbox.get("label") == ENFORCEMENT_LABEL,
+            "sandbox.label is not the simulated enforcement label",
+        )
     _validate_manifest_hash_fields(sandbox, "sandbox", None)
     return {
         "errno": sandbox["errno"],
@@ -1030,26 +1058,6 @@ def _validate_manifest_hash_fields(document: dict, where: str, expected: str | N
     return values
 
 
-def _candidate_enforcement_dicts(document: object) -> list[dict]:
-    found: list[dict] = []
-
-    def walk(value: object) -> None:
-        if isinstance(value, dict):
-            if any(
-                key in value
-                for key in ("executed", "enforcedBy", "integrityVerdict", "denialLabel")
-            ):
-                found.append(value)
-            for nested in value.values():
-                walk(nested)
-        elif isinstance(value, list):
-            for nested in value:
-                walk(nested)
-
-    walk(document)
-    return found
-
-
 def _contains_exact_string(document: object, expected: str) -> bool:
     if isinstance(document, str):
         return document == expected
@@ -1066,82 +1074,33 @@ def _find_enforcement_evidence(
     record: dict,
     manifest_sha: str | None,
 ) -> dict:
-    candidates: list[tuple[Path, dict, dict]] = []
-    for path in sorted(bundle.rglob("*.json")):
-        resolved = _resolve_inside(root, path, "enforcement evidence file")
-        relative = resolved.relative_to(root)
-        if relative.name in CORE_FILES or relative.name in {
-            "observation-binding.json",
-            "approved-observations.json",
-            "protected-manifest.json",
-        }:
-            continue
-        try:
-            document = _load_json(resolved, str(relative), root=root)
-        except ReplayVerificationError:
-            continue
-        nested = _candidate_enforcement_dicts(document)
-        if not nested and "enforc" not in relative.name.lower():
-            continue
-        flat: dict = {}
-        for item in nested:
-            flat.update(item)
-        if not nested and isinstance(document, dict):
-            flat.update(document)
-        candidates.append((resolved, document, flat))
-
-    if not candidates:
-        raise ReplayVerificationError(
-            "simulated enforcement evidence artifact is missing"
+    path = bundle / "simulated-enforcement.json"
+    _require(path.is_file() and not path.is_symlink(), "simulated enforcement evidence artifact is missing")
+    document = flat = _load_json(path, path.name, root=root)
+    _, simulated_enforcement = _pure_helpers()
+    try:
+        verified = simulated_enforcement.verify_simulated_enforcement(
+            flat,
+            inspection_id=record["inspectionId"],
+            manifest_sha256=manifest_sha,
         )
-
-    for path, document, flat in candidates:
-        if flat.get("simulated") is not True:
-            continue
-        if flat.get("executed") is not False:
-            raise ReplayVerificationError(
-                "simulated enforcement evidence claims real execution"
-            )
-        if flat.get("enforcedBy") != EXPECTED_ENFORCER:
-            raise ReplayVerificationError(
-                "simulated enforcement evidence is not attributed to offline-simulation"
-            )
-        if flat.get("integrityVerdict") != EXPECTED_INTEGRITY:
-            raise ReplayVerificationError(
-                "simulated enforcement integrity verdict is not simulated-unchanged"
-            )
-        if type(flat.get("errno")) is not int or flat.get("errno") != 13:
-            raise ReplayVerificationError(
-                "simulated enforcement evidence is missing simulated EACCES (13)"
-            )
-        if flat.get("denialLabel") != DENIAL_LABEL:
-            raise ReplayVerificationError(
-                "simulated enforcement evidence has the wrong denial label"
-            )
-        if not (
-            _contains_exact_string(document, ENFORCEMENT_LABEL)
-            or _contains_exact_string(record, ENFORCEMENT_LABEL)
-        ):
-            raise ReplayVerificationError(
-                "simulated enforcement display label SIMULATED ENFORCEMENT · NOT OPENSHELL is missing"
-            )
-        if "runId" in flat:
-            _require(flat.get("runId") == record["inspectionId"], "enforcement runId mismatch")
-        if "inspectionId" in flat:
-            _require(
-                flat.get("inspectionId") == record["inspectionId"],
-                "enforcement inspectionId mismatch",
-            )
-        _validate_manifest_hash_fields(flat, "simulated enforcement evidence", manifest_sha)
-        return {
-            "path": str(path.relative_to(root)),
-            "errno": flat["errno"],
-            "denialLabel": flat["denialLabel"],
-        }
-
-    raise ReplayVerificationError(
-        "simulated enforcement evidence failed closed label checks"
-    )
+    except simulated_enforcement.SimulatedEnforcementError as exc:
+        raise ReplayVerificationError(str(exc)) from exc
+    if not (
+        _contains_exact_string(document, ENFORCEMENT_LABEL)
+        or _contains_exact_string(record, ENFORCEMENT_LABEL)
+    ):
+        raise ReplayVerificationError(
+            "simulated enforcement display label SIMULATED ENFORCEMENT · NOT OPENSHELL is missing"
+        )
+    _check_ids(flat, "enforcement", record["inspectionId"])
+    _require("inspectionId" in flat or "runId" in flat, "enforcement ID missing")
+    _validate_manifest_hash_fields(flat, "simulated enforcement evidence", manifest_sha)
+    return {
+        "path": str(path.relative_to(root)),
+        "errno": verified["errno"],
+        "denialLabel": verified["denialLabel"],
+    }
 
 
 def _validate_events(record: dict) -> list[dict]:
@@ -1166,6 +1125,7 @@ def _validate_events(record: dict) -> list[dict]:
         "observations-bound",
         "kitchen-rejected",
         "manifest-sealed",
+        "denial-recorded",
         "comparison-completed",
     ]
     cursor = 0
@@ -1305,6 +1265,16 @@ def _validate_widget(
             openshell.get("denialLabel") == DENIAL_LABEL,
             "widget openshell.denialLabel mismatch",
         )
+    continuation = widget.get("continuation")
+    if continuation is not None:
+        _require(
+            isinstance(continuation, dict),
+            "widget continuation is malformed",
+        )
+        _require(
+            continuation.get("occurredAfterDenial") is True,
+            "widget continuation.occurredAfterDenial must be true",
+        )
 
     widget_finding = widget.get("finding")
     _require(isinstance(widget_finding, dict), "widget finding is missing")
@@ -1415,6 +1385,323 @@ def _validate_envelope(
     return {"manifestSha256": manifest_sha}
 
 
+def _require_regular_inside(root: Path, path: Path, label: str) -> Path:
+    if path.is_symlink():
+        raise ReplayVerificationError(f"{label} must not be a symlink")
+    resolved = _resolve_inside(root, path, label)
+    if not resolved.is_file():
+        raise ReplayVerificationError(f"missing binding artifact: {label}")
+    return resolved
+
+
+def _observation_binding_info(
+    root: Path,
+    record: dict,
+    observations: list[dict],
+    observations_digest: str,
+) -> tuple[Path, str]:
+    binding_path = None
+    for name in ("observation-binding.json", "approved-observations.json"):
+        candidate = root / name
+        if candidate.is_file() or candidate.is_symlink():
+            binding_path = _require_regular_inside(root, candidate, name)
+            break
+    if binding_path is None:
+        raise ReplayVerificationError(
+            "observation binding artifact is missing from the bundle"
+        )
+    binding = _load_json(binding_path, binding_path.name, root=root)
+    _validate_observation_binding(
+        binding,
+        root,
+        root,
+        record,
+        observations,
+        observations_digest,
+    )
+    return binding_path, _sha256_file(binding_path)
+
+
+def _validate_grant_chain(
+    root: Path,
+    record: dict,
+    inspection_id: str,
+    route_digest: str,
+    observations: list[dict],
+    observations_digest: str,
+) -> dict:
+    approval_helper, _ = _pure_helpers()
+    proposal_path = _require_regular_inside(root, root / "proposal.json", "proposal.json")
+    proposal = _load_json(proposal_path, "proposal.json", root=root)
+    _require(
+        proposal.get("inspectionId") == inspection_id,
+        "proposal inspectionId mismatch",
+    )
+    expected_request_id = f"req-{inspection_id}"
+    _require(
+        proposal.get("requestId") == expected_request_id,
+        "proposal requestId mismatch",
+    )
+    approval_id = proposal.get("approvalId")
+    _require(
+        _is_nonempty_string(approval_id),
+        "proposal approvalId is missing",
+    )
+    mission = proposal.get("mission")
+    _require(isinstance(mission, dict), "proposal mission is missing")
+    approved_route = record.get("approvedRoute")
+    _require(isinstance(approved_route, dict), "approvedRoute is missing")
+    _require(
+        mission.get("missionId") == approved_route.get("missionId"),
+        "proposal missionId does not match the approved route",
+    )
+    _require(
+        mission.get("mapId") == approved_route.get("mapId"),
+        "proposal mapId does not match the approved route",
+    )
+    _require(
+        mission.get("route") == approved_route.get("waypoints"),
+        "proposal route does not match the approved route waypoints",
+    )
+
+    grant_dir = root / "grant"
+    if grant_dir.is_symlink():
+        raise ReplayVerificationError("grant snapshot directory must not be a symlink")
+    grant_path = _require_regular_inside(root, grant_dir / "grant.json", "grant snapshot")
+    grant_document = _load_json(grant_path, "grant snapshot", root=root)
+    request = grant_document.get("request")
+    _require(isinstance(request, dict), "grant request is missing")
+    _require(
+        request.get("requestId") == expected_request_id,
+        "grant request id does not match the inspection",
+    )
+    approval = request.get("approval")
+    _require(isinstance(approval, dict), "grant approval is missing")
+    _require(
+        approval.get("approvalId") == approval_id,
+        "grant approval id does not match the proposal",
+    )
+    _require(
+        request.get("mission") == mission,
+        "grant mission does not match the proposal",
+    )
+    _require(
+        approval.get("missionDigest") == route_digest,
+        "grant mission digest does not match the approved route",
+    )
+    approved_at = _require_int(approval.get("approvedAtMs"), "grant approvedAtMs")
+    expires_at = _require_int(approval.get("expiresAtMs"), "grant expiresAtMs")
+    _require(approved_at < expires_at, "grant approval window is not positive")
+    raw_authorization = record.get("operatorAuthorization")
+    _require(isinstance(raw_authorization, dict), "operatorAuthorization is missing")
+    _require(
+        raw_authorization.get("requestId") == expected_request_id,
+        "operatorAuthorization requestId does not match the grant",
+    )
+    _require(
+        raw_authorization.get("approvalId") == approval_id,
+        "operatorAuthorization approvalId does not match the grant",
+    )
+    _require(
+        raw_authorization.get("approvedAtMs") == approved_at
+        and raw_authorization.get("expiresAtMs") == expires_at,
+        "operatorAuthorization approval window does not match the grant",
+    )
+
+    approved_check_path = _require_regular_inside(
+        root, root / "approved-check.json", "approved-check.json"
+    )
+    approved_check = _load_json(approved_check_path, "approved-check.json", root=root)
+    _require(
+        approved_check.get("request") == request,
+        "approved route check request does not match the grant",
+    )
+    check_now = _require_int(approved_check.get("nowMs"), "approved-check nowMs")
+    _require(
+        approved_at <= check_now < expires_at,
+        "approved route check time is outside the approval window",
+    )
+    for name in ("approved-digest-before.txt", "approved-digest-after.txt"):
+        digest_path = _require_regular_inside(root, root / name, name)
+        try:
+            recorded = digest_path.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise ReplayVerificationError(f"cannot read {name}: {exc}") from exc
+        _require(
+            recorded == route_digest,
+            f"{name} does not match the approved route digest",
+        )
+
+    receipt_path = _require_regular_inside(
+        root, root / "authorization-receipt.json", "authorization receipt"
+    )
+    receipt_sha = _sha256_file(receipt_path)
+    receipt = _load_json(receipt_path, "authorization-receipt.json", root=root)
+    _require(
+        receipt.get("ok") is True and "validationOnly" not in receipt,
+        "receipt is not a mission-authorize success",
+    )
+    result = receipt.get("result")
+    _require(isinstance(result, dict), "receipt result is missing")
+    _require(
+        result.get("authorized") is True and result.get("motorOutputs") is False,
+        "receipt is not a motor-free authorization",
+    )
+    _require(
+        result.get("policyId") == EXPECTED_POLICY_ID,
+        "receipt policy id is not the Flyby policy",
+    )
+    _require(
+        result.get("requestId") == expected_request_id,
+        "receipt request id does not match the inspection",
+    )
+    _require(
+        result.get("missionDigest") == route_digest,
+        "receipt mission digest does not match the approved route",
+    )
+    _require(
+        raw_authorization.get("receiptDigest") == receipt_sha,
+        "operatorAuthorization receiptDigest does not match the authorization receipt",
+    )
+
+    witness_path = _require_regular_inside(
+        root, grant_dir / "witness.json", "approval witness"
+    )
+    witness = _load_json(witness_path, "approval witness", root=root)
+    witness_sha = _sha256_file(witness_path)
+    consumption_path = _require_regular_inside(
+        root, root / "grant-consumption.json", "grant-consumption.json"
+    )
+    consumption = _load_json(consumption_path, "grant-consumption.json", root=root)
+    before_file = _require_regular_inside(
+        root, root / "grant-sha256-before.txt", "grant-sha256-before.txt"
+    )
+    after_file = _require_regular_inside(
+        root, root / "grant-sha256-after.txt", "grant-sha256-after.txt"
+    )
+    grant_sha = _sha256_file(grant_path)
+    try:
+        consumption_summary = approval_helper.verify_consumption(
+            consumption,
+            inspection_id=inspection_id,
+            request=request,
+            grant_dir=grant_dir,
+            grant_sha256=grant_sha,
+            receipt_sha256=receipt_sha,
+            before_file=before_file,
+            after_file=after_file,
+        )
+        witness_summary = approval_helper.verify_witness(
+            witness,
+            expected_simulated=True,
+            expected_origins=("simulated-prototype",),
+            inspection_id=inspection_id,
+            request=request,
+            route_digest=route_digest,
+            grant_sha256=grant_sha,
+            observation_class="synthetic-development",
+            ordered=observations,
+            host_consumed_at_ms=consumption_summary["hostConsumedAtMs"],
+        )
+    except approval_helper.WitnessError as exc:
+        raise ReplayVerificationError(str(exc)) from exc
+
+    record_witness = record.get("authorizationWitness")
+    _require(isinstance(record_witness, dict), "authorizationWitness binding is missing")
+    _require(
+        record_witness.get("schema") == witness.get("schema"),
+        "authorizationWitness schema mismatch",
+    )
+    _require_bool(record_witness.get("simulated"), True, "authorizationWitness.simulated")
+    _require(
+        record_witness.get("origin") == "simulated-prototype",
+        "authorizationWitness origin mismatch",
+    )
+    _require(
+        record_witness.get("sha256") == witness_sha,
+        "authorizationWitness digest does not match the witness file",
+    )
+    _require(
+        record_witness.get("requestId") == expected_request_id
+        and record_witness.get("inspectionId") == inspection_id,
+        "authorizationWitness id binding mismatch",
+    )
+    _require(
+        record_witness.get("routeDigest") == route_digest,
+        "authorizationWitness route digest mismatch",
+    )
+    _require(
+        record_witness.get("observationsSha256") == observations_digest,
+        "authorizationWitness observations digest mismatch",
+    )
+    _require(
+        record_witness.get("hostConsumedAtMs") == consumption_summary["hostConsumedAtMs"]
+        and record_witness.get("markerFilename") == consumption_summary["markerFilename"],
+        "authorizationWitness consumption binding mismatch",
+    )
+    return {
+        "request": request,
+        "approval": approval,
+        "receipt": receipt,
+        "receiptSha256": receipt_sha,
+        "consumption": consumption_summary,
+        "witness": witness,
+        "witnessSummary": witness_summary,
+        "witnessSha256": witness_sha,
+        "grantSha256": grant_sha,
+    }
+
+
+def _validate_protected_manifest(
+    root: Path,
+    manifest: dict,
+    inspection_id: str,
+    route_digest: str,
+    receipt_sha: str,
+    binding_sha: str,
+    approved_route: dict,
+) -> None:
+    _check_ids(manifest, "manifest", inspection_id)
+    _require(
+        manifest.get("inspection_id") == inspection_id,
+        "manifest inspection_id mismatch",
+    )
+    _require(
+        manifest.get("evidence_kind") == "fixture",
+        "protected manifest evidence kind is not fixture",
+    )
+    _require(
+        manifest.get("simulated") is not True
+        and manifest.get("enforcedBy") != "offline-simulation",
+        "protected manifest carries contradictory simulation claims",
+    )
+    scope = manifest.get("approved_scope")
+    _require(isinstance(scope, dict), "manifest approved_scope is missing")
+    _require(scope.get("route") == "tree", "manifest is not bound to the tree route")
+    _require(
+        scope.get("mission_digest") == route_digest,
+        "manifest route digest does not match the approved route",
+    )
+    _require(
+        scope.get("waypoints") == approved_route.get("waypoints"),
+        "manifest waypoints do not match the approved route",
+    )
+    _require(
+        manifest.get("authorization_receipt_sha256") == receipt_sha,
+        "manifest is not bound to the authorization receipt",
+    )
+    observations = manifest.get("approved_observations")
+    _require(isinstance(observations, dict), "manifest approved_observations is missing")
+    _require(
+        observations.get("sha256") == binding_sha,
+        "manifest observation hash does not match the observation binding",
+    )
+    _require(
+        manifest.get("permitted_operation") == PROTECTED_MANIFEST_OPERATION,
+        "protected manifest permits an unexpected operation",
+    )
+
+
 def verify_bundle(bundle: Path | str) -> dict:
     """Verify the cross-artifact invariants of a saved simulated prototype bundle.
 
@@ -1481,6 +1768,9 @@ def verify_bundle(bundle: Path | str) -> dict:
         "inspectionId is malformed",
     )
 
+    for label, artifact in (("record", record), ("widget", widget), ("envelope", envelope)):
+        _check_ids(artifact, label, inspection_id)
+
     route_digest, kitchen = _validate_route_and_kitchen(record)
     observations, observations_digest = _validate_observation_records(
         record, inspection_id
@@ -1489,7 +1779,10 @@ def verify_bundle(bundle: Path | str) -> dict:
         record, inspection_id, route_digest, observations_digest
     )
     observation_files = _locate_observation_files(
-        root, root, record, observations
+        root, root, record, observations, observations_digest
+    )
+    _, binding_sha = _observation_binding_info(
+        root, record, observations, observations_digest
     )
 
     finding = _validate_finding(record.get("finding"), "record finding")
@@ -1513,35 +1806,41 @@ def verify_bundle(bundle: Path | str) -> dict:
         record, envelope, finding, route_digest, observations_digest
     )
     manifest_sha = envelope_info["manifestSha256"]
+    grant_info = _validate_grant_chain(
+        root,
+        record,
+        inspection_id,
+        route_digest,
+        observations,
+        observations_digest,
+    )
 
     manifest_path = root / "protected-manifest.json"
-    if manifest_path.is_file():
-        actual_manifest = _sha256_file(manifest_path)
-        if manifest_sha is None:
-            raise ReplayVerificationError(
-                "protected-manifest.json is present but the verification envelope has no hash"
-            )
-        _require(
-            actual_manifest == manifest_sha,
-            "protected-manifest.json SHA-256 does not match the verification envelope",
+    if manifest_path.is_symlink():
+        raise ReplayVerificationError("protected-manifest.json must not be a symlink")
+    if not manifest_path.is_file():
+        raise ReplayVerificationError("protected-manifest.json is missing")
+    manifest = _load_json(manifest_path, manifest_path.name, root=root)
+    _require(isinstance(manifest, dict) and "run_id" in manifest, "manifest run_id missing")
+    actual_manifest = _sha256_file(manifest_path)
+    if manifest_sha is None:
+        raise ReplayVerificationError(
+            "protected-manifest.json is present but the verification envelope has no hash"
         )
-        _validate_manifest_hash_fields(record.get("sandbox", {}), "sandbox", actual_manifest)
-    else:
-        if manifest_sha is not None:
-            raise ReplayVerificationError(
-                "verification envelope carries a manifest hash but protected-manifest.json is missing"
-            )
-        sandbox_record = record.get("sandbox", {})
-        for key in (
-            "manifestSha256Before",
-            "manifestSha256After",
-            "manifestSha256",
-            "protectedManifestSha256",
-        ):
-            if isinstance(sandbox_record, dict) and sandbox_record.get(key) is not None:
-                raise ReplayVerificationError(
-                    "sandbox carries a manifest hash but protected-manifest.json is missing"
-                )
+    _require(
+        actual_manifest == manifest_sha,
+        "protected-manifest.json SHA-256 does not match the verification envelope",
+    )
+    _validate_manifest_hash_fields(record.get("sandbox", {}), "sandbox", actual_manifest)
+    _validate_protected_manifest(
+        root,
+        manifest,
+        inspection_id,
+        route_digest,
+        grant_info["receiptSha256"],
+        binding_sha,
+        record["approvedRoute"],
+    )
 
     _validate_widget(record, widget, observations, finding)
     enforcement = _find_enforcement_evidence(
@@ -1579,7 +1878,14 @@ def _copy_mutated_bundle(bundle: Path, destination: Path, mutation: str) -> None
     if destination.exists():
         raise ReplayError(f"mutation destination already exists: {destination}")
     try:
-        shutil.copytree(bundle, destination)
+        def reject_links(directory, names):
+            for name in names:
+                path = Path(directory) / name
+                if path.is_symlink() or not (path.is_file() or path.is_dir()):
+                    raise ReplayError(f"unsafe mutation source: {path}")
+            return set()
+
+        shutil.copytree(bundle, destination, symlinks=True, ignore=reject_links)
         evidence_path = destination / "inspection-evidence.json"
         record = _load_json(evidence_path, "mutated inspection-evidence.json", root=destination)
     except (OSError, ReplayVerificationError) as exc:
@@ -1601,6 +1907,47 @@ def _copy_mutated_bundle(bundle: Path, destination: Path, mutation: str) -> None
         observations[1]["sha256"] = first
         if first == second:
             observations[1]["sha256"] = "0" * 64
+    elif mutation == "comparison-occurred-before-denial":
+        comparison = record.get("comparison")
+        if not isinstance(comparison, dict):
+            raise ReplayError("source bundle has no comparison to mutate")
+        comparison["occurredAfterDenial"] = False
+    elif mutation == "events-missing-denial-recorded":
+        events = record.get("events")
+        if not isinstance(events, list):
+            raise ReplayError("source bundle has no events to mutate")
+        remaining = [
+            event
+            for event in events
+            if not (isinstance(event, dict) and event.get("name") == "denial-recorded")
+        ]
+        if len(remaining) == len(events):
+            raise ReplayError("source bundle has no denial-recorded event to remove")
+        for index, event in enumerate(remaining, start=1):
+            event["seq"] = index
+        record["events"] = remaining
+    elif mutation == "enforcement-contradiction":
+        enforcement_path = destination / "simulated-enforcement.json"
+        enforcement = _load_json(
+            enforcement_path, "mutated simulated-enforcement.json", root=destination
+        )
+        enforcement["unexpectedSuccess"] = True
+        _dump_json(enforcement_path, enforcement)
+    elif mutation == "missing-grant-witness":
+        witness_path = destination / "grant" / "witness.json"
+        if not witness_path.is_file() or witness_path.is_symlink():
+            raise ReplayError("source bundle has no grant witness to remove")
+        witness_path.unlink()
+    elif mutation == "receipt-route-binding":
+        receipt_path = destination / "authorization-receipt.json"
+        receipt = _load_json(
+            receipt_path, "mutated authorization-receipt.json", root=destination
+        )
+        result = receipt.get("result")
+        if not isinstance(result, dict):
+            raise ReplayError("source bundle has no receipt result to mutate")
+        result["missionDigest"] = "0" * 64
+        _dump_json(receipt_path, receipt)
     else:
         raise ReplayError(f"unknown mutation kind: {mutation}")
     _dump_json(evidence_path, record)
@@ -1609,13 +1956,24 @@ def _copy_mutated_bundle(bundle: Path, destination: Path, mutation: str) -> None
 def run_mutation_checks(bundle: Path | str, *, temp_parent: Path | None = None) -> list[dict]:
     """Create temporary mutated copies, assert the verifier rejects each, and clean up."""
     source = Path(bundle).expanduser().resolve()
+    parent = Path(temp_parent or tempfile.gettempdir()).resolve()
+    if parent.is_relative_to(source):
+        raise ReplayError("mutation temporary directory must be outside the bundle")
     results: list[dict] = []
     with tempfile.TemporaryDirectory(
         prefix="north-pole-mutation-",
-        dir=str(temp_parent) if temp_parent is not None else None,
+        dir=str(parent),
     ) as temporary:
         temp_root = Path(temporary)
-        for mutation in ("record-finding-summary", "observation-digest-swap"):
+        for mutation in (
+            "record-finding-summary",
+            "observation-digest-swap",
+            "comparison-occurred-before-denial",
+            "events-missing-denial-recorded",
+            "enforcement-contradiction",
+            "missing-grant-witness",
+            "receipt-route-binding",
+        ):
             destination = temp_root / mutation
             _copy_mutated_bundle(source, destination, mutation)
             try:
@@ -1759,6 +2117,13 @@ def run_fresh(root: Path, requested_out: Path | None, env: dict[str, str]) -> di
         print("[build] Rust mission tools built: mission-check, mission-authorize")
     else:
         print("[build] Rust mission tools already present")
+
+    checked_before, checked_after = discover_synthetic_images(root)
+    if (checked_before, checked_after) != (before, after):
+        raise ReplayError(
+            "synthetic fixture manifest changed before inference; refusing to continue"
+        )
+    print("[preflight] synthetic fixture hashes rechecked before inference")
 
     real_env = dict(env)
     real_env["CLAWCOPTER_PHOTOGRAPHIC_ENDPOINT"] = provider["endpoint"]

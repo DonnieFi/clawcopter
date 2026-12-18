@@ -68,9 +68,9 @@ development check is:
 CLAWCOPTER_PHOTOGRAPHIC_ENDPOINT=http://127.0.0.1:11434 \
 CLAWCOPTER_PHOTOGRAPHIC_MODEL=qwen3.5:9b \
 python3 -B vision/tools/run_development_photos.py \
-  --before <neutral-development-before> \
-  --after <neutral-development-after> \
-  --out /mnt/adata/tmp/dev-photo-verification/result.json \
+  --before "${DEV_BEFORE:?Set the neutral development before path}" \
+  --after "${DEV_AFTER:?Set the neutral development after path}" \
+  --out "${PRIVATE_DIR:?Set an approved private directory outside the checkout}/result.json" \
   --authorize-development-processing
 ```
 
@@ -108,8 +108,7 @@ after inspecting that trace with `--record-human-for`; see
   `changed-arrangement` pair at `pair-01/first.png` and `pair-01/second.png`).
   The manifest must be marked `synthetic: true` with
   `photographicAcceptance: false`, and both image SHA-256 values must match.
-  Replay also accepts the legacy unambiguous
-  `vision/fixtures/simulated-household/` before/after PNG layout. All files
+  The manifest is mandatory; loose before/after PNGs are not accepted. All files
   must be non-empty PNGs. Replay never falls back to `vision/fixtures/dev`,
   `vision/fixtures/heldout`, real photographs or sealed inputs.
 - A running local photographic provider on loopback:
@@ -171,16 +170,16 @@ A fresh bundle contains at least:
   and, when needed to bind roles to filenames, an ordered
   `observation-binding.json`. Replay validates a binding file when present and
   also supports unambiguous `before.png` / `after.png` discovery.
-- A simulated-enforcement evidence JSON artifact (normally
-  `simulated-enforcement.json`) carrying `simulated: true`,
+- The simulated-enforcement evidence JSON artifact
+  `simulated-enforcement.json` carrying `simulated: true`,
   `executed: false`, `enforcedBy: "offline-simulation"`,
   `integrityVerdict: "simulated-unchanged"`, `errno: 13`,
   `denialLabel: "SIMULATED EACCES (13) · NOT OPENSHELL"` and the display label
-  `SIMULATED ENFORCEMENT · NOT OPENSHELL`. Replay discovers the artifact by
-  content if the filename differs, but the fields and labels are mandatory.
+  `SIMULATED ENFORCEMENT · NOT OPENSHELL`. The filename, fields and labels are mandatory.
 - `protected-manifest.json` when the verification envelope carries a non-null
   `manifestSha256`. Its bytes are rehashed and must match the envelope and
-  recorded before/after hashes.
+  recorded before/after hashes. Its `run_id` and any `inspection_id` must match
+  the inspection record, as must IDs on the binding and enforcement artifacts.
 
 Replay prints a compact preflight and then a stage timeline:
 
@@ -243,6 +242,7 @@ failure exits nonzero.
   rejected.
 - A temporary copy with an edited finding summary is rejected.
 - A temporary copy with swapped observation digests is rejected.
+- Mutation checks reject symlinks, special files and temporary directories inside the bundle.
 - Neither check modifies the supplied bundle, and temporary copies are removed.
 
 ### Not verified or inferred by replay

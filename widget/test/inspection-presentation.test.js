@@ -23,12 +23,28 @@ async function flush() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-function mount(contextProps = {}) {
+function trustedDelivery(record, verification) {
+  return {
+    ok: true,
+    schema: "clawcopter.inspection-delivery.v1",
+    available: true,
+    trustedHost: true,
+    deliveredAt: "2026-12-20T18:00:30Z",
+    record,
+    verification,
+  };
+}
+
+function mount(contextProps = {}, inspectionDelivery = null) {
   const doc = createFakeDocument();
   const container = new FakeElement(doc, "div");
   const host = {
     connection: { connected: true, canRead: true, canWrite: false },
-    request: async () => ({
+    request: async (method) => {
+      if (method === "clawcopter.inspection" && inspectionDelivery) {
+        return inspectionDelivery;
+      }
+      return {
       online: true,
       info: {
         deviceName: "ClawCopter Sim",
@@ -49,7 +65,8 @@ function mount(contextProps = {}) {
       wifi: { connected: true, rssi: -58, ip: "[redacted]", netmask: "[redacted]", gateway: "[redacted]", authMode: "unknown" },
       estimator: null,
       diagnostics: null,
-    }),
+      };
+    },
     subscribe: () => () => {},
   };
   const context = {
@@ -76,10 +93,10 @@ function rehearsalSelect(container) {
 
 test("host-verified recorded inspection presents both security decisions, images, finding and verification", async () => {
   const record = fullRecord();
-  const { container, mounted } = mount({
-    inspection: record,
-    inspectionVerification: verificationFor(record),
-  });
+  const { container, mounted } = mount(
+    {},
+    trustedDelivery(record, verificationFor(record)),
+  );
   try {
     await flush();
     const panel = inspectionPanel(container);
@@ -148,10 +165,10 @@ test("imported record claiming trusted execution remains IMPORTED / REPLAY and n
 
 test("host verification mismatch is visible and fails closed", async () => {
   const record = fullRecord();
-  const { container, mounted } = mount({
-    inspection: record,
-    inspectionVerification: { ...verificationFor(record), manifestSha256: "b".repeat(64) },
-  });
+  const { container, mounted } = mount(
+    {},
+    trustedDelivery(record, { ...verificationFor(record), manifestSha256: "b".repeat(64) }),
+  );
   try {
     await flush();
     const panel = inspectionPanel(container);
@@ -234,10 +251,10 @@ test("observation image bytes that do not match SHA-256 are flagged as failed", 
   const record = fullRecord();
   record.observations.items[0].sha256 = "b".repeat(64);
   record.observations.items[0].resource.sha256 = "b".repeat(64);
-  const { container, mounted } = mount({
-    inspection: record,
-    inspectionVerification: verificationFor(record),
-  });
+  const { container, mounted } = mount(
+    {},
+    trustedDelivery(record, verificationFor(record)),
+  );
   try {
     const panel = inspectionPanel(container);
     assert.equal(panel.getAttribute("data-inspection-passed"), "false");
@@ -249,6 +266,32 @@ test("observation image bytes that do not match SHA-256 are flagged as failed", 
     const observations = findByClass(container, "cc-telemetry__observation");
     assert.equal(observations[0].getAttribute("data-hash-verified"), "false");
     assert.match(allText(observations[0]), /SHA-256 check failed/);
+    const routeStatus = findByClass(container, "cc-house-route-status")[0];
+    assert.equal(routeStatus.getAttribute("data-route-approved"), "false");
+  } finally {
+    mounted.dispose();
+  }
+});
+
+test("supplied props verification never earns HOST VERIFIED without trusted host delivery", async () => {
+  const record = fullRecord();
+  const { container, mounted } = mount({
+    inspection: record,
+    inspectionVerification: verificationFor(record),
+  });
+  try {
+    await flush();
+    const panel = inspectionPanel(container);
+    assert.equal(panel.getAttribute("data-inspection-state"), "unverified");
+    assert.equal(panel.getAttribute("data-inspection-passed"), "false");
+    assert.equal(panel.getAttribute("data-host-verified"), "false");
+    assert.equal(panel.getAttribute("data-security-demonstrated"), "false");
+    assert.equal(panel.getAttribute("data-provenance"), "host-supplied");
+    const text = allText(panel);
+    assert.match(text, /HOST-SUPPLIED · NOT HOST VERIFIED/);
+    assert.doesNotMatch(text.replaceAll("NOT HOST VERIFIED", ""), /HOST VERIFIED/);
+    const routeStatus = findByClass(container, "cc-house-route-status")[0];
+    assert.equal(routeStatus.getAttribute("data-route-approved"), "false");
   } finally {
     mounted.dispose();
   }
@@ -267,16 +310,13 @@ test("legacy record without ordered observations renders a clear unavailable obs
     finding: { summary: "Synthetic observations processed after the denial." },
     approvedRoute: "Christmas tree",
   };
-  const { container, mounted } = mount({
-    inspection: legacy,
-    inspectionVerification: {
+  const { container, mounted } = mount({}, trustedDelivery(legacy, {
       ok: true,
       runId: legacy.runId,
       evidenceKind: "captured",
       manifestSha256: "a".repeat(64),
       denialErrno: 13,
-    },
-  });
+  }));
   try {
     await flush();
     const panel = inspectionPanel(container);

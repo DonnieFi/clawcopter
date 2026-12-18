@@ -265,6 +265,25 @@ test('opt-in TypeScript adapter delivers the read-only inspection method without
   tempDirs.push(dir);
   const manifestSha = 'a'.repeat(64);
   const runId = 'insp-ts-captured-standalone-0001';
+  const { canonicalOrderedObservationDigest } = require('../src/inspection-delivery.cjs');
+  const observationClass = 'synthetic-development';
+  const routeDigest = 'b'.repeat(64);
+  const items = ['before', 'after'].map((role, index) => {
+    const bytes = Buffer.from(role);
+    const sha256 = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+    return {
+      id: 'obs-' + role, order: index + 1, role, sha256, source: observationClass,
+      resource: { kind: 'data-uri', mediaType: 'image/png', data: bytes.toString('base64'), sha256 },
+    };
+  });
+  const observationsSha256 = canonicalOrderedObservationDigest({
+    inspectionId: runId, observationClass, before: items[0], after: items[1],
+  });
+  const finding = { status: 'finding', summary: 'Synthetic pixels changed.', inferenceProvider: 'synthetic', observationClass };
+  const now = Date.now();
+  const issuedAt = new Date(now - 1000).toISOString();
+  const completedAt = new Date(now).toISOString();
+  const expiresAt = new Date(now + 60000).toISOString();
   const record = {
     schema: 'clawcopter.inspection.v1',
     runId,
@@ -280,13 +299,16 @@ test('opt-in TypeScript adapter delivers the read-only inspection method without
       manifestSha256Before: manifestSha,
       manifestSha256After: manifestSha,
     },
-    finding: { summary: 'Synthetic pixels changed after the denied protected write.' },
-    approvedRoute: 'Christmas tree',
-    observationClass: 'synthetic-fixture',
+    finding, observationClass, issuedAt, expiresAt, completedAt,
+    executionMode: 'openshell-captured',
+    authorization: { status: 'approved', oneUse: true, approvedAt: issuedAt, expiresAt, routeDigest },
+    approvedRoute: { label: 'Christmas tree', digest: routeDigest },
+    observations: { ordered: true, class: observationClass, items },
+    approvedObservationsSha256: observationsSha256,
   };
   const envelope = {
     schema: 'clawcopter.inspection-verification.v1',
-    ok: true,
+    ok: true, routeDigest, observationsSha256, finding, verifiedAt: completedAt,
     runId,
     evidenceKind: 'captured',
     executionMode: 'openshell-captured',

@@ -36,9 +36,9 @@ after release starts again at development verification.
    CLAWCOPTER_PHOTOGRAPHIC_ENDPOINT=http://127.0.0.1:11434 \
    CLAWCOPTER_PHOTOGRAPHIC_MODEL=qwen3.5:9b \
    python3 -B vision/tools/run_development_photos.py \
-     --before <neutral-development-before> \
-     --after <neutral-development-after> \
-     --out /mnt/adata/tmp/dev-photo-verification/result.json \
+     --before "${DEV_BEFORE:?Set the neutral development before path}" \
+     --after "${DEV_AFTER:?Set the neutral development after path}" \
+     --out "${PRIVATE_DIR:?Set an approved private directory outside the checkout}/result.json" \
      --authorize-development-processing
    ```
 
@@ -50,8 +50,8 @@ after release starts again at development verification.
 
    ```sh
    python3 -B vision/tools/run_development_photos.py \
-     --record-human-for /mnt/adata/tmp/dev-photo-verification/result.json \
-     --human-verdict changed|unchanged|insufficient_evidence \
+     --record-human-for "${PRIVATE_DIR:?Set an approved private directory outside the checkout}/result.json" \
+     --human-verdict "${VERDICT:?Choose changed, unchanged or insufficient_evidence}" \
      --human-notes "<private human observation>"
    ```
 2. **Protected rehearsal (synthetic only).**

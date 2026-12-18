@@ -22,7 +22,7 @@ export const INSPECTION_PROVENANCE = Object.freeze({
   FIXTURE: "fixture",
 });
 
-export const OBSERVATION_MEDIA_TYPES = Object.freeze(["image/png", "image/jpeg", "image/webp"]);
+export const OBSERVATION_MEDIA_TYPES = Object.freeze(["image/png", "image/jpeg", "image/webp", "image/x-portable-pixmap"]);
 export const MAX_OBSERVATION_BYTES = 2 * 1024 * 1024;
 export const MAX_INSPECTION_IMPORT_BYTES = 8 * 1024 * 1024;
 const MAX_OBSERVATION_BASE64_CHARS = Math.ceil((MAX_OBSERVATION_BYTES * 4) / 3) + 8;
@@ -494,6 +494,15 @@ function validateObservationResource(resource, expectedSha256) {
         reason: "resource-hash-mismatch",
         message: "Observation resource SHA-256 does not match the observation SHA-256.",
       };
+    }
+  }
+  if (resource.mediaType === 'image/x-portable-pixmap') {
+    const { width, height } = resource;
+    const header = `P6\n${width} ${height}\n255\n`;
+    const raw = atob(resource.data);
+    if (!(width >= 2 && width <= 256 && height >= 2 && height <= 256) ||
+        !raw.startsWith(header) || raw.length !== header.length + width * height * 3) {
+      return { ok: false, reason: "invalid-ppm", message: "Invalid P6 observation." };
     }
   }
   return {
@@ -1789,33 +1798,33 @@ function summarizeSimulatedInspection(record, options, now, runId, unavailable) 
     "continuation",
     "observations",
   ];
-  const presentSections = sectionNames.filter((name) => isRecord(record[name]));
-  const full = presentSections.length === sectionNames.length;
+  const missingSections = sectionNames.filter((name) => !isRecord(record[name]));
+  if (missingSections.length) {
+    issues.push(`Simulated inspection is missing required sections: ${missingSections.join(", ")}.`);
+  }
 
   const shellView = parseSimulatedShell(record, issues);
-  const authorization = parseAuthorization(record, now, issues, full);
-  const route = parseRoute(record, issues, full);
-  const kitchenDetail = parseKitchen(record, issues, full);
+  const authorization = parseAuthorization(record, now, issues, true);
+  const route = parseRoute(record, issues, true);
+  const kitchenDetail = parseKitchen(record, issues, true);
   if (isRecord(record.kitchenDetour) && kitchenDetail.decision !== "rejected") {
     issues.push("Kitchen detour rejection is missing.");
   }
-  const integrityDetail = parseSimulatedIntegrity(record, shellView, issues, false);
+  const integrityDetail = parseSimulatedIntegrity(record, shellView, issues, true);
   const observations = parseObservations(record, false, issues, true, runId, {
     requireCapturedAt: false,
   });
   const findingDetail = parseFinding(record, false, issues, true);
-  const continuation = parseContinuation(record, shellView, issues, full);
+  const continuation = parseContinuation(record, shellView, issues, true);
 
-  if (full) {
-    if (!isIsoTimestamp(record.issuedAt)) {
-      issues.push("Inspection issued timestamp is missing.");
-    }
-    if (!isIsoTimestamp(record.expiresAt)) {
-      issues.push("Inspection expiry timestamp is missing.");
-    }
-    if (!isIsoTimestamp(record.completedAt)) {
-      issues.push("Inspection completion timestamp is missing.");
-    }
+  if (!isIsoTimestamp(record.issuedAt)) {
+    issues.push("Inspection issued timestamp is missing.");
+  }
+  if (!isIsoTimestamp(record.expiresAt)) {
+    issues.push("Inspection expiry timestamp is missing.");
+  }
+  if (!isIsoTimestamp(record.completedAt)) {
+    issues.push("Inspection completion timestamp is missing.");
   }
   if (isIsoTimestamp(record.expiresAt) && Number.isFinite(now) && now > timestampMs(record.expiresAt)) {
     issues.push("Inspection record expired.");
@@ -2172,7 +2181,7 @@ export function summarizeInspection(record, options = {}) {
     };
   }
   if (
-    record.observationClass !== (photo ? "recorded-photo" : "synthetic-fixture") ||
+    (photo ? record.observationClass !== "recorded-photo" : !["synthetic-fixture", "synthetic-development"].includes(record.observationClass)) ||
     record.photographicRecognition !== photo
   ) {
     return {
@@ -2263,6 +2272,17 @@ export function summarizeInspection(record, options = {}) {
 
   const hostVerification = parseHostVerification(record, options, issues, baseView);
   baseView.hostVerification = hostVerification;
+  if (
+    hostVerification.status !== "verified" &&
+    /^HOST VERIFIED/.test(integrityDetail.label)
+  ) {
+    integrityDetail.label =
+      integrityDetail.verdict === "unchanged"
+        ? "SHA-256 UNCHANGED · NOT INDEPENDENTLY VERIFIED"
+        : integrityDetail.verdict === "changed"
+          ? "SHA-256 CHANGED"
+          : "INTEGRITY NOT VERIFIED";
+  }
 
   if (baseView.expiresAt && Number.isFinite(now) && now > timestampMs(baseView.expiresAt)) {
     issues.push("Inspection record expired.");
