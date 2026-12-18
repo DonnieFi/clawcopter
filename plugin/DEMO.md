@@ -70,7 +70,7 @@ Generate clearly labelled synthetic records:
 
 ```bash
 node plugin/tests/generate-synthetic-record.mjs --all \
-  --out-dir /mnt/adata/tmp/clawcopter-rehearsal
+  --out-dir /tmp/clawcopter-rehearsal
 ```
 
 This writes JSON records for the presentation stages that have an inspection
@@ -160,7 +160,7 @@ Proposed activation, after explicit approval:
    the single generated `dist/control-ui/<hash>/index.js` and
    `dist/openclaw.plugin.json` must match `openclaw.plugin.json`.
 2. Back up the existing mounted extension directory to a private path under
-   `/mnt/adata/tmp/` (not committed).
+   `/tmp/` (not committed).
 3. Install/replace through the normal OpenClaw plugin lifecycle (or copy the
    verified package to the extension directory only under the approved
    procedure). Do not hand-edit Gateway configuration or permissions.

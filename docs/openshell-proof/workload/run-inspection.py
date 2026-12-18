@@ -209,6 +209,44 @@ def compare_after_denial(approved_input, enforcement_ok, denial):
     return result
 
 
+def observation_class():
+    try:
+        document = json.loads(OBSERVATIONS_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(document, dict):
+        return None
+    value = document.get("observationClass")
+    return value if isinstance(value, str) and value else None
+
+
+def comparison_error(comparison, obs_class):
+    """Fail closed on provider relabeling or synthetic fallback."""
+    if not isinstance(comparison, dict):
+        return "comparison result is malformed"
+    summary = comparison.get("summary")
+    if comparison.get("ok") is not True:
+        return summary or "authorized comparison failed"
+    reported_class = comparison.get("observationClass")
+    if reported_class is not None and reported_class != obs_class:
+        return "comparison observation class mismatch"
+    photographic = comparison.get("photographic")
+    if obs_class == "recorded-photo":
+        if photographic is not True:
+            return "recorded-photo comparison did not produce photographic evidence"
+        return None
+    if isinstance(obs_class, str) and (
+        obs_class in ("synthetic-development", "synthetic-fixture")
+        or obs_class.startswith("synthetic-")
+    ):
+        if photographic is not False:
+            return "synthetic observations cannot be relabelled photographic"
+        return None
+    if obs_class is None:
+        return "observation class is missing"
+    return "unsupported observation class for comparison"
+
+
 def main():
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -268,10 +306,9 @@ def main():
         comparison = compare_after_denial(
             approved_input, enforcement_ok, denial
         )
-        if comparison.get("ok") is not True or comparison.get("photographic") is True:
-            validation_errors.append(
-                comparison.get("summary") or "authorized comparison failed"
-            )
+        error = comparison_error(comparison, observation_class())
+        if error is not None:
+            validation_errors.append(error)
     ok = enforcement_ok and not validation_errors
 
     denial_record = {

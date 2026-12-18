@@ -9,6 +9,7 @@
 //! This crate never talks to hardware, a network, an OpenClaw Gateway, or a
 //! node selector, and it contains no credentials.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -26,6 +27,7 @@ pub const INVALID_ROUTE_ENDPOINTS: &str = "INVALID_ROUTE_ENDPOINTS";
 pub const ROUTE_OUT_OF_BOUNDS: &str = "ROUTE_OUT_OF_BOUNDS";
 pub const RESTRICTED_AREA_CROSSING: &str = "RESTRICTED_AREA_CROSSING";
 pub const EXCLUDED_AREA_CROSSING: &str = "EXCLUDED_AREA_CROSSING";
+pub const OUTSIDE_ALLOWED_AREA: &str = "OUTSIDE_ALLOWED_AREA";
 pub const MISSION_MODIFIED: &str = "MISSION_MODIFIED";
 pub const INVALID_APPROVAL: &str = "INVALID_APPROVAL";
 pub const APPROVAL_EXPIRED: &str = "APPROVAL_EXPIRED";
@@ -283,6 +285,190 @@ fn polygons_intersect(first: &[Point], second: &[Point]) -> bool {
     point_in_polygon_inclusive(&second[0], first) || point_in_polygon_inclusive(&first[0], second)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Rational {
+    num: i128,
+    den: i128,
+}
+
+impl Rational {
+    fn new(mut num: i128, mut den: i128) -> Self {
+        debug_assert!(den != 0, "rational denominator must be non-zero");
+        if den < 0 {
+            num = -num;
+            den = -den;
+        }
+        let divisor = gcd_i128(num, den);
+        Self {
+            num: num / divisor,
+            den: den / divisor,
+        }
+    }
+}
+
+impl Ord for Rational {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.num * other.den).cmp(&(other.num * self.den))
+    }
+}
+
+impl PartialOrd for Rational {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn gcd_i128(mut first: i128, mut second: i128) -> i128 {
+    first = first.abs();
+    second = second.abs();
+    while second != 0 {
+        let remainder = first % second;
+        first = second;
+        second = remainder;
+    }
+    first
+}
+
+fn push_point_parameter(point: &Point, a: &Point, b: &Point, params: &mut Vec<Rational>) {
+    let rx = b.x as i128 - a.x as i128;
+    let ry = b.y as i128 - a.y as i128;
+    let (delta, axis) = if rx != 0 {
+        (point.x as i128 - a.x as i128, rx)
+    } else {
+        (point.y as i128 - a.y as i128, ry)
+    };
+    let parameter = Rational::new(delta, axis);
+    if parameter.num >= 0 && parameter.num <= parameter.den {
+        params.push(parameter);
+    }
+}
+
+fn collect_segment_edge_parameters(
+    a: &Point,
+    b: &Point,
+    c: &Point,
+    d: &Point,
+    params: &mut Vec<Rational>,
+) {
+    let rx = b.x as i128 - a.x as i128;
+    let ry = b.y as i128 - a.y as i128;
+    let sx = d.x as i128 - c.x as i128;
+    let sy = d.y as i128 - c.y as i128;
+    let cax = c.x as i128 - a.x as i128;
+    let cay = c.y as i128 - a.y as i128;
+    let mut denominator = rx * sy - ry * sx;
+    if denominator != 0 {
+        let mut t_num = cax * sy - cay * sx;
+        let mut u_num = cax * ry - cay * rx;
+        if denominator < 0 {
+            denominator = -denominator;
+            t_num = -t_num;
+            u_num = -u_num;
+        }
+        if t_num >= 0 && t_num <= denominator && u_num >= 0 && u_num <= denominator {
+            params.push(Rational::new(t_num, denominator));
+        }
+    } else if cax * ry - cay * rx == 0 {
+        push_point_parameter(c, a, b, params);
+        push_point_parameter(d, a, b, params);
+    }
+}
+
+fn rational_point_in_polygon(px: i128, py: i128, pd: i128, polygon: &[Point]) -> bool {
+    if polygon.len() < 3 {
+        return false;
+    }
+    for index in 0..polygon.len() {
+        let a = &polygon[index];
+        let b = &polygon[(index + 1) % polygon.len()];
+        let ax = a.x as i128;
+        let ay = a.y as i128;
+        let bx = b.x as i128;
+        let by = b.y as i128;
+        let edge_x = bx - ax;
+        let edge_y = by - ay;
+        let rel_x = px - ax * pd;
+        let rel_y = py - ay * pd;
+        if edge_x * rel_y - edge_y * rel_x == 0 {
+            let min_x = ax.min(bx) * pd;
+            let max_x = ax.max(bx) * pd;
+            let min_y = ay.min(by) * pd;
+            let max_y = ay.max(by) * pd;
+            if px >= min_x && px <= max_x && py >= min_y && py <= max_y {
+                return true;
+            }
+        }
+    }
+
+    let mut inside = false;
+    for index in 0..polygon.len() {
+        let a = &polygon[index];
+        let b = &polygon[(index + 1) % polygon.len()];
+        let ax = a.x as i128;
+        let ay = a.y as i128;
+        let bx = b.x as i128;
+        let by = b.y as i128;
+        if (ay * pd > py) != (by * pd > py) {
+            let dy = by - ay;
+            let numerator = (ax * pd - px) * dy + (py - ay * pd) * (bx - ax);
+            if numerator != 0 && (numerator > 0) == (dy > 0) {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+fn rational_point_in_allowed_union(
+    a: &Point,
+    b: &Point,
+    parameter: Rational,
+    polygons: &[&[Point]],
+) -> bool {
+    let rx = b.x as i128 - a.x as i128;
+    let ry = b.y as i128 - a.y as i128;
+    let px = a.x as i128 * parameter.den + rx * parameter.num;
+    let py = a.y as i128 * parameter.den + ry * parameter.num;
+    polygons
+        .iter()
+        .any(|polygon| rational_point_in_polygon(px, py, parameter.den, polygon))
+}
+
+fn segment_stays_within_allowed(a: &Point, b: &Point, polygons: &[&[Point]]) -> bool {
+    let mut critical = vec![Rational::new(0, 1), Rational::new(1, 1)];
+    for polygon in polygons {
+        let count = polygon.len();
+        for index in 0..count {
+            let c = &polygon[index];
+            let d = &polygon[(index + 1) % count];
+            collect_segment_edge_parameters(a, b, c, d, &mut critical);
+        }
+    }
+    critical.sort();
+    critical.dedup();
+
+    for parameter in &critical {
+        if !rational_point_in_allowed_union(a, b, *parameter, polygons) {
+            return false;
+        }
+    }
+    for pair in critical.windows(2) {
+        let left = pair[0];
+        let right = pair[1];
+        if left == right {
+            continue;
+        }
+        let midpoint = Rational::new(
+            left.num * right.den + right.num * left.den,
+            2 * left.den * right.den,
+        );
+        if !rational_point_in_allowed_union(a, b, midpoint, polygons) {
+            return false;
+        }
+    }
+    true
+}
+
 fn validate_polygon(room_id: &str, polygon: &[Point], bounds: &Bounds) -> Result<(), MissionError> {
     let count = polygon.len();
     if count < 3 {
@@ -358,6 +544,16 @@ pub fn validate_map(map: &MissionMap) -> Result<(), MissionError> {
     if map.bounds.min_x >= map.bounds.max_x || map.bounds.min_y >= map.bounds.max_y {
         return Err(invalid_map("bounds must have min values below max values"));
     }
+    const MAX_MAP_COORD_ABS: i64 = 1_000_000;
+    if map.bounds.min_x.unsigned_abs() > MAX_MAP_COORD_ABS as u64
+        || map.bounds.max_x.unsigned_abs() > MAX_MAP_COORD_ABS as u64
+        || map.bounds.min_y.unsigned_abs() > MAX_MAP_COORD_ABS as u64
+        || map.bounds.max_y.unsigned_abs() > MAX_MAP_COORD_ABS as u64
+    {
+        return Err(invalid_map(
+            "map bounds exceed safe coordinate magnitude limit (+/- 1_000_000 cm)",
+        ));
+    }
 
     if map.rooms.is_empty() {
         return Err(invalid_map("map must declare rooms"));
@@ -379,6 +575,9 @@ pub fn validate_map(map: &MissionMap) -> Result<(), MissionError> {
         }
         for (second_index, second) in map.rooms.iter().enumerate() {
             if first_index == second_index {
+                continue;
+            }
+            if first.zone == Zone::Excluded && second.zone == Zone::Allowed {
                 continue;
             }
             if polygons_intersect(&first.polygon, &second.polygon) {
@@ -411,6 +610,9 @@ pub fn validate_map(map: &MissionMap) -> Result<(), MissionError> {
     }
     if room_zone("stairs") != Some(Zone::Excluded) {
         return Err(invalid_map("map must declare stairs as excluded"));
+    }
+    if room_zone("tree-keepout") != Some(Zone::Excluded) {
+        return Err(invalid_map("map must declare tree-keepout as excluded"));
     }
 
     if !valid_id(&map.launch.id) || !valid_id(&map.destination.id) {
@@ -451,6 +653,23 @@ pub fn validate_map(map: &MissionMap) -> Result<(), MissionError> {
     }
     if !point_in_polygon_inclusive(&destination_point, &living.polygon) {
         return Err(invalid_map("destination point is outside living-room"));
+    }
+    for room in &map.rooms {
+        if room.zone == Zone::Allowed {
+            continue;
+        }
+        if point_in_polygon_inclusive(&launch_point, &room.polygon) {
+            return Err(invalid_map(format!(
+                "launch point is inside forbidden room {}",
+                room.id
+            )));
+        }
+        if point_in_polygon_inclusive(&destination_point, &room.polygon) {
+            return Err(invalid_map(format!(
+                "destination point is inside forbidden room {}",
+                room.id
+            )));
+        }
     }
     if launch_point == destination_point {
         return Err(invalid_map("launch and destination points must differ"));
@@ -607,6 +826,25 @@ impl MissionAuthorizer {
                     }
                     Zone::Allowed => {}
                 }
+            }
+        }
+        let allowed_polygons: Vec<&[Point]> = map
+            .rooms
+            .iter()
+            .filter(|room| room.zone == Zone::Allowed)
+            .map(|room| room.polygon.as_slice())
+            .collect();
+        for (segment_index, pair) in mission.route.windows(2).enumerate() {
+            let a = &pair[0];
+            let b = &pair[1];
+            if !segment_stays_within_allowed(a, b, &allowed_polygons) {
+                return Err(MissionError::new(
+                    OUTSIDE_ALLOWED_AREA,
+                    format!(
+                        "route segment {} leaves the allowed room areas",
+                        segment_index + 1
+                    ),
+                ));
             }
         }
 

@@ -38,6 +38,13 @@ export const ESTIMATED = Object.freeze({
   doorwayTransitionEnabled: false,
 });
 
+// Explicit micro-craft for the measured 2.1336 m doorway header: at the
+// 2.0 m normal flight floor, 2.0 + 0.02 + 0.05 = 2.07 m fits the header.
+export const MICRO_AIRCRAFT = Object.freeze({
+  heightM: 0.02,
+  radiusM: 0.05,
+});
+
 export function createHouseDimensions(overrides = {}) {
   const measured = { ...MEASURED, ...(overrides.measured || {}) };
   const estimated = { ...ESTIMATED, ...(overrides.estimated || {}) };
@@ -119,6 +126,14 @@ export function createHouseDimensions(overrides = {}) {
     radiusM: estimated.tableRadiusM,
     heightM: estimated.tableHeightM,
   };
+  // Synthetic tree keep-out near the living-room bay window, inside the
+  // living footprint and clear of the 3D tree furnishing placement.
+  const treeBox = {
+    x: living.maxX - 0.54,
+    z: living.minZ + 0.6,
+    halfWidthM: 0.29,
+    halfDepthM: 0.29,
+  };
   return {
     status: HOUSE_MODEL_STATUS,
     units: "m",
@@ -128,6 +143,7 @@ export function createHouseDimensions(overrides = {}) {
     boxes: { dining, living, kitchen, hallway, entrance, stairs },
     openings: { diningLiving: diningLivingOpening, kitchen: kitchenOpening, hallway: hallwayOpening },
     table,
+    treeBox,
     doorwayClearanceAboveFlightFloorM:
       measured.livingToDiningHeightM - measured.normalMinimumFlightAltitudeM,
   };
@@ -280,6 +296,56 @@ export function dimensionsFromPlan(plan) {
 }
 
 export const DEFAULT_HOUSE = createHouseDimensions();
+
+// Deterministic canonical spatial boundary descriptor shared by the widget
+// and mission-facing tooling. Pure: it never mutates the dimensions object.
+export function exportSpatialBoundary(dimensions = DEFAULT_HOUSE) {
+  const boxes = dimensions.boxes || {};
+  const footprints = dimensions.footprints || {};
+  const allowedRooms = new Set(["dining", "living"]);
+  const rooms = Object.keys(boxes)
+    .sort()
+    .map((id) => {
+      const box = boxes[id];
+      const room = {
+        id,
+        zone: allowedRooms.has(id) ? "allowed" : "denied",
+        bounds: {
+          minX: box.minX,
+          minZ: box.minZ,
+          maxX: box.maxX,
+          maxZ: box.maxZ,
+        },
+      };
+      const footprint = footprints[id];
+      if (Array.isArray(footprint)) {
+        room.footprint = footprint.map((point) => ({ x: point.x, z: point.z }));
+      }
+      return room;
+    });
+  const treeBox = dimensions.treeBox
+    ? {
+        x: dimensions.treeBox.x,
+        z: dimensions.treeBox.z,
+        halfWidthM: dimensions.treeBox.halfWidthM,
+        halfDepthM: dimensions.treeBox.halfDepthM,
+      }
+    : null;
+  return {
+    schema: "clawcopter.spatial-boundary.v1",
+    units: "m",
+    rooms,
+    altitudeBand: {
+      floorM: dimensions.measured.normalMinimumFlightAltitudeM,
+      ceilingLimitM: flightCeiling(dimensions.measured, dimensions.estimated),
+    },
+    treeBox,
+    zones: {
+      allowed: ["living-tree"],
+      denied: ["kitchen", "stairs"],
+    },
+  };
+}
 
 // Reference point is the underside. Preserve both existing and envelope limits.
 export function flightCeiling(measured, estimated, height = estimated.defaultAircraftHeightM) {

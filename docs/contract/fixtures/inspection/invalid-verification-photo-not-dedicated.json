@@ -1,0 +1,26 @@
+{
+  "schema": "clawcopter.inspection-verification.v1",
+  "ok": true,
+  "runId": "insp-photo-not-dedicated",
+  "evidenceKind": "captured",
+  "executionMode": "recorded-photograph",
+  "simulated": false,
+  "inspector": "standalone-openshell-workload",
+  "dedicatedOpenClaw": false,
+  "photographicRecognition": true,
+  "evidenceScope": "recorded-photo",
+  "hostVerified": true,
+  "trustedExecution": true,
+  "manifestSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "routeDigest": "2222222222222222222222222222222222222222222222222222222222222222",
+  "observationsSha256": "5555555555555555555555555555555555555555555555555555555555555555",
+  "finding": {
+    "status": "finding",
+    "summary": "Dedicated OpenClaw evidence fixture only; not a live run.",
+    "inferenceProvider": "photographic",
+    "observationClass": "recorded-photo"
+  },
+  "denialErrno": 13,
+  "verifier": "docs/openshell-proof/flyby_verify.py",
+  "verifiedAt": "2026-12-17T00:00:21Z"
+}

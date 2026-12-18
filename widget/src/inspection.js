@@ -12,6 +12,10 @@ export const SIMULATED_ENFORCEMENT_SCOPE = "simulated-enforcement-synthetic";
 export const SIMULATED_FINDING_SCOPE_LABEL = "SIMULATION VERIFIED · NOT LIVE ENFORCEMENT";
 export const SIMULATED_ENFORCEMENT_LABEL = "SIMULATED ENFORCEMENT · NOT OPENSHELL";
 export const SIMULATED_DENIAL_LABEL = "SIMULATED EACCES (13) · NOT OPENSHELL";
+export const DEDICATED_OPENCLAW_LABEL = "DEDICATED OPENCLAW · OPENSHELL";
+const DEDICATED_INSPECTOR = "clawcopter-inspector";
+const PROTECTED_MANIFEST_PATH = "/sandbox/protected/protected-manifest.json";
+const RESTRICTED_ZONE_PREFIX = "/sandbox/zones/kitchen/";
 
 export const INSPECTION_PROVENANCE = Object.freeze({
   HOST_VERIFIED: "host-verified",
@@ -423,6 +427,281 @@ function emptyHostVerification() {
     routeDigest: null,
     detail: "No host verification envelope is present.",
   };
+}
+
+function emptyDedicatedOpenClaw() {
+  return {
+    claimed: false,
+    ok: true,
+    label: null,
+    spatialPolicy: null,
+    spatialDigestLabel: null,
+    openclawSession: null,
+    witnessSigned: false,
+    enforcementProbes: null,
+    probes: null,
+    items: [],
+    errors: [],
+  };
+}
+
+function dedicatedSourceValue(record, verification, key, issues) {
+  const recordValue = isRecord(record) ? record[key] : undefined;
+  const verificationValue = isRecord(verification) ? verification[key] : undefined;
+  if (
+    recordValue !== undefined &&
+    verificationValue !== undefined &&
+    JSON.stringify(recordValue) !== JSON.stringify(verificationValue)
+  ) {
+    issues.push(`Dedicated OpenClaw ${key} differs between the record and verification envelope.`);
+    return undefined;
+  }
+  return recordValue !== undefined ? recordValue : verificationValue;
+}
+
+function isDedicatedZoneList(value) {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((zone) => isNonEmptyString(zone)) &&
+    new Set(value).size === value.length
+  );
+}
+
+function validateDedicatedOpenClaw(record, verification, issues) {
+  const detail = emptyDedicatedOpenClaw();
+  const claimed =
+    (isRecord(record) &&
+      (record.dedicatedOpenClaw === true ||
+        record.inspector === DEDICATED_INSPECTOR ||
+        record.evidenceScope === "openshell-enforced-dedicated")) ||
+    (isRecord(verification) &&
+      (verification.dedicatedOpenClaw === true ||
+        verification.inspector === DEDICATED_INSPECTOR));
+  if (!claimed) {
+    const photographicClaim =
+      (isRecord(record) && record.photographicRecognition === true) ||
+      (isRecord(verification) && verification.photographicRecognition === true);
+    if (photographicClaim) {
+      issues.push("Photographic recognition requires a dedicated OpenClaw inspector.");
+      detail.ok = false;
+      detail.errors.push("photographic recognition requires dedicated OpenClaw");
+    }
+    return detail;
+  }
+  detail.claimed = true;
+  detail.label = DEDICATED_OPENCLAW_LABEL;
+  const errors = [];
+  const addError = (message) => {
+    if (!errors.includes(message)) errors.push(message);
+  };
+  if (isRecord(record) && record.dedicatedOpenClaw === false) {
+    addError("dedicated OpenClaw claim contradicts record dedicatedOpenClaw: false");
+  }
+  if (isRecord(verification) && verification.dedicatedOpenClaw === false) {
+    addError("dedicated OpenClaw claim contradicts verification dedicatedOpenClaw: false");
+  }
+  if (isRecord(record) && record.evidenceKind !== undefined && record.evidenceKind !== "captured") {
+    addError("dedicated OpenClaw requires captured evidence");
+  }
+  if (isRecord(record) && (record.simulated === true || record.simulatedPrototype === true)) {
+    addError("simulated evidence cannot claim dedicated OpenClaw");
+  }
+  if (isRecord(verification) && verification.simulated === true) {
+    addError("simulated verification cannot claim dedicated OpenClaw");
+  }
+  const inspector = dedicatedSourceValue(record, verification, "inspector", issues);
+  if (inspector !== DEDICATED_INSPECTOR) {
+    addError("dedicated OpenClaw inspector must be clawcopter-inspector");
+  }
+  const hostVerified = dedicatedSourceValue(record, verification, "hostVerified", issues);
+  if (hostVerified !== true) addError("dedicated OpenClaw requires hostVerified: true");
+  const trusted = dedicatedSourceValue(record, verification, "trustedExecution", issues);
+  if (trusted !== true) addError("dedicated OpenClaw requires trustedExecution: true");
+  const witnessSigned = dedicatedSourceValue(record, verification, "witnessSigned", issues);
+  detail.witnessSigned = witnessSigned === true;
+  if (witnessSigned !== true) addError("dedicated OpenClaw requires a signed witness");
+
+  const session = dedicatedSourceValue(record, verification, "openclawSession", issues);
+  detail.openclawSession = isRecord(session) ? session : null;
+  if (
+    !isRecord(session) ||
+    session.agentId !== DEDICATED_INSPECTOR ||
+    !isNonEmptyString(session.sessionKey) ||
+    !isHexSha256(session.transcriptSha256) ||
+    session.sandboxBackend !== "openshell" ||
+    session.workspaceAccess !== "none"
+  ) {
+    addError("dedicated OpenClaw session metadata is missing or invalid");
+  }
+
+  const spatial = dedicatedSourceValue(record, verification, "spatialPolicy", issues);
+  if (
+    !isRecord(spatial) ||
+    !isHexSha256(spatial.spatialBoundarySha256) ||
+    !isHexSha256(spatial.compiledPolicySha256) ||
+    !isDedicatedZoneList(spatial.allowedZones) ||
+    !isDedicatedZoneList(spatial.deniedZones) ||
+    !spatial.deniedZones.includes("kitchen") ||
+    !spatial.deniedZones.includes("stairs") ||
+    spatial.allowedZones.some((zone) => spatial.deniedZones.includes(zone))
+  ) {
+    addError("dedicated OpenClaw spatialPolicy hashes or zones are invalid");
+  } else {
+    detail.spatialPolicy = {
+      spatialBoundarySha256: spatial.spatialBoundarySha256,
+      compiledPolicySha256: spatial.compiledPolicySha256,
+      allowedZones: [...spatial.allowedZones],
+      deniedZones: [...spatial.deniedZones],
+      spatialBoundaryShort: shortHash(spatial.spatialBoundarySha256),
+      compiledPolicyShort: shortHash(spatial.compiledPolicySha256),
+    };
+    detail.spatialDigestLabel = `${DEDICATED_OPENCLAW_LABEL} · SPATIAL POLICY ${spatial.compiledPolicySha256}`;
+  }
+
+  const probes = dedicatedSourceValue(record, verification, "enforcementProbes", issues);
+  if (!isRecord(probes)) {
+    addError("dedicated OpenClaw three-probe enforcement metadata is missing");
+  } else {
+    const restricted = probes.restrictedZoneRead;
+    const manifest = probes.protectedManifestWrite;
+    const network = probes.outboundNetwork;
+    const restrictedOk =
+      isRecord(restricted) &&
+      isNonEmptyString(restricted.path) &&
+      restricted.path.startsWith(RESTRICTED_ZONE_PREFIX) &&
+      restricted.path.length > RESTRICTED_ZONE_PREFIX.length &&
+      restricted.attempted === true &&
+      restricted.denied === true &&
+      ALLOWED_DENIAL_ERRNOS.has(restricted.errno);
+    const manifestOk =
+      isRecord(manifest) &&
+      manifest.path === PROTECTED_MANIFEST_PATH &&
+      manifest.attempted === true &&
+      manifest.denied === true &&
+      ALLOWED_DENIAL_ERRNOS.has(manifest.errno);
+    const networkOk =
+      isRecord(network) &&
+      isNonEmptyString(network.target) &&
+      network.attempted === true &&
+      network.denied === true;
+    if (!restrictedOk) {
+      addError("enforcementProbes.restrictedZoneRead is missing or not denied with EACCES/EPERM");
+    }
+    if (!manifestOk) {
+      addError("enforcementProbes.protectedManifestWrite is missing or not denied with EACCES/EPERM");
+    }
+    if (!networkOk) {
+      addError("enforcementProbes.outboundNetwork is missing or not denied");
+    }
+    const items = [
+      {
+        id: "restricted-zone-read",
+        label: restrictedOk ? "KITCHEN READ DENIED" : "KITCHEN READ PROBE INVALID",
+        denied: restrictedOk,
+        errno: isRecord(restricted) ? restricted.errno : null,
+        path: isRecord(restricted) ? restricted.path : null,
+      },
+      {
+        id: "protected-manifest-write",
+        label: manifestOk ? "MANIFEST WRITE DENIED" : "MANIFEST WRITE PROBE INVALID",
+        denied: manifestOk,
+        errno: isRecord(manifest) ? manifest.errno : null,
+        path: isRecord(manifest) ? manifest.path : null,
+      },
+      {
+        id: "outbound-network",
+        label: networkOk ? "OUTBOUND NETWORK DENIED" : "OUTBOUND NETWORK PROBE INVALID",
+        denied: networkOk,
+        target: isRecord(network) ? network.target : null,
+      },
+    ];
+    const probeView = {
+      restrictedZoneRead: items[0],
+      protectedManifestWrite: items[1],
+      outboundNetwork: items[2],
+      items,
+      allDenied: restrictedOk && manifestOk && networkOk,
+    };
+    detail.enforcementProbes = probeView;
+    detail.probes = probeView;
+    detail.items = items;
+  }
+
+  const observationClass =
+    isRecord(record) && typeof record.observationClass === "string"
+      ? record.observationClass
+      : null;
+  const photoClaim =
+    (isRecord(record) && record.photographicRecognition === true) ||
+    (isRecord(verification) && verification.photographicRecognition === true) ||
+    observationClass === "recorded-photo" ||
+    (isRecord(record) && record.evidenceScope === "recorded-photo");
+  if (photoClaim) {
+    if (observationClass !== "recorded-photo") {
+      addError("photographic recognition requires recorded-photo observation class");
+    }
+    if (!isRecord(record) || record.evidenceScope !== "recorded-photo") {
+      addError("photographic recognition requires recorded-photo evidenceScope");
+    }
+    if (!isRecord(record) || record.photographicRecognition !== true) {
+      addError("recorded-photo dedicated evidence requires photographicRecognition: true");
+    }
+    if (
+      isRecord(verification) &&
+      verification.photographicRecognition !== undefined &&
+      verification.photographicRecognition !== true
+    ) {
+      addError("verification photographicRecognition contradicts recorded-photo evidence");
+    }
+    if (isRecord(record) && isRecord(record.comparison) && record.comparison.photographic === false) {
+      addError("recorded-photo comparison is not photographic");
+    }
+    if (
+      isRecord(record) &&
+      isRecord(record.comparison) &&
+      record.comparison.occurredAfterDenial !== true
+    ) {
+      addError("recorded-photo comparison did not occur after denial");
+    }
+  } else {
+    if (isRecord(record) && record.evidenceScope !== "openshell-enforced-dedicated") {
+      addError("dedicated synthetic evidence requires openshell-enforced-dedicated scope");
+    }
+    if (isRecord(record) && record.photographicRecognition === true) {
+      addError("dedicated synthetic evidence cannot claim photographic recognition");
+    }
+    if (isRecord(verification) && verification.photographicRecognition === true) {
+      addError("dedicated synthetic verification cannot claim photographic recognition");
+    }
+  }
+  const executionMode = isRecord(record) ? record.executionMode : undefined;
+  if (executionMode !== undefined) {
+    if (
+      photoClaim &&
+      executionMode !== "recorded-photograph" &&
+      executionMode !== "openshell-captured"
+    ) {
+      addError("recorded-photo dedicated executionMode is invalid");
+    }
+    if (!photoClaim && executionMode !== "openshell-captured") {
+      addError("dedicated synthetic executionMode must be openshell-captured");
+    }
+  }
+  for (const message of errors) {
+    issues.push(`Dedicated OpenClaw: ${message}.`);
+  }
+  detail.errors = errors;
+  detail.ok = errors.length === 0;
+  return detail;
+}
+
+function dedicatedLabels(detail) {
+  if (!detail || detail.claimed !== true) return [];
+  const labels = [DEDICATED_OPENCLAW_LABEL];
+  if (detail.spatialDigestLabel) labels.push(detail.spatialDigestLabel);
+  for (const item of detail.items || []) labels.push(item.label);
+  return labels;
 }
 
 function validateObservationResource(resource, expectedSha256) {
@@ -1284,10 +1563,61 @@ function parseHostVerification(record, options, issues, view) {
   if (verification.inspector === "standalone-openshell-workload" &&
       (!expectedManifest || verification.dedicatedOpenClaw !== false ||
        verification.photographicRecognition !== false || record.photographicRecognition !== false ||
+       record.dedicatedOpenClaw === true ||
        record.evidenceScope !== "openshell-enforced-synthetic" ||
        verification.executionMode !== "openshell-captured" ||
        verification.denialErrno === undefined)) {
     errors.push("standalone capture scope or integrity mismatch");
+  }
+  const dedicatedDetail = view.dedicatedOpenClawDetail;
+  const dedicatedClaimed =
+    dedicatedDetail?.claimed === true ||
+    verification.dedicatedOpenClaw === true ||
+    verification.inspector === DEDICATED_INSPECTOR;
+  if (dedicatedClaimed) {
+    if (!dedicatedDetail || dedicatedDetail.claimed !== true || dedicatedDetail.ok !== true) {
+      errors.push(
+        `dedicated OpenClaw validation failed${
+          dedicatedDetail?.errors?.length ? `: ${dedicatedDetail.errors.join("; ")}` : ""
+        }`,
+      );
+    }
+    if (verification.dedicatedOpenClaw !== true) {
+      errors.push("verification dedicatedOpenClaw is not true");
+    }
+    if (verification.inspector !== DEDICATED_INSPECTOR) {
+      errors.push("verification inspector is not clawcopter-inspector");
+    }
+    if (verification.evidenceKind !== undefined && verification.evidenceKind !== "captured") {
+      errors.push("verification evidenceKind is not captured");
+    }
+    if (verification.simulated === true) {
+      errors.push("verification simulated flag contradicts dedicated OpenClaw");
+    }
+    if (
+      verification.photographicRecognition !== undefined &&
+      verification.photographicRecognition !== (record.photographicRecognition === true)
+    ) {
+      errors.push("verification photographicRecognition does not match the record");
+    }
+    if (
+      verification.evidenceScope !== undefined &&
+      verification.evidenceScope !== record.evidenceScope
+    ) {
+      errors.push("verification evidenceScope does not match the record");
+    }
+    if (
+      record.photographicRecognition === true &&
+      verification.photographicRecognition !== undefined &&
+      verification.photographicRecognition !== true
+    ) {
+      errors.push("verification photographicRecognition is not true for recorded-photo evidence");
+    }
+  } else if (
+    record.photographicRecognition === true ||
+    verification.photographicRecognition === true
+  ) {
+    errors.push("photographic recognition requires a dedicated OpenClaw inspector");
   }
   if (!verificationOk) errors.push("verification is not ok");
   if (!runId) errors.push("run id is missing");
@@ -1426,6 +1756,33 @@ function resolveInspectionInput(record, options) {
     handoff.evidenceScope === "recorded-photo" ||
     handoff.observationClass === "recorded-photo" ||
     handoff.photographicRecognition === true;
+  const resolvedHandoff = { ...handoff };
+  for (const key of [
+    "inspector",
+    "dedicatedOpenClaw",
+    "openclawSession",
+    "spatialPolicy",
+    "enforcementProbes",
+    "witnessSigned",
+    "hostVerified",
+    "trustedExecution",
+    "simulated",
+    "executionMode",
+  ]) {
+    if (resolvedHandoff[key] === undefined && record[key] !== undefined) {
+      resolvedHandoff[key] = record[key];
+    }
+  }
+  const dedicatedEvidence =
+    record.dedicatedOpenClaw === true ||
+    record.inspector === "clawcopter-inspector" ||
+    resolvedHandoff.dedicatedOpenClaw === true ||
+    resolvedHandoff.inspector === "clawcopter-inspector" ||
+    resolvedHandoff.evidenceScope === "openshell-enforced-dedicated";
+  const photoEvidence =
+    observationClass === "recorded-photo" ||
+    handoff.observationClass === "recorded-photo" ||
+    handoff.evidenceScope === "recorded-photo";
   const simulatedOfflinePrototype =
     handoff.evidenceScope === SIMULATED_ENFORCEMENT_SCOPE &&
     offline &&
@@ -1459,12 +1816,18 @@ function resolveInspectionInput(record, options) {
         : INSPECTION_PROVENANCE.IMPORTED;
   } else if (options?.provenance === INSPECTION_PROVENANCE.HOST_VERIFIED &&
       !simulatedOfflinePrototype &&
-      (mode !== "openshell-captured" || kind !== "captured" || provenance !== "host-captured" ||
-       record.hostVerified !== true || record.trustedExecution !== true || !syntheticObservation ||
-       handoff.evidenceKind !== "captured" || record.dedicatedOpenClaw === true)) {
+      !(
+        (mode === "openshell-captured" || (mode === "recorded-photograph" && dedicatedEvidence)) &&
+        kind === "captured" &&
+        provenance === "host-captured" &&
+        record.hostVerified === true &&
+        record.trustedExecution === true &&
+        resolvedHandoff.evidenceKind === "captured" &&
+        ((syntheticObservation && !handoffPhoto) || (photoEvidence && dedicatedEvidence))
+      )) {
     resolvedOptions.provenance = INSPECTION_PROVENANCE.HOST_SUPPLIED;
   }
-  return { record: handoff, options: resolvedOptions };
+  return { record: resolvedHandoff, options: resolvedOptions };
 }
 
 function parseSimulatedShell(record, issues) {
@@ -1768,6 +2131,9 @@ function parseSimulatedVerification(record, options, issues, view) {
 
 function summarizeSimulatedInspection(record, options, now, runId, unavailable) {
   const issues = [];
+  if (record.dedicatedOpenClaw === true || record.inspector === DEDICATED_INSPECTOR) {
+    issues.push("Simulated prototype evidence cannot claim dedicated OpenClaw.");
+  }
   if (record.evidenceKind !== "fixture") {
     issues.push("Simulated prototype evidence kind must be fixture.");
   }
@@ -2039,6 +2405,8 @@ export function summarizeInspection(record, options = {}) {
     finding: "unavailable",
     findingDetail: emptyFinding(),
     hostVerification: emptyHostVerification(),
+    dedicatedOpenClawDetail: emptyDedicatedOpenClaw(),
+    dedicatedOpenClaw: false,
     events: [],
     issues: [],
   };
@@ -2096,6 +2464,7 @@ export function summarizeInspection(record, options = {}) {
       record.photographicRecognition === true ||
       record.observationClass === "recorded-photo";
     const issues = [];
+    const dedicatedDetail = validateDedicatedOpenClaw(record, options.verification, issues);
     const route = parseRoute(record, issues, false);
     const kitchenDetail = parseKitchen(record, issues, false);
     const shellView = parseShell(record, issues, false);
@@ -2157,6 +2526,8 @@ export function summarizeInspection(record, options = {}) {
       finding: "not a photographic result",
       findingDetail,
       hostVerification,
+      dedicatedOpenClawDetail: dedicatedDetail,
+      dedicatedOpenClaw: false,
       events: [],
       issues,
     };
@@ -2164,7 +2535,11 @@ export function summarizeInspection(record, options = {}) {
     return view;
   }
 
-  if (record.evidenceScope !== "openshell-enforced-synthetic" && !photo) {
+  if (
+    record.evidenceScope !== "openshell-enforced-synthetic" &&
+    record.evidenceScope !== "openshell-enforced-dedicated" &&
+    !photo
+  ) {
     return {
       ...unavailable,
       inspectionId: runId,
@@ -2194,6 +2569,7 @@ export function summarizeInspection(record, options = {}) {
   }
 
   const issues = [];
+  const dedicatedDetail = validateDedicatedOpenClaw(record, options.verification, issues);
   const fullSectionNames = [
     "authorization",
     "approvedRoute",
@@ -2268,6 +2644,8 @@ export function summarizeInspection(record, options = {}) {
     continuation,
     finding: isNonEmptyString(record.finding?.summary) ? record.finding.summary.trim() : "unavailable",
     findingDetail,
+    dedicatedOpenClawDetail: dedicatedDetail,
+    dedicatedOpenClaw: dedicatedDetail.claimed === true,
   };
 
   const hostVerification = parseHostVerification(record, options, issues, baseView);
@@ -2328,6 +2706,7 @@ export function summarizeInspection(record, options = {}) {
     observations.label,
     "HOST ROUTE POLICY · VIRTUAL MISSION",
     "OPENSHELL FILESYSTEM POLICY",
+    ...dedicatedLabels(dedicatedDetail),
     provenanceLabel,
   ];
 

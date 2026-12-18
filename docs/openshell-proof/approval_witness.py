@@ -10,6 +10,7 @@ it is never accepted for offline operator grants or live OpenShell captures.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import re
 from datetime import datetime, timezone
@@ -31,12 +32,84 @@ RUNNER_WITNESS_LABEL = (
     "and not OpenShell evidence."
 )
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+SIGNATURE_FIELD = "signature"
+SIGNATURE_ALGORITHM_FIELD = "signatureAlgorithm"
+SIGNATURE_ALGORITHM = "HMAC-SHA256"
+SIGNATURE_DOMAIN_PREFIX = b"clawcopter.approval-witness.v1\n"
+MIN_OPERATOR_KEY_BYTES = 16
 ALLOWED_SIMULATED_ORIGINS = ("simulated-prototype",)
 ALLOWED_NON_SIMULATED_ORIGINS = ("operator", "runner-offline")
 
 
 class WitnessError(Exception):
     """The approval witness or one-use grant consumption evidence is invalid."""
+
+
+def _require_key(key_bytes: object) -> bytes:
+    if not isinstance(key_bytes, (bytes, bytearray, memoryview)):
+        raise WitnessError("operator witness key must be bytes")
+    key = bytes(key_bytes)
+    if len(key) < MIN_OPERATOR_KEY_BYTES:
+        raise WitnessError(f"operator witness key must be at least {MIN_OPERATOR_KEY_BYTES} bytes")
+    return key
+
+
+def canonical_witness_bytes(witness: dict) -> bytes:
+    """Canonical UTF-8 JSON payload signed by an operator witness key."""
+    if not isinstance(witness, dict):
+        raise WitnessError("approval witness is not an object")
+    payload = {
+        key: value
+        for key, value in witness.items()
+        if key not in (SIGNATURE_FIELD, SIGNATURE_ALGORITHM_FIELD)
+    }
+    try:
+        text = json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        )
+    except (TypeError, ValueError) as exc:
+        raise WitnessError(f"approval witness is not canonical JSON: {exc}") from exc
+    return text.encode("utf-8")
+
+
+def sign_witness(witness: object, key_bytes: object) -> dict:
+    """Return a copy of the witness with an HMAC-SHA256 operator signature."""
+    if not isinstance(witness, dict):
+        raise WitnessError("approval witness is not an object")
+    key = _require_key(key_bytes)
+    signature = hmac.new(
+        key, SIGNATURE_DOMAIN_PREFIX + canonical_witness_bytes(witness), hashlib.sha256
+    ).hexdigest()
+    signed = dict(witness)
+    signed[SIGNATURE_ALGORITHM_FIELD] = SIGNATURE_ALGORITHM
+    signed[SIGNATURE_FIELD] = signature
+    return signed
+
+
+def verify_witness_signature(witness: object, key_bytes: object) -> bool:
+    """Verify an operator HMAC-SHA256 signature over canonical witness bytes."""
+    if not isinstance(witness, dict):
+        raise WitnessError("approval witness is not an object")
+    key = _require_key(key_bytes)
+    alg = witness.get(SIGNATURE_ALGORITHM_FIELD)
+    if alg is not None and alg != SIGNATURE_ALGORITHM:
+        raise WitnessError(f"unsupported approval witness signature algorithm: {alg!r}")
+    signature = witness.get(SIGNATURE_FIELD)
+    if not isinstance(signature, str) or not signature.strip():
+        raise WitnessError("approval witness signature is missing")
+    signature = signature.strip()
+    if re.fullmatch(r"[0-9a-fA-F]{64}", signature) is None:
+        raise WitnessError("approval witness signature is malformed")
+    expected = hmac.new(
+        key, SIGNATURE_DOMAIN_PREFIX + canonical_witness_bytes(witness), hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(expected, signature.lower()):
+        raise WitnessError("approval witness signature is invalid")
+    return True
 
 
 def utc_iso(ms: int | None = None) -> str:
@@ -134,7 +207,15 @@ def build_witness(
     ordered: list[dict] | None = None,
     witnessed_at_ms: int | None = None,
     label: str | None = None,
+    operator_key: bytes | None = None,
+    require_signature: bool = False,
 ) -> dict:
+    if not isinstance(require_signature, bool):
+        raise WitnessError("require_signature flag must be a boolean")
+    if require_signature and operator_key is None:
+        raise WitnessError("signed witness requires an operator key")
+    if operator_key is not None:
+        _require_key(operator_key)
     if not isinstance(simulated, bool):
         raise WitnessError("simulated flag must be a boolean")
     if simulated:
@@ -175,6 +256,10 @@ def build_witness(
                 inspection_id, observation_class, normalized
             ),
         }
+    if operator_key is not None:
+        document = sign_witness(document, operator_key)
+    elif require_signature:
+        raise WitnessError("signed witness requires an operator key")
     return document
 
 
@@ -196,9 +281,19 @@ def verify_witness(
     observation_class: str,
     ordered: list[dict],
     host_consumed_at_ms: int | None = None,
+    operator_key: bytes | None = None,
+    require_signature: bool = False,
 ) -> dict:
     if not isinstance(witness, dict):
         raise WitnessError("approval witness is not an object")
+    if not isinstance(require_signature, bool):
+        raise WitnessError("require_signature flag must be a boolean")
+    if require_signature:
+        if operator_key is None:
+            raise WitnessError("signed witness verification requires an operator key")
+        verify_witness_signature(witness, operator_key)
+    elif operator_key is not None:
+        verify_witness_signature(witness, operator_key)
     if witness.get("schema") != WITNESS_SCHEMA:
         raise WitnessError("approval witness schema mismatch")
     simulated = witness.get("simulated")

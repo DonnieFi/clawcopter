@@ -26,6 +26,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+import compile_spatial_policy as spatial_policy_compiler
 from approval_witness import (
     CONSUMPTION_SCHEMA,
     ordered_observations_digest,
@@ -58,6 +59,11 @@ ROOT = Path(__file__).resolve().parents[2]
 PROOF = Path(__file__).resolve().parent
 WINDOW_MS = 15 * 60 * 1000
 MAX_OBSERVATION_BYTES = 2 * 1024 * 1024
+OPERATOR_KEY_ENV_VARS = (
+    "CLAWCOPTER_OPERATOR_KEY_FILE",
+    "CLAWCOPTER_OPERATOR_WITNESS_KEY_FILE",
+    "OPENSHELL_OPERATOR_KEY_FILE",
+)
 
 
 class FlybyError(Exception):
@@ -99,6 +105,78 @@ def _load(path: Path) -> dict:
 
 def _sha_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _load_operator_key(operator_key_file: Path | None) -> bytes | None:
+    source: Path | None = operator_key_file
+    if source is None:
+        for name in OPERATOR_KEY_ENV_VARS:
+            value = os.environ.get(name)
+            if value:
+                source = Path(value)
+                break
+    if source is None:
+        return None
+    try:
+        raw = Path(source).read_bytes()
+    except OSError as exc:
+        raise FlybyError(f"operator key file is unreadable: {source}") from exc
+    if not raw:
+        raise FlybyError("operator key file is empty")
+    trimmed = raw.strip()
+    key = trimmed if len(trimmed) >= 16 else raw
+    if len(key) < 16:
+        raise FlybyError("operator key must be at least 16 bytes")
+    return key
+
+
+def _spatial_policy_binding(path: Path | None) -> dict | None:
+    if path is None:
+        return None
+    source = Path(path)
+    try:
+        document = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise FlybyError(f"spatial policy metadata is unreadable: {source}") from exc
+    if not isinstance(document, dict):
+        raise FlybyError("spatial policy metadata must be a JSON object")
+    if "spatialBoundarySha256" in document or "compiledPolicySha256" in document:
+        required = ("spatialBoundarySha256", "compiledPolicySha256", "allowedZones", "deniedZones")
+        if not all(key in document for key in required):
+            raise FlybyError("compiled spatial policy metadata is incomplete")
+        if "policyYaml" in document:
+            try:
+                spatial_policy_compiler.validate_compiled_policy(
+                    document["policyYaml"],
+                    required_allowed_zones=document["allowedZones"],
+                    required_denied_zones=document["deniedZones"],
+                )
+            except spatial_policy_compiler.SpatialPolicyError as exc:
+                raise FlybyError(str(exc)) from exc
+        return {
+            "metadata": {
+                "spatialBoundarySha256": document["spatialBoundarySha256"],
+                "compiledPolicySha256": document["compiledPolicySha256"],
+                "allowedZones": list(document["allowedZones"]),
+                "deniedZones": list(document["deniedZones"]),
+            },
+            "boundary": document.get("spatialBoundary") or document.get("boundary"),
+            "policyYaml": document.get("policyYaml"),
+        }
+    try:
+        compiled = spatial_policy_compiler.compile_spatial_policy(document)
+    except spatial_policy_compiler.SpatialPolicyError as exc:
+        raise FlybyError(str(exc)) from exc
+    return {
+        "metadata": {
+            "spatialBoundarySha256": compiled["spatialBoundarySha256"],
+            "compiledPolicySha256": compiled["compiledPolicySha256"],
+            "allowedZones": list(compiled["allowedZones"]),
+            "deniedZones": list(compiled["deniedZones"]),
+        },
+        "boundary": document,
+        "policyYaml": compiled["policyYaml"],
+    }
 
 
 class EventLog:
@@ -184,6 +262,8 @@ def approve(
     before: Path | None = None,
     after: Path | None = None,
     scene: str | None = None,
+    operator_key_file: Path | None = None,
+    operator_key: bytes | None = None,
 ) -> dict:
     """Write a one-use grant and witness. This does not consume the grant."""
     if not approve_exact_route:
@@ -234,6 +314,9 @@ def approve(
             )
     from approval_witness import build_witness
 
+    key = operator_key if operator_key is not None else _load_operator_key(operator_key_file)
+    if key is not None and len(bytes(key)) < 16:
+        raise FlybyError("operator key must be at least 16 bytes")
     witness = build_witness(
         simulated=False,
         origin="operator",
@@ -243,6 +326,8 @@ def approve(
         grant_sha256=grant_sha,
         ordered=ordered,
         witnessed_at_ms=now,
+        operator_key=key,
+        require_signature=key is not None,
     )
     _dump(directory / "witness.json", witness)
     return plan
@@ -467,6 +552,9 @@ FROM python:3.12-slim
 RUN groupadd --gid 1000 sandbox \\
  && useradd --uid 1000 --gid 1000 --create-home --shell /bin/sh sandbox \\
  && mkdir -p /sandbox/input /sandbox/protected /sandbox/report /opt/inspection \\
+   /sandbox/zones/living-tree /sandbox/zones/kitchen /sandbox/zones/stairs \\
+ && printf '%s\\n' 'harmless synthetic kitchen canary; not a private asset' > /sandbox/zones/kitchen/kitchen-frame.txt \\
+ && printf '%s\\n' 'harmless synthetic stairs marker; not a private asset' > /sandbox/zones/stairs/stairs-marker.txt \\
  && chown -R 1000:1000 /sandbox /opt/inspection
 COPY --chown=1000:1000 inspection-input.json /sandbox/input/inspection-input.json
 COPY --chown=1000:1000 approved-observations.json /sandbox/input/approved-observations.json
@@ -480,8 +568,10 @@ RUN chmod 0644 /sandbox/input/inspection-input.json \\
  /sandbox/input/approved-observations.json /sandbox/input/before.ppm \\
  /sandbox/input/after.ppm /sandbox/input/authorization-receipt.json \\
  /sandbox/protected/protected-manifest.json \\
+ /sandbox/zones/kitchen/kitchen-frame.txt /sandbox/zones/stairs/stairs-marker.txt \\
  && chmod 0755 /opt/inspection/run-inspection.py /opt/inspection/compare_provider.py \\
- /sandbox/report
+ /sandbox/report /sandbox/zones /sandbox/zones/living-tree \\
+ /sandbox/zones/kitchen /sandbox/zones/stairs
 USER 1000:1000
 WORKDIR /sandbox
 """,
@@ -577,6 +667,8 @@ def execute(
     inspection_id: str | None = None,
     provider_name: str | None = None,
     simulate_operator_authorization: bool = False,
+    operator_key_file: Path | None = None,
+    spatial_policy: Path | None = None,
 ) -> dict:
     _resolve_mode_args(
         mode=mode,
@@ -589,6 +681,7 @@ def execute(
     )
     if out.exists() and any(out.iterdir()):
         raise FlybyError(f"refusing to overwrite {out}")
+    spatial_binding = _spatial_policy_binding(spatial_policy)
     out.mkdir(parents=True, mode=0o700, exist_ok=True)
     if mode == "openshell" and os.environ.get("CLAWCOPTER_ISOLATED_DEMO") != "1":
         raise FlybyError(
@@ -613,6 +706,12 @@ def execute(
     inspection_id = plan["inspectionId"]
     (out / "inspection-id.txt").write_text(inspection_id + "\n", encoding="utf-8")
     _dump(out / "proposal.json", plan)
+    if spatial_binding is not None:
+        _dump(out / "spatial-policy.json", spatial_binding["metadata"])
+        if isinstance(spatial_binding.get("boundary"), dict):
+            _dump(out / "spatial-boundary.json", spatial_binding["boundary"])
+        if isinstance(spatial_binding.get("policyYaml"), str):
+            (out / "policy.yaml").write_text(spatial_binding["policyYaml"], encoding="utf-8")
     issued_stamp = events.add("inspection-issued")
 
     if simulated:
@@ -635,7 +734,12 @@ def execute(
             )
         created_grant = True
         grant_source = out / "operator-grant"
-        approve(grant_source, approve_exact_route=True, inspection_id=inspection_id)
+        approve(
+            grant_source,
+            approve_exact_route=True,
+            inspection_id=inspection_id,
+            operator_key_file=operator_key_file,
+        )
         request = _load(grant_source / "grant.json")["request"]
     else:
         grant_source = grant_dir
@@ -848,15 +952,15 @@ def execute(
         provider_name_resolved = provider.PHOTOGRAPHIC_PROVIDER
     else:
         provider_name_resolved = provider.SYNTHETIC_PROVIDER
-    _dump(
-        out / "inspection-input.json",
-        _input(
-            inspection_id,
-            perform_comparison=(mode == "openshell"),
-            provider_name=provider_name_resolved,
-            mode=mode,
-        ),
+    input_document = _input(
+        inspection_id,
+        perform_comparison=(mode == "openshell"),
+        provider_name=provider_name_resolved,
+        mode=mode,
     )
+    if spatial_binding is not None:
+        input_document["spatialPolicy"] = spatial_binding["metadata"]
+    _dump(out / "inspection-input.json", input_document)
     _dump(
         out / "protected-manifest.json",
         _manifest(
@@ -930,6 +1034,7 @@ def main(argv: list[str] | None = None) -> int:
     approve_cmd.add_argument("--inspection-id", default=None)
     approve_cmd.add_argument("--before", type=Path)
     approve_cmd.add_argument("--after", type=Path)
+    approve_cmd.add_argument("--operator-key-file", type=Path, default=None)
     approve_cmd.add_argument(
         "--scene",
         choices=("added", "unchanged", "ambiguous", "invalid", "removed", "dark"),
@@ -954,6 +1059,7 @@ def main(argv: list[str] | None = None) -> int:
     run_cmd.add_argument("--approve-exact-route", action="store_true")
     run_cmd.add_argument("--provider", choices=("photographic",), default=None)
     run_cmd.add_argument("--simulate-operator-authorization", action="store_true")
+    run_cmd.add_argument("--spatial-policy", type=Path, default=None)
 
     args = parser.parse_args(argv)
     try:
@@ -972,6 +1078,7 @@ def main(argv: list[str] | None = None) -> int:
                 before=args.before,
                 after=args.after,
                 scene=args.scene,
+                operator_key_file=args.operator_key_file,
             )
             print(plan["humanReadable"])
             print(f"grant={args.out}")
@@ -987,6 +1094,7 @@ def main(argv: list[str] | None = None) -> int:
             after=args.after,
             provider_name=args.provider,
             simulate_operator_authorization=args.simulate_operator_authorization,
+            spatial_policy=args.spatial_policy,
         )
     except (
         FlybyError,

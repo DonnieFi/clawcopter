@@ -1,7 +1,9 @@
 // Deterministic motor-free flight authorization. This is not onboard enforcement.
 
-import { DEFAULT_HOUSE, flightCeiling } from "./dimensions.js";
+import { DEFAULT_HOUSE, exportSpatialBoundary, flightCeiling } from "./dimensions.js";
 import { footprintOf, pointInPolygon, segmentHitsPolygon } from "./volume.js";
+
+export { exportSpatialBoundary };
 
 const RESTRICTED = ["kitchen", "hallway", "entrance", "stairs"];
 

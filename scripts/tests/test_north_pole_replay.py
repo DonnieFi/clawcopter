@@ -490,7 +490,66 @@ class ReplayVerificationTests(unittest.TestCase):
         self.assertEqual(summary["sandbox"]["errno"], 13)
         self.assertEqual(summary["enforcementLabel"], replay.ENFORCEMENT_LABEL)
         self.assertEqual(summary["enforcementEvidence"], "simulated-enforcement.json")
+        spatial = summary["spatialPolicy"]
+        self.assertTrue(spatial["byteMatch"])
+        self.assertEqual(spatial["policyPath"], "docs/openshell-proof/policy.yaml")
+        self.assertEqual(spatial["allowedZones"], ["living-tree"])
+        self.assertIn("kitchen", spatial["deniedZones"])
+        self.assertIn("stairs", spatial["deniedZones"])
+        self.assertEqual(
+            spatial["compiledPolicySha256"],
+            hashlib.sha256(
+                (replay.ROOT / "docs/openshell-proof/policy.yaml").read_bytes()
+            ).hexdigest(),
+        )
         self.assertEqual(snapshot(self.bundle), before)
+
+    def test_spatial_policy_compilation_matches_committed_policy(self) -> None:
+        spatial = replay.verify_spatial_policy()
+        self.assertTrue(spatial["byteMatch"])
+        self.assertEqual(spatial["networkPolicy"], "deny-all")
+        self.assertEqual(spatial["allowedZones"], ["living-tree"])
+        self.assertIn("kitchen", spatial["deniedZones"])
+        self.assertIn("stairs", spatial["deniedZones"])
+        self.assertRegex(spatial["spatialBoundarySha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(
+            spatial["compiledPolicySha256"],
+            hashlib.sha256(
+                (replay.ROOT / "docs/openshell-proof/policy.yaml").read_bytes()
+            ).hexdigest(),
+        )
+        policy_text = (
+            replay.ROOT / "docs/openshell-proof/policy.yaml"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("- /sandbox\n", policy_text)
+        self.assertNotIn("/sandbox/zones/kitchen", policy_text)
+        self.assertNotIn("/sandbox/zones/stairs", policy_text)
+        self.assertIn("network_policies: {}", policy_text)
+
+    def test_spatial_policy_check_rejects_drifted_policy_bytes(self) -> None:
+        import shutil as _shutil
+
+        root = self.parent / "drifted-repo"
+        proof = root / "docs" / "openshell-proof"
+        proof.mkdir(parents=True)
+        _shutil.copy2(
+            replay.ROOT / "docs/openshell-proof/compile_spatial_policy.py",
+            proof / "compile_spatial_policy.py",
+        )
+        _shutil.copy2(
+            replay.ROOT / "docs/openshell-proof/policy.yaml", proof / "policy.yaml"
+        )
+        (root / "mission" / "maps").mkdir(parents=True)
+        _shutil.copy2(
+            replay.ROOT / "mission/maps/synthetic-holly-house-v1.json",
+            root / "mission/maps/synthetic-holly-house-v1.json",
+        )
+        with (proof / "policy.yaml").open("a", encoding="utf-8") as handle:
+            handle.write("# drifted policy bytes\n")
+        with self.assertRaisesRegex(
+            replay.ReplayVerificationError, "byte-match the compiled spatial boundary"
+        ):
+            replay.verify_spatial_policy(root)
 
     def test_finding_mutation_is_rejected(self) -> None:
         mutated = clone_bundle(self.bundle, self.parent / "finding")
@@ -637,7 +696,7 @@ class ReplayVerificationTests(unittest.TestCase):
         temp_root = self.parent / "mutation-temp"
         temp_root.mkdir()
         mutations = replay.run_mutation_checks(self.bundle, temp_parent=temp_root)
-        self.assertEqual(len(mutations), 7)
+        self.assertEqual(len(mutations), 10)
         self.assertTrue(all(item["rejected"] for item in mutations))
         self.assertEqual(
             [item["mutation"] for item in mutations],
@@ -649,10 +708,77 @@ class ReplayVerificationTests(unittest.TestCase):
                 "enforcement-contradiction",
                 "missing-grant-witness",
                 "receipt-route-binding",
+                "spatial-policy-kitchen-leak",
+                "witness-signature-tamper",
+                "dedicated-claim-upgrade",
             ],
         )
         self.assertEqual(list(temp_root.iterdir()), [])
         self.assertEqual(snapshot(self.bundle), before)
+
+    def test_new_mutations_reject_spatial_witness_and_dedicated_claims(self) -> None:
+        temp_root = self.parent / "new-mutation-temp"
+        temp_root.mkdir()
+        results = {
+            item["mutation"]: item
+            for item in replay.run_mutation_checks(
+                self.bundle, temp_parent=temp_root
+            )
+        }
+        self.assertEqual(list(temp_root.iterdir()), [])
+        self.assertIn("kitchen", results["spatial-policy-kitchen-leak"]["reason"])
+        self.assertIn("signature", results["witness-signature-tamper"]["reason"])
+        self.assertIn(
+            "dedicatedOpenClaw", results["dedicated-claim-upgrade"]["reason"]
+        )
+        self.assertIn(
+            "flyby_verify", results["dedicated-claim-upgrade"]["reason"]
+        )
+
+    def test_signed_witness_rejects_mutated_route_and_missing_signature(self) -> None:
+        approval_helper, _ = replay._pure_helpers()
+        context = replay._witness_tamper_context(self.bundle)
+        signed = approval_helper.build_witness(
+            simulated=True,
+            origin="simulated-prototype",
+            inspection_id=context["inspection_id"],
+            request=context["request"],
+            route_digest=context["route_digest"],
+            grant_sha256=context["grant_sha256"],
+            observation_class=context["observation_class"],
+            ordered=context["ordered"],
+            witnessed_at_ms=1000,
+            operator_key=replay.WITNESS_TAMPER_KEY,
+            require_signature=True,
+        )
+        verify_args = {
+            "expected_simulated": True,
+            "expected_origins": ("simulated-prototype",),
+            "inspection_id": context["inspection_id"],
+            "request": context["request"],
+            "route_digest": context["route_digest"],
+            "grant_sha256": context["grant_sha256"],
+            "observation_class": context["observation_class"],
+            "ordered": context["ordered"],
+            "operator_key": replay.WITNESS_TAMPER_KEY,
+            "require_signature": True,
+        }
+        approval_helper.verify_witness(signed, **verify_args)
+        mutated = dict(signed)
+        mutated["routeDigest"] = "0" * 64
+        with self.assertRaisesRegex(approval_helper.WitnessError, "signature"):
+            approval_helper.verify_witness(mutated, **verify_args)
+        stripped = {
+            key: value
+            for key, value in signed.items()
+            if key
+            not in (
+                approval_helper.SIGNATURE_FIELD,
+                approval_helper.SIGNATURE_ALGORITHM_FIELD,
+            )
+        }
+        with self.assertRaisesRegex(approval_helper.WitnessError, "signature"):
+            approval_helper.verify_witness(stripped, **verify_args)
 
     def test_missing_denial_event_and_false_continuation_are_rejected(self) -> None:
         missing = clone_bundle(self.bundle, self.parent / "missing-denial")
@@ -758,6 +884,12 @@ class ReplayVerificationTests(unittest.TestCase):
         self.assertIn(replay.SIMULATION_LABEL, output)
         self.assertIn(replay.ENFORCEMENT_LABEL, output)
         self.assertIn("mutated copy rejected as expected", output)
+        self.assertIn("spatialBoundarySha256=", output)
+        self.assertIn("compiledPolicySha256=", output)
+        self.assertIn("10/10 mutated temporary copies rejected", output)
+        self.assertIn("spatial-policy-kitchen-leak", output)
+        self.assertIn("witness-signature-tamper", output)
+        self.assertIn("dedicated-claim-upgrade", output)
         self.assertIn("passed=false", output)
         self.assertIn("no hardware, Gateway, account or paid service", output)
         self.assertEqual(snapshot(self.bundle), before)
@@ -1069,6 +1201,7 @@ class ReplayPreflightTests(unittest.TestCase):
         self.assertTrue((out / "inspection-evidence.json").is_file())
         output = stdout.getvalue()
         self.assertIn(replay.SIMULATION_LABEL, output)
+        self.assertIn("10/10 mutated temporary copies rejected", output)
         self.assertIn("mutated copy rejected as expected", output)
 
 

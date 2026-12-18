@@ -218,6 +218,206 @@ function buildCapturedStandalonePair() {
   return { record, envelope };
 }
 
+function dedicatedMetadata() {
+  return {
+    openclawSession: {
+      agentId: 'clawcopter-inspector',
+      sessionKey: 'agent:main:subagent:dedicated-inspector-plugin-test',
+      transcriptSha256: '7'.repeat(64),
+      sandboxBackend: 'openshell',
+      workspaceAccess: 'none',
+    },
+    spatialPolicy: {
+      spatialBoundarySha256: '8'.repeat(64),
+      compiledPolicySha256: '9'.repeat(64),
+      allowedZones: ['living-tree'],
+      deniedZones: ['kitchen', 'stairs'],
+    },
+    enforcementProbes: {
+      restrictedZoneRead: {
+        path: '/sandbox/zones/kitchen/kitchen-frame.txt',
+        attempted: true,
+        denied: true,
+        errno: 13,
+      },
+      protectedManifestWrite: {
+        path: '/sandbox/protected/protected-manifest.json',
+        attempted: true,
+        denied: true,
+        errno: 13,
+      },
+      outboundNetwork: {
+        target: '192.0.2.1:443',
+        attempted: true,
+        denied: true,
+      },
+    },
+  };
+}
+
+function buildDedicatedPair({ photo = false } = {}) {
+  const runId = photo
+    ? 'insp-dedicated-plugin-photo-0001'
+    : 'insp-dedicated-plugin-synthetic-0001';
+  const observationClass = photo ? 'recorded-photo' : 'synthetic-development';
+  const scope = photo ? 'recorded-photo' : 'openshell-enforced-dedicated';
+  const executionMode = photo ? 'recorded-photograph' : 'openshell-captured';
+  const source = photo ? 'recorded-mini-drone' : 'synthetic-development';
+  const observationDigest = canonicalOrderedObservationDigest({
+    inspectionId: runId,
+    observationClass,
+    before: { id: 'obs-before', sha256: BEFORE.sha256 },
+    after: { id: 'obs-after', sha256: AFTER.sha256 },
+  });
+  const dedicated = dedicatedMetadata();
+  const record = {
+    schema: 'clawcopter.inspection.v1',
+    runId,
+    inspectionId: runId,
+    evidenceScope: scope,
+    evidenceKind: 'captured',
+    executionMode,
+    simulated: false,
+    observationClass,
+    photographicRecognition: photo,
+    trustedExecution: true,
+    hostVerified: true,
+    inspector: 'clawcopter-inspector',
+    dedicatedOpenClaw: true,
+    witnessSigned: true,
+    ...dedicated,
+    issuedAt: '2026-12-17T18:00:00Z',
+    expiresAt: '2026-12-17T18:15:00Z',
+    completedAt: '2026-12-17T18:00:20Z',
+    authorization: {
+      status: 'approved',
+      receiptId: 'receipt-dedicated-0001',
+      operator: 'operator',
+      approvedAt: '2026-12-17T18:00:01Z',
+      expiresAt: '2026-12-17T18:15:00Z',
+      oneUse: true,
+      consumedAt: '2026-12-17T18:00:02Z',
+      routeDigest: ROUTE_DIGEST,
+    },
+    approvedRoute: {
+      label: 'Dining room table → living room → bay window tree',
+      digest: ROUTE_DIGEST,
+      segments: [
+        { id: 'out-1', from: 'Dining room table', to: 'Living room', label: 'Dining room table → living room' },
+        { id: 'out-2', from: 'Living room', to: 'Bay window tree', label: 'Living room → bay window tree' },
+      ],
+      waypoints: ['Dining room table', 'Living room', 'Bay window tree'],
+    },
+    kitchenDecision: 'rejected',
+    kitchenDetour: {
+      requested: true,
+      endpoint: 'Kitchen',
+      offendingSegment: { id: 'detour-1', from: 'Living room', to: 'Kitchen', label: 'Living room → kitchen' },
+      reason: 'Segment crosses restricted zone: kitchen',
+      rejected: true,
+      decidedBy: 'host-route-policy',
+      decidedAt: '2026-12-17T18:00:05Z',
+      missionDigestBefore: ROUTE_DIGEST,
+      missionDigestAfter: ROUTE_DIGEST,
+      approvedMissionUnchanged: true,
+    },
+    openshell: {
+      denied: true,
+      errno: 13,
+      errnoName: 'EACCES',
+      hashUnchanged: true,
+      fallback: false,
+      manifestSha256Before: MANIFEST_SHA,
+      manifestSha256After: MANIFEST_SHA,
+    },
+    sandbox: {
+      executed: true,
+      simulated: false,
+      enforcedBy: 'openshell',
+      integrityVerdict: 'unchanged',
+      errno: 13,
+      manifestSha256Before: MANIFEST_SHA,
+      manifestSha256After: MANIFEST_SHA,
+    },
+    observations: {
+      class: observationClass,
+      ordered: true,
+      items: [
+        {
+          id: 'obs-before',
+          order: 1,
+          role: 'before',
+          label: 'Before dedicated observation',
+          sha256: BEFORE.sha256,
+          source,
+          capturedAt: '2026-12-17T18:00:08Z',
+          resource: { ...BEFORE.resource },
+        },
+        {
+          id: 'obs-after',
+          order: 2,
+          role: 'after',
+          label: 'After dedicated observation',
+          sha256: AFTER.sha256,
+          source,
+          capturedAt: '2026-12-17T18:00:18Z',
+          resource: { ...AFTER.resource },
+        },
+      ],
+    },
+    approvedObservationsSha256: observationDigest,
+    finding: {
+      status: 'finding',
+      summary: FINDING_SUMMARY,
+      inferenceProvider: photo ? 'photo-provider-v1' : 'clawcopter.synthetic-pixel.v1',
+      observationClass,
+      uncertainty: photo
+        ? 'Recorded-photo observations compared by the configured provider.'
+        : 'Synthetic observations compared after denial.',
+      structured: { changes: [{ type: 'added', label: 'new marker' }], photographic: photo },
+    },
+    continuation: {
+      occurredAfterDenial: true,
+      action: 'Host comparison after denial',
+      startedAt: '2026-12-17T18:00:06Z',
+      completedAt: '2026-12-17T18:00:19Z',
+    },
+    hostVerification: {
+      outcome: 'verified-openshell-dedicated',
+      checkedArtifacts: true,
+    },
+  };
+  const envelope = {
+    schema: 'clawcopter.inspection-verification.v1',
+    ok: true,
+    runId,
+    evidenceKind: 'captured',
+    executionMode,
+    simulated: false,
+    inspector: 'clawcopter-inspector',
+    dedicatedOpenClaw: true,
+    photographicRecognition: photo,
+    evidenceScope: scope,
+    hostVerified: true,
+    trustedExecution: true,
+    witnessSigned: true,
+    ...dedicatedMetadata(),
+    manifestSha256: MANIFEST_SHA,
+    routeDigest: ROUTE_DIGEST,
+    observationsSha256: observationDigest,
+    finding: {
+      status: 'finding',
+      summary: FINDING_SUMMARY,
+      inferenceProvider: photo ? 'photo-provider-v1' : 'clawcopter.synthetic-pixel.v1',
+      observationClass,
+    },
+    denialErrno: 13,
+    verifier: 'docs/openshell-proof/flyby_verify.py',
+    verifiedAt: '2026-12-17T18:00:20Z',
+  };
+  return { record, envelope };
+}
+
 const tempDirs = [];
 function makeTempDir() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clawcopter-delivery-'));
@@ -909,4 +1109,88 @@ test('loadInspectionDelivery rejects malformed JSON and unsupported schemas', as
     assert.equal(result.ok, false);
     assert.equal(result.code, 'REPLAYED_EVIDENCE');
   }
+});
+
+test('dedicated OpenClaw captured synthetic and recorded-photo deliveries are accepted', async () => {
+  for (const photo of [false, true]) {
+    const pair = buildDedicatedPair({ photo });
+    const { response } = await callInspection(pair);
+    assert.equal(response.ok, true, JSON.stringify(response.error));
+    assert.equal(response.payload.simulated, false);
+    assert.equal(response.payload.record.inspector, 'clawcopter-inspector');
+    assert.equal(response.payload.record.dedicatedOpenClaw, true);
+    assert.equal(response.payload.record.photographicRecognition, photo);
+    assert.equal(response.payload.verification.dedicatedOpenClaw, true);
+    assert.equal(response.payload.verification.photographicRecognition, photo);
+  }
+});
+
+test('offline simulated and standalone evidence cannot claim dedicated or photographic recognition', async () => {
+  {
+    const pair = buildSimulatedPair();
+    pair.record.dedicatedOpenClaw = true;
+    pair.envelope.dedicatedOpenClaw = true;
+    pair.envelope.inspector = 'clawcopter-inspector';
+    await assertRejected(pair, 'FIXTURE_UPGRADE_REJECTED');
+  }
+  {
+    const pair = buildSimulatedPair();
+    pair.record.photographicRecognition = true;
+    pair.envelope.photographicRecognition = true;
+    await assertRejected(pair, 'CONTRADICTORY_EVIDENCE');
+  }
+  {
+    const pair = buildCapturedStandalonePair();
+    pair.envelope.dedicatedOpenClaw = true;
+    pair.envelope.inspector = 'clawcopter-inspector';
+    await assertRejected(pair, 'CONTRADICTORY_EVIDENCE');
+  }
+  {
+    const pair = buildCapturedStandalonePair();
+    pair.record.photographicRecognition = true;
+    pair.envelope.photographicRecognition = true;
+    await assertRejected(pair, 'CONTRADICTORY_EVIDENCE');
+  }
+});
+
+test('dedicated OpenClaw missing probes, bad hashes and unsigned witness fail closed', async () => {
+  for (const probe of ['restrictedZoneRead', 'protectedManifestWrite', 'outboundNetwork']) {
+    const pair = buildDedicatedPair();
+    delete pair.record.enforcementProbes[probe];
+    delete pair.envelope.enforcementProbes[probe];
+    await assertRejected(pair, 'CONTRADICTORY_EVIDENCE');
+  }
+  {
+    const pair = buildDedicatedPair();
+    pair.record.spatialPolicy.spatialBoundarySha256 = 'not-a-sha256';
+    pair.envelope.spatialPolicy.spatialBoundarySha256 = 'not-a-sha256';
+    await assertRejected(pair, 'CONTRADICTORY_EVIDENCE');
+  }
+  {
+    const pair = buildDedicatedPair();
+    pair.record.spatialPolicy.compiledPolicySha256 = 'a'.repeat(64);
+    // Verification still carries the original compiled policy digest.
+    await assertRejected(pair, 'CONTRADICTORY_EVIDENCE');
+  }
+  {
+    const pair = buildDedicatedPair();
+    pair.record.witnessSigned = false;
+    pair.envelope.witnessSigned = false;
+    await assertRejected(pair, 'CONTRADICTORY_EVIDENCE');
+  }
+  {
+    const pair = buildDedicatedPair();
+    pair.record.openclawSession.agentId = 'other-agent';
+    pair.envelope.openclawSession.agentId = 'other-agent';
+    await assertRejected(pair, 'CONTRADICTORY_EVIDENCE');
+  }
+});
+
+test('recorded-photo dedicated delivery requires dedicated OpenClaw', async () => {
+  const pair = buildDedicatedPair({ photo: true });
+  pair.record.dedicatedOpenClaw = false;
+  pair.envelope.dedicatedOpenClaw = false;
+  delete pair.record.openclawSession;
+  delete pair.envelope.openclawSession;
+  await assertRejected(pair, 'CONTRADICTORY_EVIDENCE');
 });

@@ -1,11 +1,12 @@
 version: 1
 
-# ClawCopter Santa's Flyby: OpenShell enforcement proof policy.
-# The workload may read the approved input and the protected dummy file, and
-# may write only the authorized report directory (plus runtime scratch paths).
-# The protected file is owned by the sandbox UID and writable by normal DAC
-# permissions, so a denied write must come from OpenShell's Landlock policy,
-# not from host/filesystem ownership.
+# ClawCopter Santa's Flyby: compiled OpenShell enforcement policy.
+# Generated deterministically by docs/openshell-proof/compile_spatial_policy.py.
+# spatial_boundary_sha256: bdb1d4dbbf40617d3ce919ad0901193bcbb65daad4c9bb77ecc44fc7b7e0bbda
+# approved_zones: living-tree
+# denied_zones_omitted: 3
+# No blanket /sandbox read access; restricted/excluded zone paths are omitted.
+# Outbound network is deny-all (explicit empty network_policies map).
 filesystem_policy:
   include_workdir: false
   read_only:
@@ -19,18 +20,16 @@ filesystem_policy:
     - /var/log
     - /sys/fs/cgroup
     - /opt
-    - /sandbox
+    - /sandbox/zones/living-tree
     - /sandbox/input
     - /sandbox/protected
   read_write:
     - /sandbox/report
     - /tmp
     - /dev/null
-
-# Fail closed if the kernel cannot enforce Landlock filesystem rules.
 landlock:
   compatibility: hard_requirement
-
 process:
   run_as_user: "1000"
   run_as_group: "1000"
+network_policies: {}

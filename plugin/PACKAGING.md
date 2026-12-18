@@ -24,7 +24,7 @@ the read-only bridge backend and the native dashboard gallery widget.
     `clawcopter.inspection` delivery; no fallback directory or bundled fixture)
     keep the JavaScript bridge default
   - `controlUi.entry` points at the immutable built asset
-    `dist/control-ui/d3cc2a879a7720b0d79caf6c283b73499bf8b322a3fe702e02951d335e8e1ef7/index.js`.
+    `dist/control-ui/bdb4e069e4bd8cc25a2522d07b27be7d232a07f84603736518634d41a1a0cc98/index.js`.
 - `dist/control-ui/<hash>/index.js` — generated, minified browser bundle.
 - `adapter/src/*.cts` — strict TypeScript opt-in adapter source; `tsconfig.json`
   checks and builds it.
@@ -48,6 +48,16 @@ manifest entry exists, names the widget/endpoint strings, and that
 `plugin/browser/*.mjs` matches `widget/src/*.js` with import extensions changed.
 
 ## Source sync and current-tree verification
+
+Prerequisite for validation in a clean checkout: install the plugin's pinned
+devDependencies without running lifecycle scripts before invoking the OpenClaw
+validator, because `openclaw plugins validate --root plugin --json` resolves the
+plugin's esbuild prerequisite from `plugin/node_modules`:
+
+```bash
+npm install --prefix plugin --no-package-lock --ignore-scripts
+openclaw plugins validate --root plugin --json
+```
 
 Run `node widget/sync-browser.mjs` from the repository root, then
 `node widget/sync-browser.mjs --check` to check every approved browser module.
@@ -76,7 +86,7 @@ Verified in the current tree:
   `OK: telemetry, RPC, freshness, invocation and inspection fixtures`.
 - The Control UI bundle was rebuilt twice from the synced browser source; both
   builds produced the same generation directory
-  `dist/control-ui/d3cc2a879a7720b0d79caf6c283b73499bf8b322a3fe702e02951d335e8e1ef7/`
+  `dist/control-ui/bdb4e069e4bd8cc25a2522d07b27be7d232a07f84603736518634d41a1a0cc98/`
   and identical `index.js` bytes. The older generation directory was retired;
   only the manifest-referenced generation remains.
 

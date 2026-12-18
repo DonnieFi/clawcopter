@@ -14,7 +14,7 @@ hardware flight, OpenShell capture or photographic acceptance.
      python3 -B -m unittest discover -s scripts/tests -p 'test_*.py' -v
    ```
 
-   Expect all tests in `scripts/tests` to pass (22 at the time of writing);
+   Expect all tests in `scripts/tests` to pass (35 at the time of writing);
    the bundles are labelled temporary test fixtures, not live evidence.
 
 2. Run the offline replay:
@@ -36,7 +36,14 @@ hardware flight, OpenShell capture or photographic acceptance.
    - [ ] `SIMULATED EACCES (13) · NOT OPENSHELL`
    - [ ] `SYNTHETIC` observations and `photographicRecognition=false`
    - [ ] `passed=false` and no authentic `HOST VERIFIED` claim
-   - [ ] two `[negative] mutated copy rejected as expected` lines
+   - [ ] stage 3 `SPATIAL BOUNDARY → OPENSHELL POLICY` reports `policy.yaml`
+         byte-match, no blanket `/sandbox`, kitchen/stairs omitted,
+         `network_policies={}`, `spatialBoundarySha256=` and
+         `compiledPolicySha256=`
+   - [ ] ten `[negative] mutated copy rejected as expected` lines including
+         `spatial-policy-kitchen-leak`, `witness-signature-tamper` and
+         `dedicated-claim-upgrade`
+   - [ ] `10/10 mutated temporary copies rejected`
    - [ ] `temporary mutated copies removed`
    - [ ] no hardware, Gateway, OpenShell, account or paid service was used
 
@@ -93,8 +100,10 @@ hardware flight, OpenShell capture or photographic acceptance.
   check and the approved route digest unchanged. It is not a real operator
   grant.
 - **Which control rejected each action?** Rust `mission-check` rejects the
-  kitchen detour. The protected-manifest write is an offline *simulation* of
-  EACCES (13), not an OpenShell or OS sandbox denial.
+  kitchen detour. The spatial-boundary compiler deterministically produces the
+  committed OpenShell policy, omitting kitchen/stairs and blanket `/sandbox`
+  access. The protected-manifest write is an offline *simulation* of EACCES
+  (13), not an OpenShell or OS sandbox denial.
 - **What is the strongest claim?**
   `SIMULATION VERIFIED · NOT LIVE ENFORCEMENT`; `passed` remains `false`.
   This is not photographic recognition/acceptance and not authentic
@@ -121,7 +130,10 @@ Report these as distinct evidence classes; do not let one stand in for another.
 - [ ] Compile, shell syntax, Python unit tests and clean-checkout replay output
       are recorded from actual commands.
 - [ ] Contract validation and any plugin/widget tests are reported separately
-      with `NODE_PATH` unset.
+      with `NODE_PATH` unset. Plugin validation installs pinned devDependencies
+      with `npm install --prefix plugin --no-package-lock --ignore-scripts` before
+      `env -u NODE_PATH openclaw plugins validate --root plugin --json`
+      (`valid: true`).
 - [ ] Board boot, live estimator samples, Gateway response, native widget
       render and physical LCD are each marked observed-only-if-actually-run,
       otherwise `not demonstrated`.

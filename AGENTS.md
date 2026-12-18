@@ -42,10 +42,11 @@ Never publish private photos, raw proof or local planning material.
 ## Work, branches and publication
 
 1. Check git status -sb, git worktree list, git branch -avv and the task base.
-   Use main alone for development and publication. Verify
-   ancestry before integration: historical branches may contain private Beads
-   records. Never merge private history into the publication line. Apply only
-   reviewed paths or clean commits based on the intended target.
+   Use clean wave/feature branches off main for development waves and keep
+   main for reviewed publication. Verify ancestry before integration:
+   historical branches may contain private Beads records. Never merge private
+   history into the publication line. Apply only reviewed paths or clean
+   commits based on the intended target.
 2. Run bd prime, bd ready, bd show ID and bd update ID --claim. Record measurable
    acceptance criteria and blockers. Use bd dep add CHILD PREREQUISITE. Keep
    Beads local; no tracker sync, exports or planning files in published Git.
@@ -54,12 +55,15 @@ Never publish private photos, raw proof or local planning material.
    use opencode-go/deepseek-v4.1-flash unless Donnie specifies otherwise.
    Review each diff independently. Stop on conflicting edits or scope changes.
 4. Stage explicit paths only. Inspect git diff --cached --check and the entire
-   staged diff, including generated assets. Exclude .openclaw/, private settings,
-   local logs, footage, backups, binaries and obsolete bundles. Commit only
-   with authorization. No automatic push, force push, PR, tag or release.
-5. Before an approved PR push run pr-simplify and @anomaly/tear, resolve
-   findings, rerun gates and verify target remote, branch and outgoing history.
-   Stop if required tools are unavailable. Verify remote SHA after a push.
+   staged diff, including generated assets. Exclude .openclaw/, private/,
+   node_modules/, local logs, footage, backups, binaries and obsolete bundles.
+   Commit and push each completed development wave on its wave branch once all
+   gates, pr-simplify, and @anomaly/tear pass. Never force push, merge to main,
+   tag, or publish a release without separate authorization.
+5. Before every branch push or merge to main run pr-simplify and @anomaly/tear,
+   resolve findings, rerun gates and verify target remote, branch and outgoing
+   history. Stop if required tools are unavailable. Verify remote SHA after a
+   push.
    Flash, Gateway configuration, plugin activation and broader permissions
    require separate authorization. Never include device secrets in reports.
 

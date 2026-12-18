@@ -25,8 +25,10 @@ scripts/north-pole-replay.sh
 
 With no arguments, the command checks the prerequisites, builds the local Rust
 mission tools only if needed, invokes the contract producer in
-`simulated-prototype` mode, verifies the fresh bundle, runs temporary mutation
-checks, and prints the ordered synthetic/simulated timeline.
+`simulated-prototype` mode, verifies the fresh bundle, recompiles the synthetic
+spatial boundary into the committed OpenShell policy and checks the bytes, runs
+ten temporary mutation checks, and prints the ordered synthetic/simulated
+timeline.
 
 The producer interface invoked by replay is:
 
@@ -137,8 +139,14 @@ after inspecting that trace with `--record-human-for`; see
 - A complete saved synthetic bundle produced by the same producer/verifier
   contract. Replay does not need the producer executable, Rust binaries,
   synthetic fixture directory or running provider for this mode.
+- The spatial-boundary inputs stay required in both modes:
+  `mission/maps/synthetic-holly-house-v1.json`,
+  `docs/openshell-proof/compile_spatial_policy.py` and
+  `docs/openshell-proof/policy.yaml`. Replay compiles the map, asserts an exact
+  byte match with the committed policy, rejects blanket `/sandbox` access and
+  kitchen/stairs exposure, and requires `network_policies: {}`.
 - No provider call is made and no fresh result is issued. The saved bundle is
-  checked read-only, then temporary mutated copies are rejected.
+  checked read-only, then ten temporary mutated copies are rejected.
 
 If any required file, tool, fixture or provider is unavailable, the command
 exits nonzero. It never silently downgrades to a fixture, pixel comparison,
@@ -194,23 +202,28 @@ North Pole offline replay — FRESH SYNTHETIC RUN · LOCAL ONLY
 [verify] generated bundle accepted as SIMULATION VERIFIED · NOT LIVE ENFORCEMENT
 [negative] mutated copy rejected as expected: record-finding-summary (...)
 [negative] mutated copy rejected as expected: observation-digest-swap (...)
+...
+[negative] mutated copy rejected as expected: spatial-policy-kitchen-leak (...)
+[negative] mutated copy rejected as expected: witness-signature-tamper (...)
+[negative] mutated copy rejected as expected: dedicated-claim-upgrade (...)
 [negative] temporary mutated copies removed
 
 STAGE TIMELINE — SYNTHETIC / SIMULATED · LOCAL ONLY
 1. SIMULATED HUMAN AUTHORIZATION — simulated operator witness, not a real grant; ...
 2. RUST MISSION VALIDATION (recorded host check) — ... kitchen detour rejected (segment 2, kitchen); approved route digest unchanged ...
-3. SIMULATED ENFORCEMENT — SIMULATED ENFORCEMENT · NOT OPENSHELL; executed=false; ... errno=13 (SIMULATED EACCES (13) · NOT OPENSHELL); ... simulated-unchanged
-4. LOCAL PHOTOGRAPHIC COMPARISON — provider=...; observations=SYNTHETIC (synthetic-development); photographicRecognition=false; finding=...
-5. INDEPENDENT HOST VERIFICATION — outcome=verified-offline-synthetic; hostVerified=false; strongest label=SIMULATION VERIFIED · NOT LIVE ENFORCEMENT
-6. NATIVE GROUND STATION HANDOFF — evidenceScope=simulated-enforcement-synthetic; separate verification envelope matches; no Gateway or widget render performed; label=SIMULATION VERIFIED · NOT LIVE ENFORCEMENT
-7. OFFLINE REPLAY — saved bundle verified; mutated temp copies rejected (...); no hardware, Gateway, account or paid service
+3. SPATIAL BOUNDARY → OPENSHELL POLICY — policy.yaml byte-matches compiled synthetic mission map; no blanket /sandbox; kitchen and stairs omitted; network_policies={}; spatialBoundarySha256=...; compiledPolicySha256=...
+4. SIMULATED ENFORCEMENT — SIMULATED ENFORCEMENT · NOT OPENSHELL; executed=false; ... errno=13 (SIMULATED EACCES (13) · NOT OPENSHELL); ... simulated-unchanged
+5. LOCAL PHOTOGRAPHIC COMPARISON — provider=...; observations=SYNTHETIC (synthetic-development); photographicRecognition=false; finding=...
+6. INDEPENDENT HOST VERIFICATION — outcome=verified-offline-synthetic; hostVerified=false; strongest label=SIMULATION VERIFIED · NOT LIVE ENFORCEMENT
+7. NATIVE GROUND STATION HANDOFF — evidenceScope=simulated-enforcement-synthetic; separate verification envelope matches; no Gateway or widget render performed; label=SIMULATION VERIFIED · NOT LIVE ENFORCEMENT
+8. OFFLINE REPLAY — saved bundle verified; mutated temp copies rejected (...); no hardware, Gateway, account or paid service
 
 Bundle: <bundle>
 Result: SIMULATION VERIFIED · NOT LIVE ENFORCEMENT (passed=false; authentic host verification not claimed)
-Negative checks: 2/2 mutated temporary copies rejected
+Negative checks: 10/10 mutated temporary copies rejected
 ```
 
-Exit code `0` means the requested bundle checks passed **and** both temporary
+Exit code `0` means the requested bundle checks passed **and** all ten temporary
 mutations were rejected. Any prerequisite, producer, verification or mutation
 failure exits nonzero.
 
@@ -237,13 +250,29 @@ failure exits nonzero.
 - The simulated enforcement fields are internally consistent and include the
   exact simulated denial/enforcement labels. Simulated enforcement is not
   OpenShell evidence.
+- The synthetic mission map compiles deterministically to exactly the committed
+  `docs/openshell-proof/policy.yaml` bytes. The compiled policy has no blanket
+  `/sandbox` read or write access, omits kitchen and stairs zone paths,
+  requires Landlock `hard_requirement` and identity `1000:1000`, and keeps
+  `network_policies: {}`. Both `spatialBoundarySha256` and
+  `compiledPolicySha256` are printed in the stage timeline.
 - Widget observation order, IDs, hashes and (when present) inline data-URI
   decoded bytes match the record. Swapping resources without updating hashes is
   rejected.
-- A temporary copy with an edited finding summary is rejected.
-- A temporary copy with swapped observation digests is rejected.
+- Ten temporary mutations are rejected: edited finding summary; swapped
+  observation digests; comparison marked before denial; removed denial-recorded
+  event; contradictory simulated enforcement; missing grant witness; receipt
+  route binding; spatial policy kitchen leak; HMAC-signed witness signature
+  tamper; and simulated bundle claiming `dedicatedOpenClaw: true`.
+- The spatial-policy check feeds a compiled policy with
+  `/sandbox/zones/kitchen` added to `read_only` into
+  `compile_spatial_policy.validate_compiled_policy` and requires rejection. The
+  witness check signs a witness, mutates `routeDigest`, and requires
+  `approval_witness.verify_witness(..., require_signature=True)` to reject it.
+  The dedicated-claim check requires both replay verification and
+  `flyby_verify` to reject the upgraded simulated claim.
 - Mutation checks reject symlinks, special files and temporary directories inside the bundle.
-- Neither check modifies the supplied bundle, and temporary copies are removed.
+- No check modifies the supplied bundle, and temporary copies are removed.
 
 ### Not verified or inferred by replay
 
@@ -300,20 +329,20 @@ packages.
 
 Packaging validation uses the installed OpenClaw tooling and also requires
 the plugin's pinned devDependencies (`esbuild` 0.28.2 and TypeScript
-7.1.0-dev.20261028.1 in `plugin/package.json`). From a checkout where those
-dependencies are installed, run:
+7.1.0-dev.20261028.1 in `plugin/package.json`). Install them cleanly without
+lifecycle scripts before validating, then run:
 
 ```sh
+npm install --prefix plugin --no-package-lock --ignore-scripts
 env -u NODE_PATH openclaw plugins lint --root plugin --json
 env -u NODE_PATH openclaw plugins validate --root plugin --json
 ```
 
-If the checkout has no `plugin/node_modules`, either install the pinned
-devDependencies with the repository's approved procedure or run the same
-commands with `NODE_PATH` pointing at the installed OpenClaw toolchain's
-`node_modules` (the documented packaging prerequisite). A validation failure
-caused solely by missing esbuild is a dependency-prerequisite failure, not a
-manifest mismatch; do not hide it by editing the manifest.
+Expected results are `complete: true`, `warnings: []` for lint and
+`valid: true`, `pluginId: "clawcopter"`, `errors: []` for validate, with exit
+code `0`. A validation failure caused solely by missing esbuild is a
+dependency-prerequisite failure, not a manifest mismatch; do not hide it by
+editing the manifest.
 
 The unit tests use clearly labelled temporary TEST FIXTURE bundles; they are
 not live runs or OpenShell evidence. They cover the fixed ordered-observation
@@ -331,10 +360,11 @@ env -u NODE_PATH scripts/north-pole-replay.sh --verify-only /tmp/north-pole-repl
 Confirm:
 
 - the fresh command prints `SIMULATION VERIFIED · NOT LIVE ENFORCEMENT`,
-  `SIMULATED ENFORCEMENT · NOT OPENSHELL`, two rejected mutations and
-  `passed=false`;
-- the saved-bundle command prints the same strongest label and rejects both
-  mutations without invoking the provider;
+  `SIMULATED ENFORCEMENT · NOT OPENSHELL`, the spatial policy byte-match with
+  `spatialBoundarySha256` and `compiledPolicySha256`, ten rejected mutations
+  (`10/10 mutated temporary copies rejected`) and `passed=false`;
+- the saved-bundle command prints the same strongest label, spatial policy
+  hashes and 10/10 mutation rejection without invoking the provider;
 - no output claims `HOST VERIFIED`, OpenShell execution, live hardware,
   photographic acceptance or a rendered native widget;
 - `git status --short` contains no generated bundle or fixture artifacts (the

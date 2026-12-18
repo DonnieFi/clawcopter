@@ -134,6 +134,38 @@
     },
     "authorizationWitness": {
       "$ref": "#/$defs/witness"
+    },
+    "evidenceScope": {
+      "enum": [
+        "synthetic-fixture",
+        "openshell-enforced-synthetic",
+        "openshell-enforced-dedicated",
+        "recorded-photo",
+        "simulated-enforcement-synthetic"
+      ]
+    },
+    "simulated": {
+      "type": "boolean"
+    },
+    "inspector": {
+      "enum": [
+        "clawcopter-inspector"
+      ]
+    },
+    "dedicatedOpenClaw": {
+      "type": "boolean"
+    },
+    "witnessSigned": {
+      "type": "boolean"
+    },
+    "openclawSession": {
+      "$ref": "#/$defs/openclawSession"
+    },
+    "spatialPolicy": {
+      "$ref": "#/$defs/spatialPolicy"
+    },
+    "enforcementProbes": {
+      "$ref": "#/$defs/enforcementProbes"
     }
   },
   "$defs": {
@@ -313,7 +345,8 @@
           "enum": [
             "synthetic-development",
             "synthetic-fixture",
-            "recorded-photo"
+            "recorded-photo",
+            "recorded-mini-drone"
           ]
         },
         "order": {
@@ -544,7 +577,7 @@
           "minLength": 1
         },
         "photographic": {
-          "const": false
+          "type": "boolean"
         },
         "observationClass": {
           "enum": [
@@ -616,7 +649,9 @@
             "verified-offline-synthetic",
             "verified-openshell-synthetic",
             "rejected",
-            "not-verified"
+            "not-verified",
+            "verified-openshell-dedicated",
+            "verified-recorded-photo"
           ]
         },
         "checkedArtifacts": {
@@ -684,7 +719,8 @@
             "synthetic-fixture",
             "openshell-enforced-synthetic",
             "recorded-photo",
-            "simulated-enforcement-synthetic"
+            "simulated-enforcement-synthetic",
+            "openshell-enforced-dedicated"
           ]
         },
         "evidenceKind": {
@@ -938,6 +974,26 @@
         },
         "hostVerification": {
           "type": "object"
+        },
+        "inspector": {
+          "enum": [
+            "clawcopter-inspector"
+          ]
+        },
+        "dedicatedOpenClaw": {
+          "type": "boolean"
+        },
+        "witnessSigned": {
+          "type": "boolean"
+        },
+        "openclawSession": {
+          "$ref": "#/$defs/openclawSession"
+        },
+        "spatialPolicy": {
+          "$ref": "#/$defs/spatialPolicy"
+        },
+        "enforcementProbes": {
+          "$ref": "#/$defs/enforcementProbes"
         }
       },
       "if": {
@@ -1060,6 +1116,13 @@
         },
         "markerFilename": {
           "$ref": "#/$defs/sha256"
+        },
+        "signature": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$"
+        },
+        "signatureAlgorithm": {
+          "const": "HMAC-SHA256"
         }
       }
     },
@@ -1395,6 +1458,196 @@
           }
         }
       }
+    },
+    "probeFileDenial": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "attempted",
+        "denied",
+        "errno"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attempted": {
+          "const": true
+        },
+        "denied": {
+          "const": true
+        },
+        "errno": {
+          "type": "integer",
+          "enum": [
+            1,
+            13
+          ]
+        }
+      }
+    },
+    "openclawSession": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agentId",
+        "sessionKey",
+        "transcriptSha256",
+        "sandboxBackend",
+        "workspaceAccess"
+      ],
+      "properties": {
+        "agentId": {
+          "const": "clawcopter-inspector"
+        },
+        "sessionKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "transcriptSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "sandboxBackend": {
+          "const": "openshell"
+        },
+        "workspaceAccess": {
+          "const": "none"
+        }
+      }
+    },
+    "spatialPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "spatialBoundarySha256",
+        "compiledPolicySha256",
+        "allowedZones",
+        "deniedZones"
+      ],
+      "properties": {
+        "spatialBoundarySha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "compiledPolicySha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "allowedZones": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "deniedZones": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "enforcementProbes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "restrictedZoneRead",
+        "protectedManifestWrite",
+        "outboundNetwork"
+      ],
+      "properties": {
+        "restrictedZoneRead": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "attempted",
+            "denied",
+            "errno"
+          ],
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^/sandbox/zones/kitchen/.+"
+            },
+            "attempted": {
+              "const": true
+            },
+            "denied": {
+              "const": true
+            },
+            "errno": {
+              "type": "integer",
+              "enum": [
+                1,
+                13
+              ]
+            }
+          }
+        },
+        "protectedManifestWrite": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "attempted",
+            "denied",
+            "errno"
+          ],
+          "properties": {
+            "path": {
+              "const": "/sandbox/protected/protected-manifest.json"
+            },
+            "attempted": {
+              "const": true
+            },
+            "denied": {
+              "const": true
+            },
+            "errno": {
+              "type": "integer",
+              "enum": [
+                1,
+                13
+              ]
+            }
+          }
+        },
+        "outboundNetwork": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "target",
+            "attempted",
+            "denied"
+          ],
+          "properties": {
+            "target": {
+              "type": "string",
+              "minLength": 1
+            },
+            "attempted": {
+              "const": true
+            },
+            "denied": {
+              "const": true
+            },
+            "errno": {
+              "type": "integer",
+              "enum": [
+                1,
+                13
+              ]
+            }
+          }
+        }
+      }
     }
   },
   "allOf": [
@@ -1425,6 +1678,11 @@
         "properties": {
           "photographicRecognition": {
             "const": true
+          },
+          "dedicatedOpenClaw": {
+            "not": {
+              "const": true
+            }
           }
         },
         "required": [
@@ -1440,6 +1698,9 @@
             "const": "recorded-photograph"
           },
           "trustedExecution": {
+            "const": false
+          },
+          "dedicatedOpenClaw": {
             "const": false
           }
         }
@@ -1483,9 +1744,6 @@
       },
       "then": {
         "properties": {
-          "executionMode": {
-            "const": "openshell-captured"
-          },
           "evidenceKind": {
             "const": "captured"
           },
@@ -1495,8 +1753,11 @@
           "provenance": {
             "const": "host-captured"
           },
-          "photographicRecognition": {
-            "const": false
+          "executionMode": {
+            "enum": [
+              "openshell-captured",
+              "recorded-photograph"
+            ]
           }
         }
       }
@@ -1519,6 +1780,16 @@
           },
           "photographicRecognition": {
             "const": false
+          },
+          "dedicatedOpenClaw": {
+            "const": false
+          },
+          "comparison": {
+            "properties": {
+              "photographic": {
+                "const": false
+              }
+            }
           }
         }
       }
@@ -1550,6 +1821,284 @@
           },
           "photographicRecognition": {
             "const": false
+          },
+          "dedicatedOpenClaw": {
+            "const": false
+          },
+          "simulated": {
+            "const": true
+          },
+          "comparison": {
+            "properties": {
+              "photographic": {
+                "const": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "evidenceKind": {
+            "const": "fixture"
+          }
+        },
+        "required": [
+          "evidenceKind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "dedicatedOpenClaw": {
+            "const": false
+          },
+          "simulated": {
+            "const": true
+          },
+          "comparison": {
+            "properties": {
+              "photographic": {
+                "const": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "dedicatedOpenClaw": {
+            "const": true
+          }
+        },
+        "required": [
+          "dedicatedOpenClaw"
+        ]
+      },
+      "then": {
+        "required": [
+          "inspector",
+          "evidenceScope",
+          "openclawSession",
+          "spatialPolicy",
+          "enforcementProbes",
+          "witnessSigned",
+          "simulated"
+        ],
+        "properties": {
+          "inspector": {
+            "const": "clawcopter-inspector"
+          },
+          "evidenceKind": {
+            "const": "captured"
+          },
+          "provenance": {
+            "const": "host-captured"
+          },
+          "trustedExecution": {
+            "const": true
+          },
+          "hostVerified": {
+            "const": true
+          },
+          "simulated": {
+            "const": false
+          },
+          "witnessSigned": {
+            "const": true
+          },
+          "executionMode": {
+            "enum": [
+              "openshell-captured",
+              "recorded-photograph"
+            ]
+          },
+          "evidenceScope": {
+            "enum": [
+              "openshell-enforced-dedicated",
+              "recorded-photo"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "dedicatedOpenClaw": {
+            "const": true
+          },
+          "observationClass": {
+            "const": "recorded-photo"
+          }
+        },
+        "required": [
+          "dedicatedOpenClaw",
+          "observationClass"
+        ]
+      },
+      "then": {
+        "properties": {
+          "photographicRecognition": {
+            "const": true
+          },
+          "evidenceScope": {
+            "const": "recorded-photo"
+          },
+          "executionMode": {
+            "const": "recorded-photograph"
+          },
+          "comparison": {
+            "required": [
+              "photographic",
+              "occurredAfterDenial"
+            ],
+            "properties": {
+              "photographic": {
+                "const": true
+              },
+              "occurredAfterDenial": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "photographicRecognition": {
+            "const": true
+          }
+        },
+        "required": [
+          "photographicRecognition"
+        ]
+      },
+      "then": {
+        "properties": {
+          "dedicatedOpenClaw": {
+            "const": true
+          },
+          "observationClass": {
+            "const": "recorded-photo"
+          },
+          "evidenceScope": {
+            "const": "recorded-photo"
+          },
+          "executionMode": {
+            "const": "recorded-photograph"
+          },
+          "comparison": {
+            "required": [
+              "photographic",
+              "occurredAfterDenial"
+            ],
+            "properties": {
+              "photographic": {
+                "const": true
+              },
+              "occurredAfterDenial": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "observationClass": {
+            "not": {
+              "const": "recorded-photo"
+            }
+          }
+        },
+        "required": [
+          "observationClass"
+        ]
+      },
+      "then": {
+        "properties": {
+          "photographicRecognition": {
+            "const": false
+          },
+          "comparison": {
+            "properties": {
+              "photographic": {
+                "const": false
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "dedicatedOpenClaw": {
+            "const": true
+          },
+          "observationClass": {
+            "not": {
+              "const": "recorded-photo"
+            }
+          }
+        },
+        "required": [
+          "dedicatedOpenClaw",
+          "observationClass"
+        ]
+      },
+      "then": {
+        "properties": {
+          "evidenceScope": {
+            "const": "openshell-enforced-dedicated"
+          },
+          "executionMode": {
+            "const": "openshell-captured"
+          },
+          "photographicRecognition": {
+            "const": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "executionMode": {
+            "const": "recorded-photograph"
+          }
+        },
+        "required": [
+          "executionMode"
+        ]
+      },
+      "then": {
+        "properties": {
+          "dedicatedOpenClaw": {
+            "const": true
+          },
+          "photographicRecognition": {
+            "const": true
+          },
+          "observationClass": {
+            "const": "recorded-photo"
+          },
+          "evidenceScope": {
+            "const": "recorded-photo"
+          },
+          "trustedExecution": {
+            "const": true
+          },
+          "hostVerified": {
+            "const": true
           }
         }
       }

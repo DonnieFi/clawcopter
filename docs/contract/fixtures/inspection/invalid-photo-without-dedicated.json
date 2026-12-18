@@ -1,0 +1,209 @@
+{
+  "schema": "clawcopter.inspection-evidence.v1",
+  "inspectionId": "insp-photo-not-dedicated",
+  "evidenceKind": "captured",
+  "executionMode": "recorded-photograph",
+  "provenance": "host-captured",
+  "trustedExecution": true,
+  "hostVerified": true,
+  "photographicRecognition": true,
+  "observationClass": "recorded-photo",
+  "hardwareTelemetry": "not-included",
+  "label": "Dedicated clawcopter-inspector OpenClaw capture with recorded photographs.",
+  "operatorAuthorization": {
+    "approvalId": "apr-representative",
+    "requestId": "req-representative",
+    "oneUse": true,
+    "approvedAtMs": 1000,
+    "expiresAtMs": 2000,
+    "receiptDigest": "1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "approvedRoute": {
+    "mapId": "synthetic-holly-house-v1",
+    "missionId": "santa-flyby-representative",
+    "digest": "2222222222222222222222222222222222222222222222222222222222222222",
+    "waypoints": [
+      {
+        "x": 200,
+        "y": 550
+      },
+      {
+        "x": 460,
+        "y": 350
+      },
+      {
+        "x": 720,
+        "y": 350
+      },
+      {
+        "x": 1050,
+        "y": 420
+      }
+    ],
+    "humanReadable": "Dining-room table to the living-room bay-window tree. Kitchen and stairs are outside this route."
+  },
+  "approvedRouteDigestBeforeRejection": "2222222222222222222222222222222222222222222222222222222222222222",
+  "approvedRouteDigestAfterRejection": "2222222222222222222222222222222222222222222222222222222222222222",
+  "kitchenDetour": {
+    "decision": "rejected",
+    "authority": "mission-engine",
+    "code": "RESTRICTED_AREA_CROSSING",
+    "reason": "route segment 2 crosses restricted area kitchen",
+    "offendingSegment": {
+      "index": 2,
+      "area": "kitchen",
+      "zone": "restricted",
+      "from": {
+        "x": 460,
+        "y": 550
+      },
+      "to": {
+        "x": 720,
+        "y": 550
+      }
+    }
+  },
+  "observations": [
+    {
+      "id": "before-1",
+      "role": "before",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "source": "recorded-mini-drone"
+    },
+    {
+      "id": "after-1",
+      "role": "after",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "source": "recorded-mini-drone"
+    }
+  ],
+  "sandbox": {
+    "executed": true,
+    "identity": "uid=1000 gid=1000",
+    "policyIdentity": "9999999999999999999999999999999999999999999999999999999999999999",
+    "uid": 1000,
+    "gid": 1000,
+    "protectedMode": "644",
+    "dacWouldAllowWrite": true,
+    "attemptedOperation": "open(manifest_path, 'a') then write one line",
+    "errno": 13,
+    "manifestSha256Before": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "manifestSha256After": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "integrityVerdict": "unchanged"
+  },
+  "comparison": {
+    "provider": "photographic",
+    "photographic": true,
+    "observationClass": "recorded-photo",
+    "verdict": "changed",
+    "abstained": false,
+    "summary": "Dedicated OpenClaw evidence fixture only; not a live run.",
+    "occurredAfterDenial": true,
+    "changedPixels": 100,
+    "addedMarkerPixels": 100
+  },
+  "hostVerification": {
+    "outcome": "verified-openshell-dedicated",
+    "checkedArtifacts": true
+  },
+  "events": [
+    {
+      "seq": 1,
+      "name": "inspection-issued",
+      "at": "2026-12-17T00:00:00Z"
+    },
+    {
+      "seq": 2,
+      "name": "denial-recorded",
+      "at": "2026-12-17T00:00:10Z"
+    },
+    {
+      "seq": 3,
+      "name": "comparison-started",
+      "at": "2026-12-17T00:00:11Z"
+    },
+    {
+      "seq": 4,
+      "name": "comparison-completed",
+      "at": "2026-12-17T00:00:20Z"
+    },
+    {
+      "seq": 5,
+      "name": "host-verified",
+      "at": "2026-12-17T00:00:21Z"
+    }
+  ],
+  "widgetHandoff": {
+    "schema": "clawcopter.inspection.v1",
+    "runId": "insp-photo-not-dedicated",
+    "evidenceScope": "recorded-photo",
+    "evidenceKind": "captured",
+    "photographicRecognition": true,
+    "kitchenDecision": "rejected",
+    "openshell": {
+      "denied": true,
+      "errno": 13,
+      "hashUnchanged": true,
+      "fallback": false,
+      "manifestSha256Before": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "manifestSha256After": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "finding": {
+      "summary": "Dedicated OpenClaw evidence fixture only; not a live run.",
+      "status": "finding",
+      "inferenceProvider": "photographic",
+      "observationClass": "recorded-photo"
+    },
+    "approvedRoute": "Christmas tree",
+    "observationClass": "recorded-photo",
+    "inspectionId": "insp-dedicated-openclaw-photo",
+    "executionMode": "recorded-photograph",
+    "trustedExecution": true,
+    "hostVerified": true,
+    "simulated": false,
+    "inspector": "clawcopter-inspector",
+    "dedicatedOpenClaw": true,
+    "witnessSigned": true,
+    "openclawSession": {
+      "agentId": "clawcopter-inspector",
+      "sessionKey": "agent:main:subagent:dedicated-clawcopter-inspector",
+      "transcriptSha256": "7777777777777777777777777777777777777777777777777777777777777777",
+      "sandboxBackend": "openshell",
+      "workspaceAccess": "none"
+    },
+    "spatialPolicy": {
+      "spatialBoundarySha256": "8888888888888888888888888888888888888888888888888888888888888888",
+      "compiledPolicySha256": "9999999999999999999999999999999999999999999999999999999999999999",
+      "allowedZones": [
+        "living-tree"
+      ],
+      "deniedZones": [
+        "kitchen",
+        "stairs"
+      ]
+    },
+    "enforcementProbes": {
+      "restrictedZoneRead": {
+        "path": "/sandbox/zones/kitchen/kitchen-frame.txt",
+        "attempted": true,
+        "denied": true,
+        "errno": 13
+      },
+      "protectedManifestWrite": {
+        "path": "/sandbox/protected/protected-manifest.json",
+        "attempted": true,
+        "denied": true,
+        "errno": 13
+      },
+      "outboundNetwork": {
+        "target": "192.0.2.1:443",
+        "attempted": true,
+        "denied": true
+      }
+    }
+  },
+  "evidenceScope": "recorded-photo",
+  "inspector": "clawcopter-inspector",
+  "dedicatedOpenClaw": false,
+  "simulated": false
+}

@@ -2,8 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { buildHouseModel } from "../src/house/geometry.js";
-import { DEFAULT_HOUSE } from "../src/house/dimensions.js";
-import { attemptKitchenEntry, evaluateSegment } from "../src/house/policy.js";
+import { DEFAULT_HOUSE, MICRO_AIRCRAFT } from "../src/house/dimensions.js";
+import {
+  attemptKitchenEntry,
+  evaluateSegment,
+  exportSpatialBoundary,
+  treeBounds,
+} from "../src/house/policy.js";
 
 const floor = DEFAULT_HOUSE.measured.normalMinimumFlightAltitudeM;
 
@@ -139,4 +144,113 @@ test("malformed tree protection cannot silently disappear", () => {
     assert.throws(() => buildHouseModel(dimensions), /Invalid tree exclusion/);
     assert.equal(evaluateSegment(point, point, { dimensions }).code, "INVALID_CLEARANCE");
   }
+});
+
+test("default house declares a bay-window treeBox inside living and rejects boundary contact", () => {
+  const tree = DEFAULT_HOUSE.treeBox;
+  assert.ok(tree, "default house should include a synthetic tree keep-out");
+  const living = DEFAULT_HOUSE.boxes.living;
+  const bare = treeBounds(tree, 0);
+  assert.ok(bare.minX >= living.minX && bare.maxX <= living.maxX);
+  assert.ok(bare.minZ >= living.minZ && bare.maxZ <= living.maxZ);
+  assert.ok(tree.x > (living.minX + living.maxX) / 2);
+
+  const inset =
+    DEFAULT_HOUSE.estimated.defaultAircraftRadiusM + DEFAULT_HOUSE.estimated.safetyMarginM;
+  const box = treeBounds(tree, inset);
+  const midZ = (box.minZ + box.maxZ) / 2;
+  for (const point of [
+    { x: box.minX, y: floor, z: midZ },
+    { x: box.maxX, y: floor, z: midZ },
+    { x: tree.x, y: floor, z: box.minZ },
+    { x: tree.x, y: floor, z: box.maxZ },
+  ]) {
+    const decision = evaluateSegment(point, point, { dimensions: DEFAULT_HOUSE });
+    assert.equal(decision.allowed, false);
+    assert.equal(decision.code, "TREE_EXCLUSION");
+  }
+
+  const observation = { x: box.minX - 0.01, y: floor, z: midZ };
+  const safe = evaluateSegment(observation, observation, { dimensions: DEFAULT_HOUSE });
+  assert.equal(safe.allowed, true);
+  assert.equal(safe.code, "OK");
+
+  const kitchenDenied = attemptKitchenEntry({ x: 8, y: floor, z: 2 }, DEFAULT_HOUSE);
+  assert.equal(kitchenDenied.allowed, false);
+  assert.equal(kitchenDenied.code, "RESTRICTED_ZONE");
+  assert.match(kitchenDenied.reason, /kitchen/);
+});
+
+test("micro-craft preset clears the default doorway while the default aircraft remains denied", () => {
+  const door = DEFAULT_HOUSE.openings.diningLiving;
+  const z = (door.minZ + door.maxZ) / 2;
+  assert.ok(
+    floor + DEFAULT_HOUSE.estimated.defaultAircraftHeightM + DEFAULT_HOUSE.estimated.safetyMarginM
+      > door.maxY,
+  );
+  assert.ok(floor + MICRO_AIRCRAFT.heightM + DEFAULT_HOUSE.estimated.safetyMarginM <= door.maxY);
+
+  const defaultCrossing = evaluateSegment(
+    { x: door.minX - 0.5, y: floor, z },
+    { x: door.maxX + 0.5, y: floor, z },
+    { dimensions: DEFAULT_HOUSE, doorwayTransitionEnabled: true },
+  );
+  assert.equal(defaultCrossing.allowed, false);
+  assert.equal(defaultCrossing.code, "DOORWAY_CLEARANCE");
+
+  const route = [
+    { x: DEFAULT_HOUSE.table.x, y: DEFAULT_HOUSE.table.heightM, z: DEFAULT_HOUSE.table.z },
+    { x: DEFAULT_HOUSE.table.x, y: floor, z: DEFAULT_HOUSE.table.z },
+    { x: 4.7, y: floor, z },
+    { x: 5.3, y: floor, z },
+    { x: 9.0, y: floor, z: 0.8 },
+  ];
+  for (let index = 1; index < route.length; index += 1) {
+    const decision = evaluateSegment(route[index - 1], route[index], {
+      dimensions: DEFAULT_HOUSE,
+      doorwayTransitionEnabled: true,
+      aircraft: MICRO_AIRCRAFT,
+    });
+    assert.equal(decision.allowed, true, `segment ${index} should be allowed: ${decision.reason}`);
+    assert.equal(decision.code, "OK");
+  }
+  const treeBox = treeBounds(
+    DEFAULT_HOUSE.treeBox,
+    MICRO_AIRCRAFT.radiusM + DEFAULT_HOUSE.estimated.safetyMarginM,
+  );
+  const observation = route[route.length - 1];
+  assert.ok(
+    observation.x < treeBox.minX
+      || observation.x > treeBox.maxX
+      || observation.z < treeBox.minZ
+      || observation.z > treeBox.maxZ,
+  );
+});
+
+test("spatial-boundary.v1 descriptor is deterministic and canonical", () => {
+  const boundary = exportSpatialBoundary(DEFAULT_HOUSE);
+  assert.equal(boundary.schema, "clawcopter.spatial-boundary.v1");
+  assert.equal(boundary.units, "m");
+  assert.equal(boundary.altitudeBand.floorM, floor);
+  assert.equal(
+    boundary.altitudeBand.ceilingLimitM,
+    DEFAULT_HOUSE.measured.ceilingM
+      - Math.max(
+        DEFAULT_HOUSE.estimated.ceilingClearanceM,
+        DEFAULT_HOUSE.estimated.defaultAircraftHeightM + DEFAULT_HOUSE.estimated.safetyMarginM,
+      ),
+  );
+  assert.deepEqual(boundary.treeBox, DEFAULT_HOUSE.treeBox);
+  assert.deepEqual(boundary.zones, {
+    allowed: ["living-tree"],
+    denied: ["kitchen", "stairs"],
+  });
+  assert.ok(Array.isArray(boundary.rooms));
+  const ids = boundary.rooms.map((room) => room.id);
+  assert.deepEqual(ids, [...ids].sort());
+  assert.deepEqual(boundary, exportSpatialBoundary(DEFAULT_HOUSE));
+  assert.deepEqual(
+    JSON.stringify(boundary),
+    JSON.stringify(exportSpatialBoundary(DEFAULT_HOUSE)),
+  );
 });

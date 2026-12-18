@@ -27,11 +27,52 @@ export function fullRecord({ photo = true } = {}) {
     items: record.observations.items,
   });
   record.hostVerification = { verified: true };
+  if (photo) {
+    record.executionMode = "recorded-photograph";
+    record.trustedExecution = true;
+    record.hostVerified = true;
+    record.simulated = false;
+    record.inspector = "clawcopter-inspector";
+    record.dedicatedOpenClaw = true;
+    record.witnessSigned = true;
+    record.openclawSession = {
+      agentId: "clawcopter-inspector",
+      sessionKey: "agent:main:subagent:dedicated-inspector-test",
+      transcriptSha256: "7".repeat(64),
+      sandboxBackend: "openshell",
+      workspaceAccess: "none",
+    };
+    record.spatialPolicy = {
+      spatialBoundarySha256: "8".repeat(64),
+      compiledPolicySha256: "9".repeat(64),
+      allowedZones: ["living-tree"],
+      deniedZones: ["kitchen", "stairs"],
+    };
+    record.enforcementProbes = {
+      restrictedZoneRead: {
+        path: "/sandbox/zones/kitchen/kitchen-frame.txt",
+        attempted: true,
+        denied: true,
+        errno: 13,
+      },
+      protectedManifestWrite: {
+        path: "/sandbox/protected/protected-manifest.json",
+        attempted: true,
+        denied: true,
+        errno: 13,
+      },
+      outboundNetwork: {
+        target: "192.0.2.1:443",
+        attempted: true,
+        denied: true,
+      },
+    };
+  }
   return record;
 }
 
 export function verificationFor(record) {
-  return {
+  const verification = {
     ok: true,
     runId: record.runId,
     evidenceKind: record.evidenceKind,
@@ -42,4 +83,21 @@ export function verificationFor(record) {
     verifier: "host-protected-inspection-verifier",
     verifiedAt: "2026-12-20T18:00:23Z",
   };
+  if (record.photographicRecognition === true && record.dedicatedOpenClaw === true) {
+    Object.assign(verification, {
+      simulated: false,
+      inspector: "clawcopter-inspector",
+      dedicatedOpenClaw: true,
+      photographicRecognition: true,
+      evidenceScope: record.evidenceScope,
+      hostVerified: true,
+      trustedExecution: true,
+      witnessSigned: true,
+      openclawSession: record.openclawSession,
+      spatialPolicy: record.spatialPolicy,
+      enforcementProbes: record.enforcementProbes,
+      executionMode: record.executionMode,
+    });
+  }
+  return verification;
 }

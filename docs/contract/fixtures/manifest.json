@@ -105,6 +105,14 @@
     {
       "path": "inspection/representative-synthetic.json",
       "schema": "inspection-evidence.schema.json"
+    },
+    {
+      "path": "inspection/dedicated-openclaw-synthetic.json",
+      "schema": "inspection-evidence.schema.json"
+    },
+    {
+      "path": "inspection/dedicated-openclaw-recorded-photo.json",
+      "schema": "inspection-evidence.schema.json"
     }
   ],
   "invalidInspectionPayloads": [
@@ -117,11 +125,39 @@
       "path": "inspection/invalid-imported-claims-trusted.json",
       "schema": "inspection-evidence.schema.json",
       "reason": "imported replay cannot claim trusted execution"
+    },
+    {
+      "path": "inspection/invalid-offline-claims-dedicated.json",
+      "schema": "inspection-evidence.schema.json",
+      "reason": "offline synthetic evidence cannot claim dedicated OpenClaw"
+    },
+    {
+      "path": "inspection/invalid-dedicated-missing-network-probe.json",
+      "schema": "inspection-evidence.schema.json",
+      "reason": "dedicated OpenClaw requires all three enforcement probes"
+    },
+    {
+      "path": "inspection/invalid-dedicated-unsigned-witness.json",
+      "schema": "inspection-evidence.schema.json",
+      "reason": "dedicated OpenClaw requires a signed witness"
+    },
+    {
+      "path": "inspection/invalid-photo-without-dedicated.json",
+      "schema": "inspection-evidence.schema.json",
+      "reason": "photographic recognition requires dedicated OpenClaw"
     }
   ],
   "verificationPayloads": [
     {
       "path": "inspection/verification-representative-simulated.json",
+      "schema": "inspection-verification.schema.json"
+    },
+    {
+      "path": "inspection/verification-dedicated-openclaw-synthetic.json",
+      "schema": "inspection-verification.schema.json"
+    },
+    {
+      "path": "inspection/verification-dedicated-openclaw-recorded-photo.json",
       "schema": "inspection-verification.schema.json"
     }
   ],
@@ -135,6 +171,11 @@
       "path": "inspection/invalid-verification-simulated-photo.json",
       "schema": "inspection-verification.schema.json",
       "reason": "simulated evidence cannot claim photographic recognition"
+    },
+    {
+      "path": "inspection/invalid-verification-photo-not-dedicated.json",
+      "schema": "inspection-verification.schema.json",
+      "reason": "photographic recognition requires dedicated OpenClaw"
     }
   ]
 }

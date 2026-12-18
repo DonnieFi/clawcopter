@@ -119,6 +119,27 @@ const WIDGET_CSS = `
 .cc-telemetry__status[data-state="unavailable"] { border-color: #6b7280; background: #f9fafb; color: #374151; }
 .cc-telemetry__state-label { display: block; font-weight: 800; letter-spacing: 0.04em; }
 .cc-telemetry__state-detail { display: block; margin-top: 2px; }
+.cc-telemetry__source-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.cc-telemetry__source-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--cc-border);
+  background: var(--cc-bg);
+  color: var(--cc-muted);
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.cc-telemetry__source-chip[data-kind="live"] { color: #14532d; background: #f0fdf4; border-color: #15803d; }
+.cc-telemetry__source-chip[data-kind="sim"] { color: #78350f; background: #fffbeb; border-color: #b45309; }
+.cc-telemetry__source-chip[data-kind="fixture"] { color: #78350f; background: #fffbeb; border-color: #b45309; border-style: dashed; }
+.cc-telemetry__source-chip[data-kind="offline"] { color: #7f1d1d; background: #fef2f2; border-color: #b91c1c; }
+.cc-telemetry__source-chip[data-kind="stale"] { color: #713f12; background: #fefce8; border-color: #a16207; }
 .cc-telemetry__hero {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
@@ -188,6 +209,9 @@ const WIDGET_CSS = `
   background: var(--cc-bg);
   font-size: 0.7rem;
   font-variant-numeric: tabular-nums;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .cc-telemetry__graphic-note { margin: 0; font-size: 0.68rem; color: var(--cc-muted); }
 .cc-telemetry__groups {
@@ -228,16 +252,134 @@ const WIDGET_CSS = `
 .cc-compare div { display: grid; background: #091421; border-radius: 10px; overflow: hidden; }
 .cc-compare img { grid-area: 1 / 1; width: 100%; height: clamp(180px, 45vw, 440px); object-fit: contain; }
 .cc-compare input, .cc-house-scrubber { accent-color: #2dd4bf; width: 100%; margin: 8px 0; }
-.cc-house-controls button, .cc-house-controls select { border: 1px solid #34526a; border-radius: 7px; padding: 6px 10px; background: #102436; color: #e2edf6; cursor: pointer; }
-.cc-house-controls .cc-house-play, .cc-house-controls .cc-house-show { background: #10665f; color: white; }
-.cc-house-controls .cc-house-kitchen { color: #ffc7be; border-color: #a95953; }
-.cc-house-toggle, .cc-house-field { display: inline-flex; gap: 5px; align-items: center; }
-.cc-house-panel { display: grid; gap: 8px; border: 1px solid var(--cc-border); border-radius: 10px; padding: 10px; min-width: 0; }
-.cc-house-scene { min-height: 320px; height: clamp(320px, 42vw, 520px); overflow: hidden; }
-.cc-house-controls, .cc-house-toggles { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.cc-house-button, .cc-house-speed, .cc-house-view { font: inherit; }
-.cc-house-canvas, .cc-house-fallback { width: 100%; min-height: 280px; border-radius: 8px; background: #eef2f4; }
+.cc-house-button, .cc-house-speed, .cc-house-view, .cc-house-controls button, .cc-house-controls select {
+  font: inherit;
+  color: var(--cc-fg);
+  background: var(--cc-bg);
+  border: 1px solid var(--cc-border);
+  border-radius: 7px;
+  padding: 6px 10px;
+  min-width: 0;
+  max-width: 100%;
+  cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cc-house-controls .cc-house-play, .cc-house-controls .cc-house-show,
+.cc-house-button.cc-house-play, .cc-house-button.cc-house-show {
+  background: var(--cc-accent);
+  border-color: var(--cc-accent);
+  color: #ffffff;
+}
+.cc-house-controls .cc-house-kitchen, .cc-house-button.cc-house-kitchen {
+  color: #991b1b;
+  border-color: #b91c1c;
+  background: #fef2f2;
+}
+.cc-house-toggle, .cc-house-field { display: inline-flex; gap: 5px; align-items: center; min-width: 0; max-width: 100%; font-size: 0.78rem; overflow-wrap: anywhere; }
+.cc-house-field select { min-width: 0; max-width: 100%; }
+.cc-house-panel {
+  box-sizing: border-box;
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--cc-border);
+  border-radius: 10px;
+  padding: 10px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+.cc-house-panel * { box-sizing: border-box; max-width: 100%; }
+.cc-house-panel p { margin: 0; max-width: 100%; overflow-wrap: anywhere; }
+.cc-house-scene { position: relative; min-height: 320px; height: clamp(320px, 42vw, 520px); max-width: 100%; overflow: hidden; }
+.cc-house-controls, .cc-house-toggles { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; max-width: 100%; }
+.cc-house-controls .cc-house-scrubber { flex: 1 1 160px; width: auto; min-width: 0; max-width: 100%; margin: 4px 0; }
+.cc-house-canvas { display: block; width: 100%; max-width: 100%; height: 100%; min-height: 320px; border-radius: 8px; background: #eef2f4; }
+.cc-house-scene[data-fallback="true"] { min-height: 0; height: auto; }
+.cc-house-scene[data-fallback="true"] .cc-house-canvas { display: none; }
+.cc-house-fallback {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  min-height: 0;
+  height: auto;
+  max-height: 100%;
+  padding: 10px;
+  border: 1px solid var(--cc-border);
+  border-radius: 8px;
+  background: #f8fafc;
+  color: var(--cc-fg);
+  overflow: auto;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.cc-house-fallback svg { display: block; width: 100%; max-width: 100%; height: auto; max-height: 230px; }
+.cc-house-fallback-status { margin: 0; font-size: 0.76rem; font-weight: 700; }
+.cc-house-fallback-band { margin: 0; font-size: 0.72rem; font-weight: 800; color: #075985; }
+.cc-house-fallback-denial { margin: 0; font-size: 0.74rem; font-weight: 800; color: #991b1b; }
+.cc-house-legend { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; min-width: 0; max-width: 100%; }
+.cc-house-legend-title { font-size: 0.64rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--cc-muted); }
+.cc-house-legend-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.cc-house-legend-chip[data-zone="allowed"] { color: #065f46; background: #ecfdf5; border-color: #059669; }
+.cc-house-legend-chip[data-zone="denied"] { color: #991b1b; background: #fef2f2; border-color: #dc2626; }
+.cc-house-legend-chip[data-zone="excluded"] { color: #1f2937; background: #e5e7eb; border-color: #4b5563; }
+.cc-house-legend-chip[data-zone="keep-out"] { color: #7c2d12; background: #fff7ed; border-color: #c2410c; }
+.cc-house-legend-chip[data-zone="band"] { color: #075985; background: #f0f9ff; border-color: #0284c7; }
+.cc-house-overlay { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.cc-house-overlay-band {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  padding: 3px 8px;
+  border: 2px solid #38bdf8;
+  border-radius: 6px;
+  background: rgba(8, 24, 38, 0.92);
+  color: #e0f2fe;
+  font-size: 0.68rem;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.cc-house-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 2px 7px;
+  border: 2px solid;
+  border-radius: 5px;
+  background: rgba(8, 18, 28, 0.92);
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  line-height: 1.25;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  will-change: transform;
+}
+.cc-house-label[data-zone="allowed"] { border-color: #34d399; color: #d1fae5; }
+.cc-house-label[data-zone="denied"] { border-color: #ff4d4d; color: #ffe4e6; background: rgba(70, 6, 10, 0.94); }
+.cc-house-label[data-zone="excluded"] { border-color: #cbd5e1; color: #f1f5f9; }
+.cc-house-label[data-zone="keep-out"] { border-color: #fb923c; color: #ffedd5; }
 .cc-house-reconstruction-label, .cc-house-command-status, .cc-house-time-status { margin: 0; font-size: 0.82rem; }
+.cc-house-status { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .cc-telemetry__connection {
   border: 1px solid var(--cc-border);
   border-radius: 10px;
@@ -245,6 +387,10 @@ const WIDGET_CSS = `
   background: var(--cc-soft);
   display: grid;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
 }
 .cc-telemetry__connection[data-state="offline"] { border-color: #b91c1c; }
 .cc-telemetry__connection[data-state="stale"] { border-color: #a16207; }
@@ -265,10 +411,33 @@ const WIDGET_CSS = `
 .cc-telemetry__connection-list {
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 6px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  gap: 8px 14px;
+  align-items: start;
+  min-width: 0;
 }
-.cc-telemetry__connection-list .cc-telemetry__reading { justify-content: space-between; }
+.cc-telemetry__connection-list .cc-telemetry__reading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  align-items: start;
+  justify-content: start;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid var(--cc-border);
+  border-radius: 7px;
+  background: var(--cc-bg);
+}
+.cc-telemetry__connection-list .cc-telemetry__reading dt {
+  font-size: 0.66rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.cc-telemetry__connection-list .cc-telemetry__reading dd {
+  font-size: 0.78rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
 .cc-telemetry__graphic,
 .cc-telemetry__instruments,
 .cc-telemetry__camera {
@@ -445,8 +614,8 @@ const WIDGET_CSS = `
 }
 .cc-telemetry__camera-frame {
   position: relative;
-  min-height: 110px;
-  aspect-ratio: 16 / 9;
+  min-height: 0;
+  aspect-ratio: auto;
   border: 1px solid var(--cc-hud-line, var(--cc-border));
   border-radius: 6px;
   background:
@@ -458,21 +627,23 @@ const WIDGET_CSS = `
       transparent 6px
     ),
     rgba(2, 8, 12, 0.85);
-  display: grid;
-  place-content: center;
-  text-align: center;
-  gap: 4px;
-  padding: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 4px 10px;
+  padding: 8px 10px;
   color: var(--cc-hud-muted, #8ab4c2);
 }
 .cc-telemetry__camera-title {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.76rem;
+  font-size: 0.68rem;
   font-weight: 700;
   letter-spacing: 0.1em;
   color: var(--cc-hud-fg, #d1fae5);
 }
-.cc-telemetry__camera-sub { font-size: 0.68rem; max-width: 34ch; }
+.cc-telemetry__camera-sub { font-size: 0.64rem; max-width: none; }
 .cc-telemetry__inspection {
   grid-template-columns: minmax(0, 1fr);
   overflow-wrap: anywhere;
@@ -805,6 +976,9 @@ const WIDGET_CSS = `
     white-space: normal;
     overflow-wrap: anywhere;
   }
+  .cc-house-label { font-size: 0.58rem; padding: 1px 4px; }
+  .cc-house-overlay-band { font-size: 0.6rem; }
+  .cc-house-scene { height: clamp(260px, 48vw, 420px); min-height: 260px; }
 }
 @media (max-width: 420px) {
   .cc-telemetry__hero,
@@ -865,6 +1039,48 @@ function updateStatus(status, view) {
   status.status.setAttribute("data-state", view.state);
   status.label.textContent = view.stateLabel;
   status.detail.textContent = view.stateDetail;
+}
+
+function updateSourceProvenance(provenance, { fixture, state }) {
+  if (!provenance) return;
+  let chips;
+  if (fixture) {
+    chips = [
+      ["SYNTHETIC FIXTURE", "fixture"],
+      ["SIMULATED MOTION", "sim"],
+      ["NO HARDWARE", "fixture"],
+    ];
+  } else if (state === "fresh") {
+    chips = [
+      ["LIVE DEVICE", "live"],
+      ["SIMULATED MOTION", "sim"],
+    ];
+  } else if (state === "stale") {
+    chips = [
+      ["STALE TELEMETRY · NOT CURRENT", "stale"],
+      ["SIMULATED MOTION", "sim"],
+    ];
+  } else if (state === "offline") {
+    chips = [
+      ["OFFLINE · LAST KNOWN", "offline"],
+      ["SIMULATED MOTION", "sim"],
+    ];
+  } else {
+    chips = [
+      ["NO TELEMETRY", "offline"],
+      ["SIMULATED MOTION", "sim"],
+    ];
+  }
+  const doc = provenance.ownerDocument;
+  provenance.replaceChildren(
+    ...chips.map(([label, kind]) => {
+      const chip = element(doc, "span", "cc-telemetry__source-chip", label);
+      chip.setAttribute("data-kind", kind);
+      return chip;
+    }),
+  );
+  provenance.setAttribute("data-mode", fixture ? "fixture" : "live");
+  provenance.setAttribute("data-state", fixture ? "fixture" : state);
 }
 
 function createGroup(doc, titleId, extraClass) {
@@ -1876,6 +2092,7 @@ function createCamera(doc, titleId) {
   const panel = element(doc, "section", "cc-telemetry__camera");
   panel.setAttribute("aria-labelledby", titleId);
   panel.setAttribute("data-reserved", "true");
+  panel.setAttribute("data-compact", "true");
   const head = element(doc, "div", "cc-telemetry__camera-head");
   const headTitle = element(doc, "span", null, "CAMERA VIEWPORT — RESERVED");
   headTitle.id = titleId;
@@ -2152,6 +2369,9 @@ function buildCommonLayout(doc, rootTitleId, housePlan) {
   heading.append(eyebrow, title);
   const banner = element(doc, "div", "cc-telemetry__banner");
   banner.setAttribute("role", "note");
+  const provenance = element(doc, "div", "cc-telemetry__source-chips");
+  provenance.setAttribute("role", "note");
+  provenance.setAttribute("aria-label", "Telemetry provenance");
   const status = createStatus(doc);
   const connection = createConnection(doc, `${rootTitleId}-connection`);
   const hero = element(doc, "div", "cc-telemetry__hero");
@@ -2206,6 +2426,7 @@ function buildCommonLayout(doc, rootTitleId, housePlan) {
   root.append(
     heading,
     banner,
+    provenance,
     recordings,
     status.status,
     connection.panel,
@@ -2221,6 +2442,7 @@ function buildCommonLayout(doc, rootTitleId, housePlan) {
   return {
     root,
     banner,
+    provenance,
     status,
     connection,
     graphic,
@@ -2277,6 +2499,7 @@ function mountFixtureWidget(container, context, doc, layout, requestedFixture) {
     const view = buildFixtureView(telemetry, now);
     layout.banner.textContent = view.sourceBanner;
     updateStatus(layout.status, view);
+    updateSourceProvenance(layout.provenance, { fixture: true, state: view.state });
     updateConnection(layout.connection, view.connection);
     fillGroup(layout.board, view.diagnostics);
     fillGroup(layout.simulation, view.simulation);
@@ -2347,11 +2570,13 @@ function mountFixtureWidget(container, context, doc, layout, requestedFixture) {
     layout.inspection.controls.append(rehearsalControl);
     layout.inspection.rehearsalActive = true;
     layout.inspection.rehearsalRecord = buildSyntheticInspectionRecord(requestedStage);
-    rehearsalSelect.addEventListener("change", () => {
+    const onRehearsalChange = () => {
       if (disposed) return;
       layout.inspection.rehearsalRecord = buildSyntheticInspectionRecord(rehearsalSelect.value);
       render();
-    });
+    };
+    rehearsalSelect.addEventListener("change", onRehearsalChange);
+    layout.inspection._rehearsalCleanup = () => rehearsalSelect.removeEventListener("change", onRehearsalChange);
   }
 
   const onSelect = () => {
@@ -2364,17 +2589,21 @@ function mountFixtureWidget(container, context, doc, layout, requestedFixture) {
   };
   select.addEventListener("change", onSelect);
 
+  const signal = context?.signal;
   const timer = setInterval(render, LIVE_POLL_INTERVAL_MS);
   const dispose = () => {
     if (disposed) return;
     disposed = true;
     clearInterval(timer);
     select.removeEventListener("change", onSelect);
+    layout.inspection._rehearsalCleanup?.();
+    if (signal && typeof signal.removeEventListener === "function") {
+      signal.removeEventListener("abort", dispose);
+    }
     layout.disposeRecorded();
     layout.house?.dispose?.();
     layout.root.remove();
   };
-  const signal = context?.signal;
   if (signal && typeof signal.addEventListener === "function") {
     if (signal.aborted) dispose();
     else signal.addEventListener("abort", dispose, { once: true });
@@ -2428,6 +2657,7 @@ function mountLiveWidget(container, context, doc, layout) {
     const view = buildLiveView(snapshot, now);
     layout.banner.textContent = view.banner;
     updateStatus(layout.status, view);
+    updateSourceProvenance(layout.provenance, { fixture: false, state: view.state });
     updateConnection(layout.connection, view.connection);
     fillGroup(layout.board, view.board);
     fillGroup(layout.simulation, view.simulation);

@@ -59,6 +59,6 @@
     ]
   },
   "controlUi": {
-    "entry": "dist/control-ui/d3cc2a879a7720b0d79caf6c283b73499bf8b322a3fe702e02951d335e8e1ef7/index.js"
+    "entry": "dist/control-ui/bdb4e069e4bd8cc25a2522d07b27be7d232a07f84603736518634d41a1a0cc98/index.js"
   }
 }

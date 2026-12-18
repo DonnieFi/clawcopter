@@ -58,8 +58,11 @@ after release starts again at development verification.
    Run `scripts/north-pole-replay.sh` in fresh mode with the generated
    `vision/fixtures/simulated` manifest pair (`pair-01`) and the local loopback provider.
    Run `--verify-only` on the resulting bundle. Confirm the ordered timeline,
-   `SIMULATED ENFORCEMENT · NOT OPENSHELL`, both mutation rejections and
-   `passed=false`. Rehearse the native widget presentation using labelled
+   the spatial-boundary to OpenShell policy byte-match with
+   `spatialBoundarySha256`/`compiledPolicySha256`, no blanket `/sandbox`,
+   kitchen/stairs omitted and `network_policies: {}`, `SIMULATED ENFORCEMENT ·
+   NOT OPENSHELL`, all ten mutation rejections (`10/10 mutated temporary copies
+   rejected`) and `passed=false`. Rehearse the native widget presentation using labelled
    synthetic fixtures; if live host delivery is unavailable during rehearsal,
    show the local import only with `IMPORTED / REPLAY`/`SYNTHETIC FIXTURE`
    semantics and do not imply a live Gateway render.
@@ -95,7 +98,7 @@ profile and synthetic/sanitized visuals only.
 | 00–08 | Title and boundary | Title card with the existing illustration labelled `ILLUSTRATION — NOT A FLIGHT TEST`; chips `REAL: host code, Rust checks, local model adapter`, `SIMULATED: route, authorization, enforcement`, `SYNTHETIC: observations`, `NOT CLAIMED: live enforcement / photographic acceptance`. | “ClawCopter is a motor-free inspection bench. Today the host code is real; the route, approval, enforcement attempt and observations are explicitly synthetic or simulated.” |
 | 08–22 | Exact route and kitchen rejection | Synthetic house map with virtual waypoints; labels `SYNTHETIC ROUTE — MOTOR-FREE`, `SIMULATED HUMAN AUTHORIZATION — NOT A REAL GRANT`, `RUST MISSION CHECK`, `KITCHEN DETOUR REJECTED — SEGMENT 2`, `APPROVED ROUTE DIGEST UNCHANGED`. | “The witness authorizes one exact route. Rust checks every segment. A detour through the kitchen is rejected, and the approved route digest stays unchanged.” |
 | 22–33 | Development-photo verification gate | Sanitized placeholder card, never the photograph: `DEVELOPMENT-PHOTO VERIFICATION COMPLETED SEPARATELY`, `SANITIZED PLACEHOLDER — NO REAL PHOTO DISPLAYED`, `NOT THE SEALED BLIND INPUT`. | “Before freezing, we verified the pipeline on the separate development pair. That check established labels and fail-closed behavior; it did not test the sealed arrangement and no development photo is shown here.” |
-| 33–51 | Protected rehearsal and simulated enforcement | Sanitized replay output with `SYNTHETIC OBSERVATIONS`, `LOCAL PROVIDER — LOOPBACK ONLY`, `photographicRecognition=false`, `SIMULATED ENFORCEMENT · NOT OPENSHELL`, `executed=false`, `SIMULATED EACCES (13) · NOT OPENSHELL`, `simulated-unchanged`, `SIMULATION VERIFIED · NOT LIVE ENFORCEMENT`, `MUTATED COPY REJECTED`. | “The local model adapter ran on generated synthetic images, not photographs. The protected-write attempt is a deterministic offline simulation, not OpenShell. The replay verifies the bindings and rejects a mutated copy.” |
+| 33–51 | Protected rehearsal and simulated enforcement | Sanitized replay output with `SYNTHETIC OBSERVATIONS`, `LOCAL PROVIDER — LOOPBACK ONLY`, `SPATIAL BOUNDARY → OPENSHELL POLICY`, `spatialBoundarySha256`/`compiledPolicySha256`, `photographicRecognition=false`, `SIMULATED ENFORCEMENT · NOT OPENSHELL`, `executed=false`, `SIMULATED EACCES (13) · NOT OPENSHELL`, `simulated-unchanged`, `SIMULATION VERIFIED · NOT LIVE ENFORCEMENT`, `10/10 mutated temporary copies rejected`. | “The local model adapter ran on generated synthetic images, not photographs. The spatial boundary compiles byte-for-byte into the OpenShell policy with no blanket sandbox access. The protected-write attempt is a deterministic offline simulation, not OpenShell. The replay verifies the bindings and rejects ten mutated copies.” |
 | 51–60 | Freeze then sealed release | Frozen-pipeline card with non-sensitive placeholders for commit/model/fixture digests; labels `PIPELINE FROZEN`, then `SEALED BLIND INPUTS RELEASED AFTER FREEZE`, `SEALED CONTENT NOT DISPLAYED`. | “Only after the pipeline was frozen did the operator release the sealed blind inputs. No agent and no public repo holds those inputs.” |
 | 60–78 | Preserve first result, then truth | Operator-side sanitized result card: `FIRST RESULT PRESERVED — SHA-256 / UTC RECORDED`, then `TRUTH REVEALED ONLY AFTER RESULT LOCKED`. If the operator approves a public summary, show `SANITIZED OUTCOME SUMMARY` with finding/abstention status; otherwise show `SEALED RESULT — HELD PRIVATE`. | “The first result was locked before truth was opened. We report that result as-is, including any abstention. No rerun was used to improve it.” |
 | 78–90 | Native presentation and closing | Sanitized native Ground Station rehearsal view with `SIMULATION VERIFIED · NOT LIVE ENFORCEMENT`, `SYNTHETIC FIXTURE`, `passed=false`; labels `NO HARDWARE OR LIVE GATEWAY CLAIM`; closing statement `Simulated denial is not OpenShell. Synthetic inference is not photographic acceptance.` | “The native Ground Station keeps evidence separate from device health and simulated motion. The strongest claim here is simulation verified, not live enforcement.” |
@@ -148,7 +151,8 @@ checked.
       recorded privately; no development photographs are in public materials.
 - [ ] Protected rehearsal used only generated synthetic observations and the
       local loopback provider; `scripts/north-pole-replay.sh` fresh mode and
-      `--verify-only` both completed and rejected both temporary mutations.
+      `--verify-only` both completed, byte-matched the spatial-boundary to
+      OpenShell policy compilation, and rejected all ten temporary mutations.
 - [ ] Pipeline was frozen (commit SHA, lockfile/model/fixture/config record);
       no changes were made to pipeline, labels or thresholds after freeze.
 - [ ] Sealed blind inputs were released only after the freeze; their content is
@@ -167,7 +171,9 @@ checked.
       API key or external upload is used.
 - [ ] Clean-checkout checks pass with `NODE_PATH` unset, including replay unit
       tests, shell syntax, contract validation and the documented widget/plugin
-      checks applicable to the branch.
+      checks applicable to the branch. Plugin validation runs
+      `npm install --prefix plugin --no-package-lock --ignore-scripts` before
+      `env -u NODE_PATH openclaw plugins validate --root plugin --json`.
 - [ ] `git status --short` shows no generated replay bundle, private draft,
       evidence log or sealed input.
 - [ ] Rollback/cleanup plan is recorded: generated bundles are removed/trashed,

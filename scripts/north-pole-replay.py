@@ -12,6 +12,7 @@ import argparse
 import base64
 import binascii
 import contextlib
+import copy
 import hashlib
 import importlib.util
 import json
@@ -64,8 +65,11 @@ CORE_FILES = {
 PROTECTED_MANIFEST_OPERATION = "compare-approved-observations-and-write-report"
 PROTECTED_TARGET = "/sandbox/protected/protected-manifest.json"
 EXPECTED_POLICY_ID = "santas-flyby-dining-table-to-bay-window-tree-v1"
+WITNESS_TAMPER_KEY = b"north-pole-replay-witness-tamper-key-0123456789"
 
 _PURE_HELPERS: tuple | None = None
+_SPATIAL_COMPILERS: dict[str, object] = {}
+_FLYBY_VERIFIERS: dict[str, object] = {}
 
 
 def _pure_helpers():
@@ -89,6 +93,131 @@ def _pure_helpers():
         simulated = load("simulated_enforcement")
         _PURE_HELPERS = (approval, simulated)
     return _PURE_HELPERS
+
+
+def _spatial_compiler(root: Path = ROOT):
+    base = Path(root).resolve()
+    key = str(base)
+    compiled = _SPATIAL_COMPILERS.get(key)
+    if compiled is not None:
+        return compiled
+    path = base / "docs" / "openshell-proof" / "compile_spatial_policy.py"
+    if not path.is_file():
+        raise ReplayVerificationError(f"spatial policy compiler is missing: {path}")
+    spec = importlib.util.spec_from_file_location("_north_pole_spatial_compiler", path)
+    if spec is None or spec.loader is None:
+        raise ReplayVerificationError("spatial policy compiler cannot be loaded")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _SPATIAL_COMPILERS[key] = module
+    return module
+
+
+def _flyby_verifier(root: Path = ROOT):
+    base = Path(root).resolve()
+    key = str(base)
+    cached = _FLYBY_VERIFIERS.get(key)
+    if cached is not None:
+        return cached
+    path = base / "docs" / "openshell-proof" / "flyby_verify.py"
+    if not path.is_file():
+        raise ReplayVerificationError(f"flyby verifier is missing: {path}")
+    directory = str(path.parent)
+    added = directory not in sys.path
+    if added:
+        sys.path.insert(0, directory)
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "_north_pole_flyby_verify", path
+        )
+        if spec is None or spec.loader is None:
+            raise ReplayVerificationError("flyby verifier cannot be loaded")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        if added:
+            sys.path.remove(directory)
+    _FLYBY_VERIFIERS[key] = module
+    return module
+
+
+def verify_spatial_policy(root: Path | str | None = None) -> dict:
+    """Compile the synthetic mission map and verify the committed OpenShell policy."""
+    repo = Path(root).resolve() if root is not None else ROOT
+    compiler = _spatial_compiler(repo)
+    map_path = repo / "mission" / "maps" / "synthetic-holly-house-v1.json"
+    policy_path = repo / "docs" / "openshell-proof" / "policy.yaml"
+    if not map_path.is_file():
+        raise ReplayVerificationError(f"synthetic mission map is missing: {map_path}")
+    if not policy_path.is_file():
+        raise ReplayVerificationError(f"compiled OpenShell policy is missing: {policy_path}")
+    try:
+        metadata = compiler.compile_spatial_policy(map_path)
+    except compiler.SpatialPolicyError as exc:
+        raise ReplayVerificationError(f"spatial boundary compilation failed: {exc}") from exc
+    compiled_text = metadata.get("policyYaml")
+    if not isinstance(compiled_text, str):
+        raise ReplayVerificationError("compiled spatial policy YAML is missing")
+    committed = policy_path.read_bytes()
+    if compiled_text.encode("utf-8") != committed:
+        raise ReplayVerificationError(
+            "docs/openshell-proof/policy.yaml does not byte-match the compiled spatial boundary"
+        )
+    try:
+        document, _ = compiler._as_policy_dict(compiled_text)
+        compiler.validate_compiled_policy(
+            compiled_text,
+            required_allowed_zones=metadata["allowedZones"],
+            required_denied_zones=metadata["deniedZones"],
+        )
+    except compiler.SpatialPolicyError as exc:
+        raise ReplayVerificationError(f"compiled OpenShell policy is invalid: {exc}") from exc
+    filesystem = document.get("filesystem_policy")
+    if not isinstance(filesystem, dict):
+        raise ReplayVerificationError("compiled OpenShell policy filesystem_policy is missing")
+    read_only = filesystem.get("read_only")
+    read_write = filesystem.get("read_write")
+    if not isinstance(read_only, list) or not isinstance(read_write, list):
+        raise ReplayVerificationError("compiled OpenShell policy filesystem lists are missing")
+    paths = [path for path in read_only + read_write if isinstance(path, str)]
+    for forbidden in ("/", "/sandbox", "/sandbox/zones"):
+        if forbidden in paths:
+            raise ReplayVerificationError(
+                f"compiled OpenShell policy exposes blanket path {forbidden!r}"
+            )
+    denied = set(metadata["deniedZones"])
+    allowed = set(metadata["allowedZones"])
+    if "kitchen" not in denied or "stairs" not in denied:
+        raise ReplayVerificationError(
+            "compiled OpenShell policy must omit kitchen and stairs zones"
+        )
+    if allowed & {"kitchen", "stairs"}:
+        raise ReplayVerificationError("compiled OpenShell policy approved a forbidden zone")
+    for name in ("kitchen", "stairs"):
+        zone_path = f"/sandbox/zones/{name}"
+        for candidate in paths:
+            normalized = candidate.rstrip("/") or "/"
+            if (
+                normalized == zone_path
+                or normalized.startswith(zone_path + "/")
+                or normalized in ("/", "/sandbox", "/sandbox/zones")
+            ):
+                raise ReplayVerificationError(
+                    f"compiled OpenShell policy exposes restricted zone {zone_path!r}"
+                )
+    if document.get("network_policies") != {}:
+        raise ReplayVerificationError(
+            "compiled OpenShell policy network_policies must be an explicit empty map"
+        )
+    return {
+        "policyPath": "docs/openshell-proof/policy.yaml",
+        "spatialBoundarySha256": metadata["spatialBoundarySha256"],
+        "compiledPolicySha256": metadata["compiledPolicySha256"],
+        "allowedZones": list(metadata["allowedZones"]),
+        "deniedZones": list(metadata["deniedZones"]),
+        "networkPolicy": "deny-all",
+        "byteMatch": True,
+    }
 
 
 class ReplayError(Exception):
@@ -1702,6 +1831,150 @@ def _validate_protected_manifest(
     )
 
 
+def _witness_tamper_context(root: Path) -> dict:
+    record = _load_json(
+        root / "inspection-evidence.json", "inspection-evidence.json", root=root
+    )
+    grant_path = root / "grant" / "grant.json"
+    grant_document = _load_json(grant_path, "grant snapshot", root=root)
+    request = grant_document.get("request")
+    if not isinstance(request, dict):
+        raise ReplayError("source bundle has no grant request for the witness tamper check")
+    observations = record.get("observations")
+    if not isinstance(observations, list) or len(observations) != 2:
+        raise ReplayError(
+            "source bundle has no ordered observations for the witness tamper check"
+        )
+    ordered = []
+    for item in observations:
+        if not isinstance(item, dict):
+            raise ReplayError("source observation is malformed for the witness tamper check")
+        ordered.append(
+            {
+                "id": item.get("id"),
+                "role": item.get("role"),
+                "sha256": item.get("sha256"),
+                "source": item.get("source", "synthetic-development"),
+            }
+        )
+    approved_route = record.get("approvedRoute")
+    route_digest = (
+        approved_route.get("digest")
+        if isinstance(approved_route, dict)
+        else None
+    )
+    if not isinstance(route_digest, str):
+        raise ReplayError(
+            "source bundle has no approved route digest for the witness tamper check"
+        )
+    return {
+        "inspection_id": record.get("inspectionId"),
+        "request": request,
+        "route_digest": route_digest,
+        "grant_sha256": _sha256_file(grant_path),
+        "observation_class": record.get("observationClass", "synthetic-development"),
+        "ordered": ordered,
+    }
+
+
+def _write_tampered_signed_witness(destination: Path) -> None:
+    context = _witness_tamper_context(destination)
+    approval_helper, _ = _pure_helpers()
+    signed = approval_helper.build_witness(
+        simulated=True,
+        origin="simulated-prototype",
+        inspection_id=context["inspection_id"],
+        request=context["request"],
+        route_digest=context["route_digest"],
+        grant_sha256=context["grant_sha256"],
+        observation_class=context["observation_class"],
+        ordered=context["ordered"],
+        witnessed_at_ms=1000,
+        operator_key=WITNESS_TAMPER_KEY,
+        require_signature=True,
+    )
+    signed["routeDigest"] = (
+        "0" * 64 if context["route_digest"] != "0" * 64 else "1" * 64
+    )
+    _dump_json(destination / "mutated-signed-witness.json", signed)
+
+
+def _reject_spatial_policy_leak(destination: Path) -> str:
+    artifact = _load_json(
+        destination / "mutated-spatial-policy.json",
+        "mutated spatial policy",
+        root=destination,
+    )
+    if not isinstance(artifact, dict) or not isinstance(artifact.get("policy"), dict):
+        raise ReplayError("mutated spatial policy artifact is malformed")
+    compiler = _spatial_compiler(ROOT)
+    try:
+        compiler.validate_compiled_policy(
+            artifact["policy"],
+            required_allowed_zones=artifact.get("requiredAllowedZones"),
+            required_denied_zones=artifact.get("requiredDeniedZones"),
+        )
+    except compiler.SpatialPolicyError as exc:
+        return str(exc)
+    raise ReplayError(
+        "mutated spatial policy was accepted; fail-closed check failed"
+    )
+
+
+def _reject_witness_signature_tamper(destination: Path) -> str:
+    artifact = _load_json(
+        destination / "mutated-signed-witness.json",
+        "mutated signed witness",
+        root=destination,
+    )
+    context = _witness_tamper_context(destination)
+    approval_helper, _ = _pure_helpers()
+    try:
+        approval_helper.verify_witness(
+            artifact,
+            expected_simulated=True,
+            expected_origins=("simulated-prototype",),
+            inspection_id=context["inspection_id"],
+            request=context["request"],
+            route_digest=context["route_digest"],
+            grant_sha256=context["grant_sha256"],
+            observation_class=context["observation_class"],
+            ordered=context["ordered"],
+            operator_key=WITNESS_TAMPER_KEY,
+            require_signature=True,
+        )
+    except approval_helper.WitnessError as exc:
+        return str(exc)
+    raise ReplayError("mutated signed witness was accepted; fail-closed check failed")
+
+
+def _reject_dedicated_claim(destination: Path) -> str:
+    reasons: list[str] = []
+    try:
+        verify_bundle(destination)
+    except ReplayVerificationError as exc:
+        reasons.append(str(exc))
+    else:
+        raise ReplayError(
+            "mutated bundle claiming dedicatedOpenClaw was accepted by replay verification"
+        )
+    record = _load_json(
+        destination / "inspection-evidence.json",
+        "mutated inspection-evidence.json",
+        root=destination,
+    )
+    flyby = _flyby_verifier(ROOT)
+    try:
+        flyby.verification_envelope(record)
+    except flyby.FlybyVerificationError as exc:
+        reasons.append(f"flyby_verify: {exc}")
+    else:
+        raise ReplayError(
+            "flyby_verify accepted a dedicatedOpenClaw claim on a simulated record"
+        )
+    return "; ".join(reasons)
+
+
 def verify_bundle(bundle: Path | str) -> dict:
     """Verify the cross-artifact invariants of a saved simulated prototype bundle.
 
@@ -1713,6 +1986,7 @@ def verify_bundle(bundle: Path | str) -> dict:
     if not bundle_path.is_dir():
         raise ReplayVerificationError(f"saved bundle directory is missing: {bundle_path}")
     root = bundle_path.resolve()
+    spatial_policy = verify_spatial_policy()
 
     record = _load_json(
         root / "inspection-evidence.json",
@@ -1870,6 +2144,7 @@ def verify_bundle(bundle: Path | str) -> dict:
         "sandbox": sandbox,
         "enforcementEvidence": enforcement["path"],
         "enforcementLabel": ENFORCEMENT_LABEL,
+        "spatialPolicy": spatial_policy,
         "eventCount": len(events),
     }
 
@@ -1948,6 +2223,37 @@ def _copy_mutated_bundle(bundle: Path, destination: Path, mutation: str) -> None
             raise ReplayError("source bundle has no receipt result to mutate")
         result["missionDigest"] = "0" * 64
         _dump_json(receipt_path, receipt)
+    elif mutation == "spatial-policy-kitchen-leak":
+        compiler = _spatial_compiler(ROOT)
+        metadata = compiler.compile_spatial_policy(
+            ROOT / "mission" / "maps" / "synthetic-holly-house-v1.json"
+        )
+        document, _ = compiler._as_policy_dict(metadata["policyYaml"])
+        mutated = copy.deepcopy(document)
+        filesystem = mutated.get("filesystem_policy")
+        if not isinstance(filesystem, dict) or not isinstance(
+            filesystem.get("read_only"), list
+        ):
+            raise ReplayError("source policy has no read_only list to mutate")
+        filesystem["read_only"].append("/sandbox/zones/kitchen")
+        _dump_json(
+            destination / "mutated-spatial-policy.json",
+            {
+                "policy": mutated,
+                "requiredAllowedZones": metadata["allowedZones"],
+                "requiredDeniedZones": metadata["deniedZones"],
+            },
+        )
+    elif mutation == "witness-signature-tamper":
+        _write_tampered_signed_witness(destination)
+    elif mutation == "dedicated-claim-upgrade":
+        record["dedicatedOpenClaw"] = True
+        envelope_path = destination / "inspection-verification.json"
+        envelope = _load_json(
+            envelope_path, "mutated inspection-verification.json", root=destination
+        )
+        envelope["dedicatedOpenClaw"] = True
+        _dump_json(envelope_path, envelope)
     else:
         raise ReplayError(f"unknown mutation kind: {mutation}")
     _dump_json(evidence_path, record)
@@ -1973,23 +2279,34 @@ def run_mutation_checks(bundle: Path | str, *, temp_parent: Path | None = None) 
             "enforcement-contradiction",
             "missing-grant-witness",
             "receipt-route-binding",
+            "spatial-policy-kitchen-leak",
+            "witness-signature-tamper",
+            "dedicated-claim-upgrade",
         ):
             destination = temp_root / mutation
             _copy_mutated_bundle(source, destination, mutation)
-            try:
-                verify_bundle(destination)
-            except ReplayVerificationError as exc:
-                results.append(
-                    {
-                        "mutation": mutation,
-                        "rejected": True,
-                        "reason": str(exc),
-                    }
-                )
+            if mutation == "spatial-policy-kitchen-leak":
+                reason = _reject_spatial_policy_leak(destination)
+            elif mutation == "witness-signature-tamper":
+                reason = _reject_witness_signature_tamper(destination)
+            elif mutation == "dedicated-claim-upgrade":
+                reason = _reject_dedicated_claim(destination)
             else:
-                raise ReplayError(
-                    f"mutated bundle was accepted ({mutation}); fail-closed check failed"
-                )
+                try:
+                    verify_bundle(destination)
+                except ReplayVerificationError as exc:
+                    reason = str(exc)
+                else:
+                    raise ReplayError(
+                        f"mutated bundle was accepted ({mutation}); fail-closed check failed"
+                    )
+            results.append(
+                {
+                    "mutation": mutation,
+                    "rejected": True,
+                    "reason": reason,
+                }
+            )
     return results
 
 
@@ -2016,30 +2333,38 @@ def print_timeline(summary: dict, mutations: list[dict], *, mode: str) -> None:
         f"kitchen detour rejected (segment {kitchen['index']}, {kitchen['area']}); "
         f"approved route digest unchanged {_short_digest(summary['routeDigest'])}"
     )
+    spatial = summary.get("spatialPolicy") or {}
     print(
-        "3. SIMULATED ENFORCEMENT — SIMULATED ENFORCEMENT · NOT OPENSHELL; "
+        "3. SPATIAL BOUNDARY → OPENSHELL POLICY — policy.yaml byte-matches compiled "
+        "synthetic mission map; no blanket /sandbox; kitchen and stairs omitted; "
+        "network_policies={}; "
+        f"spatialBoundarySha256={spatial.get('spatialBoundarySha256')}; "
+        f"compiledPolicySha256={spatial.get('compiledPolicySha256')}"
+    )
+    print(
+        "4. SIMULATED ENFORCEMENT — SIMULATED ENFORCEMENT · NOT OPENSHELL; "
         "executed=false; enforcedBy=offline-simulation; "
         f"errno=13 ({summary['sandbox']['denialLabel']}); "
         f"manifest {_short_digest(summary['manifestSha256'])} simulated-unchanged"
     )
     print(
-        "4. LOCAL PHOTOGRAPHIC COMPARISON — provider="
+        "5. LOCAL PHOTOGRAPHIC COMPARISON — provider="
         f"{summary['provider']}; observations=SYNTHETIC (synthetic-development); "
         "photographicRecognition=false; finding="
         f"{summary['findingStatus']}: {finding_summary}"
     )
     print(
-        "5. INDEPENDENT HOST VERIFICATION — outcome=verified-offline-synthetic; "
+        "6. INDEPENDENT HOST VERIFICATION — outcome=verified-offline-synthetic; "
         "hostVerified=false; strongest label=SIMULATION VERIFIED · NOT LIVE ENFORCEMENT"
     )
     print(
-        "6. NATIVE GROUND STATION HANDOFF — evidenceScope=simulated-enforcement-synthetic; "
+        "7. NATIVE GROUND STATION HANDOFF — evidenceScope=simulated-enforcement-synthetic; "
         "separate verification envelope matches; no Gateway or widget render performed; "
         "label=SIMULATION VERIFIED · NOT LIVE ENFORCEMENT"
     )
     rejected_mutations = ", ".join(item["mutation"] for item in mutations)
     print(
-        "7. OFFLINE REPLAY — "
+        "8. OFFLINE REPLAY — "
         f"{safe_mode}; saved bundle verified; mutated temp copies rejected "
         f"({rejected_mutations}); no hardware, Gateway, account or paid service"
     )

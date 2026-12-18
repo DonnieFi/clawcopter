@@ -1,7 +1,7 @@
 // Accessible controls for the reconstructed flight and the simulated kitchen attempt.
 // No three.js and no network access live here; the scene and domain logic are injected.
 
-import { DEFAULT_HOUSE, dimensionsFromPlan } from "./dimensions.js";
+import { DEFAULT_HOUSE, dimensionsFromPlan, flightCeiling } from "./dimensions.js";
 import {
   replayDuration,
   RECONSTRUCTION_LABEL,
@@ -18,6 +18,29 @@ function formatPosition(position) {
   const y = Number.isFinite(position.y) ? position.y.toFixed(2) : "?";
   const z = Number.isFinite(position.z) ? position.z.toFixed(2) : "?";
   return `x ${x} m, y ${y} m, z ${z} m`;
+}
+
+export function altitudeBandLabel(dimensions) {
+  const minimum = Number(dimensions?.measured?.normalMinimumFlightAltitudeM);
+  const ceiling = Number.isFinite(dimensions?.measured?.ceilingM) &&
+    Number.isFinite(dimensions?.estimated?.ceilingClearanceM)
+    ? flightCeiling(dimensions.measured, dimensions.estimated)
+    : NaN;
+  if (!Number.isFinite(minimum) || !Number.isFinite(ceiling)) {
+    return "ALTITUDE BAND (unavailable)";
+  }
+  return `ALTITUDE BAND (${minimum.toFixed(1)}–${ceiling.toFixed(2)} m)`;
+}
+
+export function zoneLegendEntries(dimensions) {
+  return [
+    ["allowed", "DINING (ALLOWED)"],
+    ["allowed", "LIVING (ALLOWED)"],
+    ["denied", "KITCHEN (DENIED)"],
+    ["excluded", "STAIRS (EXCLUDED)"],
+    ["keep-out", "TREE KEEP-OUT"],
+    ["band", altitudeBandLabel(dimensions)],
+  ];
 }
 
 export function mountFlightPanel(container, deps = {}) {
@@ -129,6 +152,16 @@ export function mountFlightPanel(container, deps = {}) {
   const showButton = make("button", "cc-house-button cc-house-show", "Show 3D view");
   showButton.setAttribute("type", "button");
 
+  const legend = make("div", "cc-house-legend");
+  legend.setAttribute("role", "list");
+  legend.setAttribute("aria-label", "House zones and flight volume legend");
+  for (const [zone, text] of zoneLegendEntries(dimensions)) {
+    const chip = make("span", "cc-house-legend-chip", text);
+    chip.setAttribute("role", "listitem");
+    chip.setAttribute("data-zone", zone);
+    legend.appendChild(chip);
+  }
+
   controls.appendChild(playButton);
   controls.appendChild(pauseButton);
   controls.appendChild(restartButton);
@@ -163,6 +196,7 @@ export function mountFlightPanel(container, deps = {}) {
 
   root.appendChild(controls);
   root.appendChild(status);
+  root.appendChild(legend);
   root.appendChild(sceneHost);
   root.appendChild(fallbackNote);
   container.appendChild(root);

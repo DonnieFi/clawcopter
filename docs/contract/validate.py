@@ -294,10 +294,20 @@ def validate_inspection(manifest: dict) -> tuple[int, int]:
         errors = validation_errors(document, entry["schema"])
         if errors:
             fail(f"{entry['path']} should be valid: {format_errors(errors)}")
+        dedicated = document.get("dedicatedOpenClaw") is True
         if document.get("photographicRecognition") is True:
-            fail(f"{entry['path']} must not claim photographic recognition")
-        if document.get("trustedExecution") is True:
-            fail(f"{entry['path']} representative must not claim trusted execution")
+            if not dedicated:
+                fail(f"{entry['path']} photographic recognition requires dedicated OpenClaw")
+            if document.get("observationClass") != "recorded-photo":
+                fail(f"{entry['path']} photographic recognition requires recorded-photo")
+        if document.get("executionMode") == "offline-synthetic" or document.get("simulatedPrototype") is True:
+            if document.get("photographicRecognition") is True or dedicated:
+                fail(f"{entry['path']} offline/simulated evidence cannot claim dedicated or photographic recognition")
+        if not dedicated:
+            if document.get("dedicatedOpenClaw") not in (None, False):
+                fail(f"{entry['path']} dedicatedOpenClaw must be a boolean")
+            if document.get("photographicRecognition") is True:
+                fail(f"{entry['path']} must not claim photographic recognition")
     for entry in invalid:
         path = FIXTURES / entry["path"]
         document = load_json(path)
@@ -318,8 +328,22 @@ def validate_verification(manifest: dict) -> tuple[int, int]:
             fail(f"{entry['path']} should be valid: {format_errors(errors)}")
         if document.get("evidenceKind") == "fixture" and document.get("simulated") is not True:
             fail(f"{entry['path']} fixture envelope must be simulated")
-        if document.get("photographicRecognition") is True and document.get("simulated") is True:
-            fail(f"{entry['path']} simulated envelope cannot claim photographic recognition")
+        if document.get("photographicRecognition") is True:
+            if document.get("simulated") is True:
+                fail(f"{entry['path']} simulated envelope cannot claim photographic recognition")
+            if document.get("dedicatedOpenClaw") is not True:
+                fail(f"{entry['path']} photographic recognition requires dedicated OpenClaw")
+            if document.get("inspector") != "clawcopter-inspector":
+                fail(f"{entry['path']} photographic recognition requires the dedicated inspector")
+            if document.get("finding", {}).get("observationClass") != "recorded-photo":
+                fail(f"{entry['path']} photographic recognition requires recorded-photo")
+        if document.get("dedicatedOpenClaw") is True:
+            if document.get("inspector") != "clawcopter-inspector":
+                fail(f"{entry['path']} dedicated envelope must use the dedicated inspector")
+            if document.get("simulated") is not False:
+                fail(f"{entry['path']} dedicated envelope cannot be simulated")
+            if document.get("evidenceKind") != "captured":
+                fail(f"{entry['path']} dedicated envelope must be captured")
     for entry in invalid:
         path = FIXTURES / entry["path"]
         document = load_json(path)

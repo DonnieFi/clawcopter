@@ -309,6 +309,10 @@ def verify_inspection_evidence(
         raise VerificationError(
             f"manifest schema must be {MANIFEST_SCHEMA}, got {manifest.get('schema')!r}"
         )
+    if manifest.get("dedicatedOpenClaw") is True or manifest.get("inspector") == "clawcopter-inspector":
+        raise VerificationError(
+            "standalone protected-inspection verifier cannot accept a dedicated OpenClaw capture"
+        )
     if manifest.get("simulated") is True or manifest.get("enforcedBy") == "offline-simulation":
         raise VerificationError("manifest carries contradictory simulation claims")
     scope = validate_mission_scope(manifest)
@@ -316,6 +320,16 @@ def verify_inspection_evidence(
 
     report = _load_json(report_path)
     denial = _load_json(denial_path)
+    for name, document in (("report", report), ("denial record", denial)):
+        if (
+            document.get("dedicatedOpenClaw") is True
+            or document.get("inspector") == "clawcopter-inspector"
+            or document.get("photographicRecognition") is True
+        ):
+            raise VerificationError(
+                f"{name} claims dedicated OpenClaw or photographic recognition; "
+                "standalone evidence is locked to dedicatedOpenClaw: false"
+            )
     report_kind = report.get("evidence_kind")
     denial_kind = denial.get("evidence_kind")
     _reject_simulated_markers(report, "report", str(report_kind))
@@ -479,6 +493,13 @@ def ground_station_record(summary: dict) -> dict:
     """
     if summary.get("ok") is not True:
         raise VerificationError("refusing a ground-station record for a failed verification")
+    if (
+        summary.get("dedicatedOpenClaw") is True
+        or summary.get("photographicRecognition") is True
+    ):
+        raise VerificationError(
+            "standalone ground-station record cannot claim dedicated OpenClaw or photographs"
+        )
     kind = summary.get("evidence_kind")
     if kind not in ALLOWED_EVIDENCE_KINDS:
         raise VerificationError("unsupported evidence kind")

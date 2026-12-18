@@ -31,8 +31,9 @@ const COLORS = Object.freeze({
   tableBlue: [0.16, 0.43, 0.86, 0.8],
   tableRing: [0.1, 0.3, 0.72, 0.9],
   path: [0.04, 0.64, 0.95, 0.95],
-  denial: [0.96, 0.12, 0.1, 1],
-  denialEdge: [0.62, 0.04, 0.04, 1],
+  denial: [1, 0.06, 0.04, 1],
+  denialEdge: [0.35, 0.0, 0.0, 1],
+  bandEdge: [0.05, 0.8, 1, 0.95],
   aircraft: "#ff8a1f",
   aircraftTrim: [0.97, 0.95, 0.9, 1],
   aircraftDark: [0.16, 0.17, 0.18, 1],
@@ -1376,6 +1377,7 @@ function addBoundaries(builder, house) {
           builder.addQuad([p.x, y0, p.z], [q.x, y0, q.z], [q.x, y1, q.z], [p.x, y1, p.z], teal);
           builder.addLine([p.x, y0, p.z], [q.x, y0, q.z], tealEdge);
           builder.addLine([p.x, y1, p.z], [q.x, y1, q.z], tealEdge);
+          builder.addLine([p.x, y1, p.z], [q.x, y1, q.z], COLORS.bandEdge);
         }
       }
       const amberTop = Math.min(house.minAltitude, b.maxY - 0.02);
@@ -1399,6 +1401,12 @@ function addBoundaries(builder, house) {
     if (y1 > y0 + 0.02) {
       builder.addBox(b.minX, b.maxX, y0, y1, b.minZ, b.maxZ, teal);
       builder.addEdgeBox(b.minX, b.maxX, y0, y1, b.minZ, b.maxZ, tealEdge);
+      for (const y of [y0, y1]) {
+        builder.addLine([b.minX, y, b.minZ], [b.maxX, y, b.minZ], COLORS.bandEdge);
+        builder.addLine([b.maxX, y, b.minZ], [b.maxX, y, b.maxZ], COLORS.bandEdge);
+        builder.addLine([b.maxX, y, b.maxZ], [b.minX, y, b.maxZ], COLORS.bandEdge);
+        builder.addLine([b.minX, y, b.maxZ], [b.minX, y, b.minZ], COLORS.bandEdge);
+      }
     }
     const amberTop = Math.min(house.minAltitude, b.maxY - 0.02);
     if (amberTop > b.minY + 0.04) {
@@ -1505,20 +1513,84 @@ function addDenial(builder, denial, aircraft) {
   if (!isFinitePoint(requested)) return;
   const start = isFinitePoint(denial.lastPermittedPoint) ? denial.lastPermittedPoint : aircraft;
   if (isFinitePoint(start)) {
-    builder.addLine([start.x, start.y, start.z], [requested.x, requested.y, requested.z], COLORS.denial);
+    const a = [start.x, start.y, start.z];
+    const b = [requested.x, requested.y, requested.z];
+    addTube(builder, a, b, 0.055, COLORS.denial, 14);
+    builder.addLine(a, b, [1, 0.97, 0.94, 1]);
   }
+  // High-contrast denied destination marker: white-edged red cube, vertical
+  // beacon and arrow that read clearly on compressed 1080p video.
+  builder.addCenterBox(
+    { x: requested.x, y: requested.y + 0.42, z: requested.z },
+    { x: 0.055, y: 0.62, z: 0.055 },
+    COLORS.denial,
+    { skipBottom: true },
+  );
+  builder.addCone(
+    requested.x,
+    requested.z,
+    requested.y + 0.73,
+    requested.y + 1.0,
+    0.17,
+    COLORS.denial,
+    14,
+  );
   builder.addCenterBox(
     { x: requested.x, y: requested.y, z: requested.z },
-    { x: 0.19, y: 0.19, z: 0.19 },
-    [0.88, 0.12, 0.1, 0.86],
+    { x: 0.34, y: 0.34, z: 0.34 },
+    [1, 0.96, 0.92, 1],
+    { skipBottom: true },
+  );
+  builder.addCenterBox(
+    { x: requested.x, y: requested.y, z: requested.z },
+    { x: 0.25, y: 0.25, z: 0.25 },
+    COLORS.denial,
     { skipBottom: true },
   );
   builder.addEdgeBox(
-    requested.x - 0.1, requested.x + 0.1,
-    requested.y - 0.1, requested.y + 0.1,
-    requested.z - 0.1, requested.z + 0.1,
+    requested.x - 0.19, requested.x + 0.19,
+    requested.y - 0.19, requested.y + 0.19,
+    requested.z - 0.19, requested.z + 0.19,
     COLORS.denialEdge,
   );
+}
+
+function addTube(builder, a, b, radius, color, segments = 10) {
+  if (!isFinitePoint({ x: a[0], y: a[1], z: a[2] }) || !isFinitePoint({ x: b[0], y: b[1], z: b[2] })) {
+    return;
+  }
+  const dir = vNormalize(vSub(b, a));
+  let side = vCross(dir, [0, 1, 0]);
+  if (Math.hypot(side[0], side[1], side[2]) < 1e-6) side = vCross(dir, [1, 0, 0]);
+  side = vNormalize(side);
+  const up = vNormalize(vCross(side, dir));
+  const steps = Math.max(1, Math.floor(segments));
+  const ring = [];
+  for (let i = 0; i < 4; i += 1) {
+    const angle = (i / 4) * TAU;
+    const offset = vAdd(
+      vScale(side, Math.cos(angle) * radius),
+      vScale(up, Math.sin(angle) * radius),
+    );
+    ring.push(offset);
+  }
+  for (let i = 0; i < steps; i += 1) {
+    const t0 = i / steps;
+    const t1 = (i + 1) / steps;
+    const p0 = vAdd(a, vScale(vSub(b, a), t0));
+    const p1 = vAdd(a, vScale(vSub(b, a), t1));
+    for (let j = 0; j < 4; j += 1) {
+      const r0 = ring[j];
+      const r1 = ring[(j + 1) % 4];
+      builder.addQuad(
+        vAdd(p0, r0),
+        vAdd(p1, r0),
+        vAdd(p1, r1),
+        vAdd(p0, r1),
+        color,
+      );
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1632,30 +1704,393 @@ function initGl(canvas) {
   }
 }
 
-function fallbackHandle(canvas, host, doc) {
-  const parent = canvas && canvas.parentElement ? canvas.parentElement : host;
-  if (doc && typeof doc.createElement === "function") {
-    const note = doc.createElement("div");
-    note.className = "cc-house-fallback";
-    if (typeof note.setAttribute === "function") {
-      note.setAttribute("role", "img");
-      note.setAttribute("aria-label", FALLBACK_MESSAGE);
-    }
-    note.textContent = FALLBACK_MESSAGE;
-    const destination = parent && typeof parent.appendChild === "function" ? parent : null;
-    if (destination) destination.appendChild(note);
+function svgNode(doc, tag, attrs = {}) {
+  const node =
+    doc && typeof doc.createElementNS === "function"
+      ? doc.createElementNS("http://www.w3.org/2000/svg", tag)
+      : doc.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) {
+    if (typeof node.setAttribute === "function") node.setAttribute(name, String(value));
   }
+  return node;
+}
+
+function fallbackLabelForRoom(id) {
+  if (id === "dining") return { text: "DINING (ALLOWED)", zone: "allowed", size: 2.2 };
+  if (id === "living") return { text: "LIVING (ALLOWED)", zone: "allowed", size: 2.2 };
+  if (id === "kitchen") return { text: "KITCHEN (DENIED)", zone: "denied", size: 2.2 };
+  if (id === "stairs") return { text: "STAIRS (EXCLUDED)", zone: "excluded", size: 1.85 };
+  if (id === "hallway") return { text: "HALL", zone: "excluded", size: 1.7 };
+  if (id === "entrance") return { text: "ENTRY", zone: "excluded", size: 1.7 };
+  return null;
+}
+
+function buildFallbackSchematic(doc, house) {
+  const width = 100;
+  const height = 72;
+  const pad = 4;
+  const b = house.bounds;
+  const spanX = Math.max(0.5, b.maxX - b.minX);
+  const spanZ = Math.max(0.5, b.maxZ - b.minZ);
+  const mapPoint = (point) => [
+    pad + ((point.x - b.minX) / spanX) * (width - pad * 2),
+    pad + ((b.maxZ - point.z) / spanZ) * (height - pad * 2),
+  ];
+  const svg = svgNode(doc, "svg", {
+    viewBox: `0 0 ${width} ${height}`,
+    role: "img",
+    "aria-label":
+      `Compact 2D schematic of the provisional house estimate. ${altitudeBandText(house)}. ` +
+      "DINING (ALLOWED), LIVING (ALLOWED), KITCHEN (DENIED), STAIRS (EXCLUDED), TREE KEEP-OUT.",
+  });
+  if (typeof svg.setAttribute === "function") svg.setAttribute("class", "cc-house-schematic");
+  svg.appendChild(
+    svgNode(doc, "rect", {
+      x: 0,
+      y: 0,
+      width,
+      height,
+      rx: 2,
+      fill: "#f8fafc",
+      stroke: "#cbd5e1",
+      "stroke-width": 0.4,
+    }),
+  );
+
+  for (const room of house.rooms) {
+    const info = fallbackLabelForRoom(room.id);
+    const palette = info?.zone === "allowed"
+      ? { fill: "#d1fae5", stroke: "#047857" }
+      : info?.zone === "denied"
+        ? { fill: "#fee2e2", stroke: "#b91c1c" }
+        : room.id === "stairs"
+          ? { fill: "#e2e8f0", stroke: "#334155" }
+          : { fill: "#f1f5f9", stroke: "#64748b" };
+    const footprint = Array.isArray(room.footprint) && room.footprint.length >= 3
+      ? room.footprint
+      : [
+          { x: room.box.minX, z: room.box.minZ },
+          { x: room.box.maxX, z: room.box.minZ },
+          { x: room.box.maxX, z: room.box.maxZ },
+          { x: room.box.minX, z: room.box.maxZ },
+        ];
+    const mapped = footprint.map((point) => mapPoint(point));
+    if (Array.isArray(room.footprint) && room.footprint.length >= 3) {
+      const polygon = svgNode(doc, "polygon", {
+        points: mapped.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(" "),
+        fill: palette.fill,
+        stroke: palette.stroke,
+        "stroke-width": 0.65,
+      });
+      svg.appendChild(polygon);
+    } else {
+      const xs = mapped.map(([x]) => x);
+      const ys = mapped.map(([, y]) => y);
+      const x0 = Math.min(...xs);
+      const y0 = Math.min(...ys);
+      svg.appendChild(
+        svgNode(doc, "rect", {
+          x: x0,
+          y: y0,
+          width: Math.max(0.5, Math.max(...xs) - x0),
+          height: Math.max(0.5, Math.max(...ys) - y0),
+          fill: palette.fill,
+          stroke: palette.stroke,
+          "stroke-width": 0.65,
+        }),
+      );
+    }
+    if (info) {
+      const cx = mapped.reduce((sum, [x]) => sum + x, 0) / mapped.length;
+      const cy = mapped.reduce((sum, [, y]) => sum + y, 0) / mapped.length;
+      const label = svgNode(doc, "text", {
+        x: cx.toFixed(2),
+        y: (cy + info.size * 0.35).toFixed(2),
+        "text-anchor": "middle",
+        "font-size": info.size,
+        "font-weight": 800,
+        "font-family": "system-ui, sans-serif",
+        fill: info.zone === "denied" ? "#991b1b" : info.zone === "allowed" ? "#065f46" : "#1f2937",
+        stroke: "#ffffff",
+        "stroke-width": 0.45,
+        "paint-order": "stroke",
+      });
+      label.textContent = info.text;
+      svg.appendChild(label);
+    }
+  }
+
+  const tree = house.furnishings.find((entry) => {
+    const text = `${entry.raw?.id ?? ""} ${entry.raw?.kind ?? ""} ${entry.raw?.type ?? ""}`.toLowerCase();
+    return text.includes("tree") || text.includes("christmas");
+  });
+  if (tree) {
+    const box = tree.box;
+    const center = { x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2 };
+    const [tx, ty] = mapPoint(center);
+    const radius = Math.max(3.2, ((box.maxX - box.minX) / 2 / spanX) * (width - pad * 2));
+    svg.appendChild(
+      svgNode(doc, "circle", {
+        cx: tx.toFixed(2),
+        cy: ty.toFixed(2),
+        r: radius.toFixed(2),
+        fill: "rgba(251, 146, 60, 0.32)",
+        stroke: "#c2410c",
+        "stroke-width": 0.7,
+        "stroke-dasharray": "1.4 0.9",
+      }),
+    );
+    const treeLabel = svgNode(doc, "text", {
+      x: tx.toFixed(2),
+      y: Math.min(height - 2, ty + radius + 2.6).toFixed(2),
+      "text-anchor": "middle",
+      "font-size": 2.0,
+      "font-weight": 800,
+      "font-family": "system-ui, sans-serif",
+      fill: "#7c2d12",
+      stroke: "#ffffff",
+      "stroke-width": 0.45,
+      "paint-order": "stroke",
+    });
+    treeLabel.textContent = "TREE KEEP-OUT";
+    svg.appendChild(treeLabel);
+  }
+
+  const denialGroup = svgNode(doc, "g", { class: "cc-house-fallback-denial-layer", display: "none" });
+  const denialLine = svgNode(doc, "line", {
+    x1: 0,
+    y1: 0,
+    x2: 0,
+    y2: 0,
+    stroke: "#dc2626",
+    "stroke-width": 1.6,
+    "stroke-linecap": "round",
+  });
+  const denialPoint = svgNode(doc, "circle", {
+    cx: 0,
+    cy: 0,
+    r: 2.1,
+    fill: "#dc2626",
+    stroke: "#ffffff",
+    "stroke-width": 0.6,
+  });
+  const denialLabel = svgNode(doc, "text", {
+    x: 0,
+    y: 0,
+    "text-anchor": "middle",
+    "font-size": 2.3,
+    "font-weight": 900,
+    "font-family": "system-ui, sans-serif",
+    fill: "#7f1d1d",
+    stroke: "#ffffff",
+    "stroke-width": 0.5,
+    "paint-order": "stroke",
+  });
+  denialLabel.textContent = "DENIED";
+  denialGroup.appendChild(denialLine);
+  denialGroup.appendChild(denialPoint);
+  denialGroup.appendChild(denialLabel);
+  svg.appendChild(denialGroup);
+
+  return { svg, mapPoint, denialGroup, denialLine, denialPoint, denialLabel };
+}
+
+function altitudeBandText(house) {
+  if (!house) return "ALTITUDE BAND (unavailable)";
+  const minimum = finite(house.minAltitude, 0);
+  const ceiling = finite(house.ceiling, minimum);
+  return `ALTITUDE BAND (${minimum.toFixed(1)}–${ceiling.toFixed(2)} m)`;
+}
+
+function fallbackHandle(canvas, host, doc, opts = {}) {
+  const parent = canvas && canvas.parentElement ? canvas.parentElement : host;
   const noop = () => {};
+  if (canvas && typeof canvas.setAttribute === "function") {
+    canvas.setAttribute("hidden", "");
+    if (canvas.style) canvas.style.display = "none";
+  }
+  if (host && typeof host.setAttribute === "function") {
+    host.setAttribute("data-fallback", "true");
+  }
+  let wrap = null;
+  let schematic = null;
+  let denialStatus = null;
+  let house = null;
+  try {
+    house = makeHouse(opts.model ?? buildHouseModel(opts.dimensions));
+  } catch {
+    house = null;
+  }
+  if (doc && typeof doc.createElement === "function") {
+    wrap = doc.createElement("div");
+    wrap.className = "cc-house-fallback";
+    if (typeof wrap.setAttribute === "function") {
+      wrap.setAttribute("role", "group");
+      wrap.setAttribute("aria-label", FALLBACK_MESSAGE);
+    }
+    const status = doc.createElement("p");
+    status.className = "cc-house-fallback-status";
+    status.textContent =
+      "WEBGL UNAVAILABLE — COMPACT 2D SCHEMATIC · provisional house estimate, not a survey.";
+    wrap.appendChild(status);
+    if (house) {
+      schematic = buildFallbackSchematic(doc, house);
+      wrap.appendChild(schematic.svg);
+      const band = doc.createElement("p");
+      band.className = "cc-house-fallback-band";
+      band.textContent =
+        `${altitudeBandText(house)} · green allowed · red denied · grey excluded · orange tree keep-out`;
+      wrap.appendChild(band);
+      denialStatus = doc.createElement("p");
+      denialStatus.className = "cc-house-fallback-denial";
+      denialStatus.hidden = true;
+      wrap.appendChild(denialStatus);
+    } else {
+      const message = doc.createElement("p");
+      message.className = "cc-house-fallback-status";
+      message.textContent = FALLBACK_MESSAGE;
+      wrap.appendChild(message);
+    }
+    const destination = parent && typeof parent.appendChild === "function" ? parent : null;
+    if (destination) destination.appendChild(wrap);
+  }
+
+  function showDenial(denial) {
+    if (!schematic) return;
+    if (!denial || typeof denial !== "object") {
+      schematic.denialGroup.setAttribute("display", "none");
+      if (denialStatus) denialStatus.hidden = true;
+      return;
+    }
+    const requestedSource =
+      denial.requested !== undefined
+        ? denial.requested
+        : denial.requestedDestination !== undefined
+          ? denial.requestedDestination
+          : denial.destination !== undefined
+            ? denial.destination
+            : denial.target !== undefined
+              ? denial.target
+              : null;
+    const requested = readPoint(requestedSource, NaN);
+    if (!requested) return;
+    const [rx, ry] = schematic.mapPoint(requested);
+    const startSource =
+      denial.lastPermitted !== undefined
+        ? denial.lastPermitted
+        : denial.lastPermittedPosition !== undefined
+          ? denial.lastPermittedPosition
+          : denial.permittedPosition !== undefined
+            ? denial.permittedPosition
+            : null;
+    const start = readPoint(startSource, NaN);
+    if (start) {
+      const [sx, sy] = schematic.mapPoint(start);
+      schematic.denialLine.setAttribute("x1", sx.toFixed(2));
+      schematic.denialLine.setAttribute("y1", sy.toFixed(2));
+      schematic.denialLine.setAttribute("x2", rx.toFixed(2));
+      schematic.denialLine.setAttribute("y2", ry.toFixed(2));
+      schematic.denialLine.setAttribute("display", "inline");
+    } else {
+      schematic.denialLine.setAttribute("display", "none");
+    }
+    schematic.denialPoint.setAttribute("cx", rx.toFixed(2));
+    schematic.denialPoint.setAttribute("cy", ry.toFixed(2));
+    schematic.denialLabel.setAttribute("x", rx.toFixed(2));
+    schematic.denialLabel.setAttribute("y", Math.max(3, ry - 3).toFixed(2));
+    schematic.denialGroup.setAttribute("display", "inline");
+    if (denialStatus) {
+      denialStatus.hidden = false;
+      denialStatus.textContent =
+        `KITCHEN ENTRY DENIED · ${denial.code ?? "RESTRICTED_ZONE"} — ${denial.reason ?? "prohibited room"}`;
+    }
+  }
+
+  function dispose() {
+    if (wrap && typeof wrap.remove === "function") wrap.remove();
+    else if (wrap && wrap.parentNode && typeof wrap.parentNode.removeChild === "function") {
+      wrap.parentNode.removeChild(wrap);
+    }
+  }
+
   return {
     fallback: true,
     setView: noop,
     setToggles: noop,
     setAircraftPosition: noop,
     setPath: noop,
-    showDenial: noop,
+    showDenial,
     resize: noop,
-    dispose: noop,
+    dispose,
     sync: noop,
+  };
+}
+
+function buildHouseLabelSpecs(house) {
+  const labels = {
+    dining: { text: "DINING (ALLOWED)", zone: "allowed" },
+    living: { text: "LIVING (ALLOWED)", zone: "allowed" },
+    kitchen: { text: "KITCHEN (DENIED)", zone: "denied" },
+    stairs: { text: "STAIRS (EXCLUDED)", zone: "excluded" },
+  };
+  const specs = [];
+  for (const room of house.rooms) {
+    const label = labels[room.id];
+    if (!label) continue;
+    let cx = (room.box.minX + room.box.maxX) / 2;
+    let cz = (room.box.minZ + room.box.maxZ) / 2;
+    if (Array.isArray(room.footprint) && room.footprint.length >= 3) {
+      cx = room.footprint.reduce((sum, point) => sum + point.x, 0) / room.footprint.length;
+      cz = room.footprint.reduce((sum, point) => sum + point.z, 0) / room.footprint.length;
+    }
+    specs.push({
+      id: room.id,
+      text: label.text,
+      zone: label.zone,
+      position: {
+        x: cx,
+        y: clamp(
+          house.minAltitude * 0.8,
+          room.box.minY + 0.35,
+          Math.max(room.box.minY + 0.35, room.box.maxY - 0.15),
+        ),
+        z: cz,
+      },
+    });
+  }
+  const tree = house.furnishings.find((entry) => {
+    const text = `${entry.raw?.id ?? ""} ${entry.raw?.kind ?? ""} ${entry.raw?.type ?? ""}`.toLowerCase();
+    return text.includes("tree") || text.includes("christmas");
+  });
+  if (tree) {
+    specs.push({
+      id: "tree",
+      text: "TREE KEEP-OUT",
+      zone: "keep-out",
+      position: {
+        x: (tree.box.minX + tree.box.maxX) / 2,
+        y: clamp(tree.box.maxY + 0.2, 0.6, house.ceiling),
+        z: (tree.box.minZ + tree.box.maxZ) / 2,
+      },
+    });
+  }
+  return specs;
+}
+
+function projectPoint(point, mvp, width, height) {
+  const x = point.x;
+  const y = point.y;
+  const z = point.z;
+  const cx = mvp[0] * x + mvp[4] * y + mvp[8] * z + mvp[12];
+  const cy = mvp[1] * x + mvp[5] * y + mvp[9] * z + mvp[13];
+  const cw = mvp[3] * x + mvp[7] * y + mvp[11] * z + mvp[15];
+  if (!Number.isFinite(cw) || cw <= 0.05) return null;
+  const nx = cx / cw;
+  const ny = cy / cw;
+  if (!Number.isFinite(nx) || !Number.isFinite(ny)) return null;
+  return {
+    x: (nx * 0.5 + 0.5) * width,
+    y: (1 - (ny * 0.5 + 0.5)) * height,
   };
 }
 
@@ -1691,13 +2126,33 @@ export function mountHouseScene(target, options = {}) {
     glInfo = null;
   }
   if (!glInfo) {
-    return fallbackHandle(canvas, host, doc);
+    return fallbackHandle(canvas, host, doc, opts);
   }
 
   const { gl, program, vs, fs, buffer, aPos, aNormal, aColor, uMvp, uWarm } = glInfo;
 
   // ----- House and view state -----
   const house = makeHouse(opts.model ?? buildHouseModel(opts.dimensions));
+  const overlay = doc && typeof doc.createElement === "function" ? doc.createElement("div") : null;
+  const overlayLabels = [];
+  if (overlay) {
+    overlay.className = "cc-house-overlay";
+    overlay.setAttribute("aria-hidden", "true");
+    const band = doc.createElement("div");
+    band.className = "cc-house-overlay-band";
+    band.textContent = altitudeBandText(house);
+    overlay.appendChild(band);
+    for (const spec of buildHouseLabelSpecs(house)) {
+      const label = doc.createElement("div");
+      label.className = "cc-house-label";
+      label.textContent = spec.text;
+      label.setAttribute("data-zone", spec.zone);
+      label.setAttribute("data-label", spec.id);
+      overlay.appendChild(label);
+      overlayLabels.push({ spec, label });
+    }
+    if (host && typeof host.appendChild === "function") host.appendChild(overlay);
+  }
   const toggles = { boundaries: true, path: true, furnishings: true, cutaway: true };
   function applyTogglePatch(patch) {
     if (!patch || typeof patch !== "object") return;
@@ -2145,6 +2600,32 @@ export function mountHouseScene(target, options = {}) {
     gl.drawArrays(gl.LINES, 0, data.length / 10);
   }
 
+  function updateOverlayLabels(mvp) {
+    if (!overlay) return;
+    const width = Math.max(1, canvasCssWidth || canvas.width || 640);
+    const height = Math.max(1, canvasCssHeight || canvas.height || 360);
+    for (const { spec, label } of overlayLabels) {
+      const projected = projectPoint(spec.position, mvp, width, height);
+      const visible =
+        projected &&
+        projected.x >= 4 &&
+        projected.x <= width - 4 &&
+        projected.y >= 4 &&
+        projected.y <= height - 4;
+      label.setAttribute("data-visible", visible ? "true" : "false");
+      if (label.style) {
+        label.style.visibility = visible ? "visible" : "hidden";
+        if (visible) {
+          label.style.left = `${((projected.x / width) * 100).toFixed(2)}%`;
+          label.style.top = `${((projected.y / height) * 100).toFixed(2)}%`;
+        }
+      } else if (visible) {
+        label.setAttribute("data-x", ((projected.x / width) * 100).toFixed(2));
+        label.setAttribute("data-y", ((projected.y / height) * 100).toFixed(2));
+      }
+    }
+  }
+
   function render() {
     if (disposed) return;
     applySize(false);
@@ -2155,6 +2636,7 @@ export function mountHouseScene(target, options = {}) {
     const viewMatrix = lookAtMatrix(cam.eye, cam.target, [0, 1, 0]);
     const projMatrix = perspectiveMatrix(view.name === "drone fpv" ? 1.22 : FOV, aspect, NEAR, FAR);
     const mvp = multiplyMatrices(projMatrix, viewMatrix);
+    updateOverlayLabels(mvp);
 
     const builder = createBuilder();
     const fpv = view.name === "drone fpv";
@@ -2213,6 +2695,10 @@ export function mountHouseScene(target, options = {}) {
     }
     if (createdNote && createdNote.parentNode && typeof createdNote.parentNode.removeChild === "function") {
       createdNote.parentNode.removeChild(createdNote);
+    }
+    if (overlay && typeof overlay.remove === "function") overlay.remove();
+    else if (overlay && overlay.parentNode && typeof overlay.parentNode.removeChild === "function") {
+      overlay.parentNode.removeChild(overlay);
     }
   }
 

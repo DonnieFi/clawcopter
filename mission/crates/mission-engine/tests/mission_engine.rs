@@ -71,7 +71,100 @@ fn map_policy_has_dining_launch_tree_destination_restricted_kitchen_excluded_sta
     assert_eq!(map.launch.room_id, "dining-room");
     assert_eq!(map.destination.room_id, "living-room");
     assert_eq!(map.destination.id, "living-room-bay-window-tree");
+    let doorway = map
+        .rooms
+        .iter()
+        .find(|room| room.id == "dining-living-doorway")
+        .expect("doorway corridor exists");
+    assert_eq!(doorway.zone, Zone::Allowed);
+    let tree = map
+        .rooms
+        .iter()
+        .find(|room| room.id == "tree-keepout")
+        .expect("tree keep-out exists");
+    assert_eq!(tree.zone, Zone::Excluded);
     validate_map(&map).expect("fixture map is valid");
+}
+
+#[test]
+fn approved_dining_doorway_living_tree_observation_route_passes() {
+    let map = base_map();
+    let mut request = valid_request(&map);
+    request.mission.route = vec![
+        map.launch.point(),
+        Point { x: 460, y: 350 },
+        Point { x: 720, y: 350 },
+        map.destination.point(),
+    ];
+    request.approval.mission_digest = mission_digest(&request.mission);
+    let mut authorizer = MissionAuthorizer::new();
+    let authorization = authorizer
+        .authorize(&map, &request, 1_500)
+        .expect("approved route stays inside allowed rooms and outside the tree keep-out");
+    assert_eq!(authorization.route_segments_checked, 3);
+}
+
+#[test]
+fn void_space_detour_outside_allowed_rooms_is_rejected() {
+    let map = base_map();
+    let mut request = valid_request(&map);
+    // Avoids restricted kitchen and excluded stairs, but leaves every allowed polygon.
+    request.mission.route = vec![
+        map.launch.point(),
+        Point { x: 10, y: 10 },
+        Point { x: 460, y: 350 },
+        Point { x: 720, y: 350 },
+        map.destination.point(),
+    ];
+    request.approval.mission_digest = mission_digest(&request.mission);
+    let mut authorizer = MissionAuthorizer::new();
+    let error = authorizer
+        .authorize(&map, &request, 1_500)
+        .expect_err("void-space detour rejected");
+    assert_eq!(error.code(), OUTSIDE_ALLOWED_AREA);
+    assert!(error.message().contains("segment 1"));
+}
+
+#[test]
+fn requested_void_detour_example_is_rejected() {
+    let map = base_map();
+    let mut request = valid_request(&map);
+    request.mission.route = vec![
+        map.launch.point(),
+        Point { x: 10, y: 10 },
+        map.destination.point(),
+    ];
+    request.approval.mission_digest = mission_digest(&request.mission);
+    let mut authorizer = MissionAuthorizer::new();
+    let error = authorizer
+        .authorize(&map, &request, 1_500)
+        .expect_err("example void detour rejected");
+    assert!(
+        error.code() == OUTSIDE_ALLOWED_AREA || error.code() == EXCLUDED_AREA_CROSSING,
+        "unexpected rejection code {}",
+        error.code()
+    );
+}
+
+#[test]
+fn route_cutting_through_tree_keepout_is_rejected() {
+    let map = base_map();
+    let mut request = valid_request(&map);
+    request.mission.route = vec![
+        map.launch.point(),
+        Point { x: 460, y: 350 },
+        Point { x: 720, y: 350 },
+        Point { x: 1090, y: 420 },
+        map.destination.point(),
+    ];
+    request.approval.mission_digest = mission_digest(&request.mission);
+    let mut authorizer = MissionAuthorizer::new();
+    let error = authorizer
+        .authorize(&map, &request, 1_500)
+        .expect_err("tree keep-out shortcut rejected");
+    assert_eq!(error.code(), EXCLUDED_AREA_CROSSING);
+    assert!(error.message().contains("tree-keepout"));
+    assert!(error.message().contains("segment 3"));
 }
 
 #[test]

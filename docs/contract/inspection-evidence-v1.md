@@ -53,8 +53,8 @@ progress.
 | `executionMode` | Meaning | `trustedExecution` |
 | --- | --- | --- |
 | `offline-synthetic` | Host Rust authority and synthetic comparison; may include the labelled offline simulated-enforcement prototype. OpenShell was not invoked. | false |
-| `openshell-captured` | Host captured an OpenShell run and recomputed the artifacts. | true only when the verifier says so |
-| `recorded-photograph` | Reserved for authorized real photographic comparison. | false |
+| `openshell-captured` | Host captured an OpenShell run and recomputed the artifacts. Dedicated OpenClaw synthetic captures use `evidenceScope: openshell-enforced-dedicated`. | true only when the verifier says so |
+| `recorded-photograph` | Authorized recorded-photo comparison by the dedicated `clawcopter-inspector` OpenClaw agent inside OpenShell (`evidenceScope: recorded-photo`). Still requires sealed human acceptance. | true only for verified dedicated OpenClaw captures |
 | `imported-replay` | A file presented without a matching host run. | false |
 
 The offline prototype handoff uses `evidenceScope: "simulated-enforcement-synthetic"`
@@ -69,6 +69,44 @@ real local photographic inference adapter is not photographic acceptance.
 Modes must not silently downgrade. A failed OpenShell launch does not become
 `offline-synthetic`. Synthetic observations must not become
 `recorded-photo` or set `photographicRecognition` to true.
+
+## Dedicated OpenClaw-in-OpenShell captures
+
+Dedicated records are additive and remain backwards compatible with the offline,
+simulated-prototype and standalone workload records, which are strictly locked
+to `dedicatedOpenClaw: false` and `photographicRecognition: false`.
+
+A dedicated capture adds:
+
+- `inspector: "clawcopter-inspector"` and `dedicatedOpenClaw: true`;
+- `openclawSession` (`agentId`, non-empty `sessionKey`, `transcriptSha256`,
+  `sandboxBackend: "openshell"`, `workspaceAccess: "none"`);
+- `spatialPolicy` (`spatialBoundarySha256`, `compiledPolicySha256`,
+  `allowedZones`, `deniedZones`) matching the compiled spatial policy;
+- `enforcementProbes` with all three denied probes:
+  `restrictedZoneRead` (kitchen EACCES/EPERM), `protectedManifestWrite`
+  (protected manifest append EACCES/EPERM) and `outboundNetwork` (denied);
+- `witnessSigned: true` for the HMAC-SHA256 operator approval witness, which the
+  host verifier checks against the operator key;
+- `evidenceScope`:
+  - `openshell-enforced-dedicated` for dedicated synthetic development
+    observations (`executionMode: openshell-captured`,
+    `photographicRecognition: false`), or
+  - `recorded-photo` only when `observationClass: recorded-photo`,
+    `photographicRecognition: true`, `dedicatedOpenClaw: true`,
+    `hostVerified: true`, `trustedExecution: true`, `simulated: false`,
+    `executionMode: recorded-photograph`, `comparison.photographic: true` and
+    `comparison.occurredAfterDenial: true`.
+
+The host verifier (`verify_dedicated_openclaw` in `flyby_verify.py`) requires
+the operator key, re-verifies the signed witness, recompiles the spatial
+boundary and validates the effective policy with `compile_spatial_policy.py`,
+checks all three probe denials plus the unchanged pre/post/downloaded protected
+manifest hashes, checks the OpenClaw transcript SHA-256, and rejects any
+`recorded-photo` observation whose before or after SHA-256 matches any synthetic
+fixture in `vision/fixtures/simulated/manifest.json`. A standalone workload or
+offline/simulated record can never be upgraded to a dedicated inspector or to
+photographic recognition.
 
 ## Trust boundary
 

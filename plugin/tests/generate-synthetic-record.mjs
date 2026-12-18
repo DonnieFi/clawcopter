@@ -28,8 +28,8 @@ function parseArgs(argv) {
 function usage() {
   return [
     "Usage:",
-    "  node plugin/tests/generate-synthetic-record.mjs --stage complete --out /mnt/adata/tmp/rehearsal.json",
-    "  node plugin/tests/generate-synthetic-record.mjs --all --out-dir /mnt/adata/tmp/clawcopter-rehearsal",
+    "  node plugin/tests/generate-synthetic-record.mjs --stage complete --out /tmp/rehearsal.json",
+    "  node plugin/tests/generate-synthetic-record.mjs --all --out-dir /tmp/clawcopter-rehearsal",
     "",
     "Stages: " + INSPECTION_REHEARSAL_STAGES.map((stage) => stage.id).join(", "),
     "Plus: abstention",

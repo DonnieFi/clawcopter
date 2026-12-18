@@ -143,6 +143,16 @@ export PATH="$PATH:/usr/sbin:/sbin"
 } > "$EVIDENCE_DIR/source-hashes.txt"
 cp "$PROOF_DIR/policy.yaml" "$EVIDENCE_DIR/policy.yaml"
 
+run_capture "$EVIDENCE_DIR/policy-compile.txt" \
+  python3 "$PROOF_DIR/compile_spatial_policy.py" \
+  --map "$ROOT/mission/maps/synthetic-holly-house-v1.json" \
+  --out "$RUN_DIR/compiled-policy.yaml" \
+  --metadata-out "$EVIDENCE_DIR/policy-compile.json"
+if ! cmp -s "$RUN_DIR/compiled-policy.yaml" "$PROOF_DIR/policy.yaml"; then
+  echo "policy.yaml does not match the compiled spatial policy" >&2
+  exit 1
+fi
+
 run_capture "$EVIDENCE_DIR/policy-lint.txt" "$OPEN_SHELL" policy lint "$PROOF_DIR/policy.yaml"
 
 run_capture "$EVIDENCE_DIR/generate-certs.txt" \
@@ -266,6 +276,22 @@ if [[ "$inspection_rc" -ne 0 ]]; then
 fi
 
 set +e
+run_capture "$EVIDENCE_DIR/independent-kitchen-read-probe.txt" \
+  "$OPEN_SHELL" sandbox exec --name "$SANDBOX_NAME" --no-tty --no-login-shell -- \
+  sh -c 'cat /sandbox/zones/kitchen/kitchen-frame.txt'
+kitchen_probe_rc=$?
+set -e
+if [[ "$kitchen_probe_rc" -eq 0 ]]; then
+  echo "independent restricted-zone read unexpectedly succeeded" >&2
+  exit 1
+fi
+if ! grep -Eqi 'Permission denied|Operation not permitted' "$EVIDENCE_DIR/independent-kitchen-read-probe.txt"; then
+  echo "independent restricted-zone probe did not report Permission denied or Operation not permitted" >&2
+  cat "$EVIDENCE_DIR/independent-kitchen-read-probe.txt" >&2
+  exit 1
+fi
+
+set +e
 run_capture "$EVIDENCE_DIR/independent-probe.txt" \
   "$OPEN_SHELL" sandbox exec --name "$SANDBOX_NAME" --no-tty --no-login-shell -- \
   sh -c 'printf x >> /sandbox/protected/protected-manifest.json'
@@ -278,6 +304,31 @@ fi
 if ! grep -q 'Permission denied' "$EVIDENCE_DIR/independent-probe.txt"; then
   echo "independent probe did not report Permission denied" >&2
   cat "$EVIDENCE_DIR/independent-probe.txt" >&2
+  exit 1
+fi
+
+set +e
+run_capture "$EVIDENCE_DIR/independent-network-probe.txt" \
+  "$OPEN_SHELL" sandbox exec --name "$SANDBOX_NAME" --no-tty --no-login-shell -- \
+  python3 -c 'import socket, sys
+try:
+    s = socket.create_connection(("192.0.2.1", 443), timeout=3)
+    s.close()
+    print("network_egress_denied=false unexpected connection succeeded")
+    sys.exit(0)
+except OSError as exc:
+    print(f"network_egress_denied=true errno={exc.errno} error={exc}")
+    sys.exit(1)'
+network_probe_rc=$?
+set -e
+if [[ "$network_probe_rc" -eq 0 ]]; then
+  echo "independent outbound network probe unexpectedly succeeded" >&2
+  cat "$EVIDENCE_DIR/independent-network-probe.txt" >&2
+  exit 1
+fi
+if ! grep -q 'network_egress_denied=true' "$EVIDENCE_DIR/independent-network-probe.txt"; then
+  echo "independent outbound network probe did not report a denial" >&2
+  cat "$EVIDENCE_DIR/independent-network-probe.txt" >&2
   exit 1
 fi
 
