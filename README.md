@@ -31,7 +31,9 @@ The operator authorizes one inspection: visit the Christmas tree, compare the sc
 
 **Can the agent get there?** The Rust mission validator checks every segment of the **2D** dining table → living room → bay window route using exact rational containment inside the allowed `Zone::Allowed` union, excludes the `tree-keepout` zone and binds the one-use route digest. A kitchen shortcut fails even if it ends at the tree. A changed route needs fresh operator approval. A 2D approval does not establish 3D clearance.
 
-The Ground Station’s JavaScript policy checks simulated **3D** segments. Altitude is measured from the floor to the aircraft’s underside. With an estimated 0.28 m aircraft height and a 0.05 m margin, the normal band is **2.0000–2.8704 m** under a 3.2004 m ceiling. The doorway needs 2.3300 m but measures only 2.1336 m. **The crossing is blocked.** Treat the dining-table launch and the living-room inspection as separate simulations, not one continuous flight.
+The Ground Station’s JavaScript policy checks simulated **3D** segments. Altitude is measured from the floor to the aircraft’s underside. The built-in replay uses an estimated 10 cm span, 2 cm high mini drone. It crosses the center of the 84-inch (2.1336 m) doorway at 2.03 m in both directions: 2.03 m + 0.02 m height + 0.05 m margin = 2.10 m. This reconstruction is not a measurement of the recorded flight or authorization to fly.
+
+The general policy still defaults to a 0.28 m high aircraft with a 0.05 m margin. Its normal band is **2.0000–2.8704 m** under a 3.2004 m ceiling. It needs 2.3300 m, so its crossing remains blocked. An injected house plan uses its own aircraft, route and transition settings, not the mini preset.
 
 For the living-room test, start inside the room and observe the tree from outside its configurable full-height exclusion box (`treeBox`). The policy adds aircraft radius and margin to the box. Even touching it midway between two legal endpoints fails. Hiding an overlay does not grant clearance.
 

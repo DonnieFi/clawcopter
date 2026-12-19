@@ -2440,6 +2440,7 @@ function buildCommonLayout(doc, rootTitleId, housePlan) {
       evaluateSegment,
       attemptKitchenEntry,
       mountHouseScene,
+      replayPreset: "mini",
       plan: housePlan,
     });
   } catch (error) {

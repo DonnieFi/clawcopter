@@ -1,7 +1,7 @@
 // Deterministic, motor-free reconstruction of the recorded dining-table flight.
 // This is an approximation only: no altitude or coordinates came from video.
 
-import { DEFAULT_HOUSE } from "./dimensions.js";
+import { createHouseDimensions, DEFAULT_HOUSE, MICRO_AIRCRAFT } from "./dimensions.js";
 import { evaluateSegment } from "./policy.js";
 
 export const RECONSTRUCTION_DURATION_S = 23;
@@ -12,6 +12,53 @@ export const RECONSTRUCTION_LABEL =
 const CRUISE_ALTITUDE_M = 2.2;
 const EAST_SIDE_MARGIN_M = 0.8;
 const OPENING_BACK_MARGIN_M = 0.6;
+
+// Only the built-in recorded-flight reconstruction has this estimated craft.
+// Supplied house plans and the default policy retain their own clearance rules.
+function miniReplay() {
+  const dimensions = createHouseDimensions({
+    estimated: {
+      defaultAircraftHeightM: MICRO_AIRCRAFT.heightM,
+      defaultAircraftRadiusM: MICRO_AIRCRAFT.radiusM,
+      doorwayTransitionEnabled: true,
+    },
+  });
+  const { table, openings: { diningLiving: door }, treeBox } = dimensions;
+  const center = (door.minZ + door.maxZ) / 2;
+  const crossing = dimensions.measured.normalMinimumFlightAltitudeM + 0.03;
+  const pad = freezePosition(table.x, table.heightM, table.z);
+  const launch = freezePosition(table.x, CRUISE_ALTITUDE_M, table.z);
+  const approach = freezePosition(door.minX - 0.4, crossing, center);
+  const exit = freezePosition(door.maxX + 0.4, crossing, center);
+  const lookout = freezePosition(treeBox.x - 1.3, CRUISE_ALTITUDE_M, treeBox.z + 0.85);
+  dimensions.waypoints = [
+    { timeS: 0, position: pad },
+    { timeS: 3, position: launch },
+    { timeS: 5.3, position: approach },
+    { timeS: 6.5, position: exit },
+    { timeS: 11, position: lookout },
+    { timeS: 12, position: lookout },
+    { timeS: 16.2, position: exit },
+    { timeS: 17.4, position: approach },
+    { timeS: 20, position: launch },
+    { timeS: 23, position: pad },
+  ];
+  return dimensions;
+}
+
+export const MINI_REPLAY = miniReplay();
+
+// Reconstructed camera motion only, not a cue to steer the aircraft.
+export function reconstructionView(dimensions, timeS) {
+  const progress = (start, end) => Math.max(0, Math.min(1, (timeS - start) / (end - start)));
+  if (dimensions !== MINI_REPLAY) {
+    return { yaw: Math.PI * progress(10, 14), pitch: 0 };
+  }
+  // Look down at the tree from the observation point before turning home.
+  const turn = progress(12, 15.8);
+  const focus = progress(6.5, 11) * (1 - turn);
+  return { yaw: -0.58 * focus - Math.PI * turn, pitch: 0.34 * focus };
+}
 
 export function replayDuration(dimensions) {
   return dimensions.waypoints?.at(-1)?.timeS ?? RECONSTRUCTION_DURATION_S;

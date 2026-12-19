@@ -2,8 +2,9 @@
 // No Three.js, no CDN, and no network resources. Hiding overlays is only visual;
 // it never changes authorization, which is not decided in this module.
 
-import { formatAltitudeBand } from "./dimensions.mjs";
+import { ESTIMATED, formatAltitudeBand } from "./dimensions.mjs";
 import { buildHouseModel } from "./geometry.mjs";
+import { reconstructionView } from "./replay.mjs";
 
 const FOV = 0.78;
 const NEAR = 0.05;
@@ -1437,28 +1438,23 @@ function addBoundaries(builder, house) {
   }
 }
 
-function addAircraft(builder, pos) {
+function addAircraft(builder, pos, radius, height) {
   if (!isFinitePoint(pos)) return;
   const body = rgba(COLORS.aircraft, 1, COLORS.aircraft);
   const trim = COLORS.aircraftTrim;
   const dark = COLORS.aircraftDark;
-  builder.addCenterBox({ x: pos.x, y: pos.y, z: pos.z }, { x: 0.25, y: 0.09, z: 0.25 }, body);
-  builder.addCenterBox({ x: pos.x, y: pos.y + 0.055, z: pos.z }, { x: 0.12, y: 0.035, z: 0.12 }, trim);
-  builder.addCenterBox({ x: pos.x, y: pos.y, z: pos.z }, { x: 0.46, y: 0.028, z: 0.055 }, dark);
-  builder.addCenterBox({ x: pos.x, y: pos.y, z: pos.z }, { x: 0.055, y: 0.028, z: 0.46 }, dark);
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      builder.addCylinder(pos.x + sx * 0.2, pos.z + sz * 0.2, pos.y + 0.03, pos.y + 0.06, 0.082, trim, 10);
-    }
+  // The policy measures y at the underside, and radius to the outer rotor tip.
+  const center = { x: pos.x, y: pos.y + height * 0.4, z: pos.z };
+  builder.addCenterBox(center, { x: radius * 0.7, y: height * 0.8, z: radius * 0.7 }, body);
+  builder.addCenterBox(center, { x: radius * 1.4, y: height * 0.25, z: radius * 0.14 }, dark);
+  builder.addCenterBox(center, { x: radius * 0.14, y: height * 0.25, z: radius * 1.4 }, dark);
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    builder.addCylinder(pos.x + dx * radius * 0.7, pos.z + dz * radius * 0.7,
+      pos.y + height * 0.5, pos.y + height, radius * 0.3, trim, 12);
   }
-  builder.addCenterBox(
-    { x: pos.x, y: pos.y + 0.11, z: pos.z - 0.1 },
-    { x: 0.03, y: 0.11, z: 0.03 },
-    body,
-  );
 }
 
-function addPath(builder, points) {
+function addPath(builder, points, marker) {
   if (!points || points.length < 2) return;
   for (let i = 1; i < points.length; i += 1) {
     const a = points[i - 1];
@@ -1466,7 +1462,7 @@ function addPath(builder, points) {
     builder.addLine([a.x, a.y, a.z], [b.x, b.y, b.z], COLORS.path);
   }
   for (const p of points) {
-    builder.addCenterBox({ x: p.x, y: p.y, z: p.z }, { x: 0.055, y: 0.055, z: 0.055 }, COLORS.path, { skipBottom: true });
+    builder.addCenterBox(p, { x: marker, y: marker, z: marker }, COLORS.path, { skipBottom: true });
   }
 }
 
@@ -2095,6 +2091,8 @@ export function mountHouseScene(target, options = {}) {
 
   // ----- House and view state -----
   const house = makeHouse(opts.model ?? buildHouseModel(opts.dimensions));
+  const { defaultAircraftRadiusM: radius, defaultAircraftHeightM: height } =
+    opts.dimensions?.estimated ?? ESTIMATED;
   const overlay = doc && typeof doc.createElement === "function" ? doc.createElement("div") : null;
   const overlayLabels = [];
   let floorLabel = null;
@@ -2411,13 +2409,13 @@ export function mountHouseScene(target, options = {}) {
 
   function cameraState() {
     if (view.name === "drone fpv") {
-      // Reconstructed heading, not measured yaw. Turn during the living-room pan.
       const { x, y, z } = state.aircraft;
       const time = opts.playback?.getState().timeS ?? 0;
-      const turn = clamp((time - 10) / 4, 0, 1);
-      const yaw = view.yaw + Math.PI * turn;
-      const eye = [x, y + 0.1, z];
-      return { eye, target: vAdd(eye, [Math.cos(yaw), -Math.tan(view.pitch), Math.sin(yaw)]) };
+      const offset = reconstructionView(opts.dimensions, time);
+      const yaw = view.yaw + offset.yaw;
+      const pitch = clamp(view.pitch + offset.pitch, -1.4, 1.4);
+      const eye = [x, y + height / 2, z];
+      return { eye, target: vAdd(eye, [Math.cos(yaw), -Math.tan(pitch), Math.sin(yaw)]) };
     }
     const target = cameraTarget();
     const cp = Math.cos(view.pitch);
@@ -2588,7 +2586,7 @@ export function mountHouseScene(target, options = {}) {
         projected &&
         projected.x >= 4 &&
         projected.x <= width - 4 &&
-        projected.y >= 4 &&
+        projected.y >= (view.name === "drone fpv" ? (width < 540 ? 74 : 44) : 4) &&
         projected.y <= height - 4;
       label.setAttribute("data-visible", visible ? "true" : "false");
       if (label.style) {
@@ -2612,18 +2610,18 @@ export function mountHouseScene(target, options = {}) {
     const cam = cameraState();
     const aspect = Math.max(0.1, (canvas.width || bufferWidth || 640) / Math.max(1, canvas.height || bufferHeight || 360));
     const viewMatrix = lookAtMatrix(cam.eye, cam.target, [0, 1, 0]);
-    const projMatrix = perspectiveMatrix(view.name === "drone fpv" ? 1.22 : FOV, aspect, NEAR, FAR);
+    const fpv = view.name === "drone fpv";
+    const projMatrix = perspectiveMatrix(fpv ? 1.22 : FOV, aspect, fpv ? 0.005 : NEAR, FAR);
     const mvp = multiplyMatrices(projMatrix, viewMatrix);
     updateOverlayLabels(mvp);
 
     const builder = createBuilder();
-    const fpv = view.name === "drone fpv";
     addHouseFloorsAndWalls(builder, house, fpv ? { ...toggles, cutaway: false } : toggles);
     if (toggles.furnishings) addFurnishings(builder, house);
-    if (!fpv) addAircraft(builder, state.aircraft);
+    if (!fpv) addAircraft(builder, state.aircraft, radius, height);
     if (toggles.boundaries) addBoundaries(builder, house);
     if (toggles.path && !fpv) {
-      for (const section of pathSections) addPath(builder, section);
+      for (const section of pathSections) addPath(builder, section, Math.min(0.055, radius * 0.3));
     }
     if (state.denial) addDenial(builder, state.denial, state.aircraft);
     const geometry = builder.build(cam.eye);

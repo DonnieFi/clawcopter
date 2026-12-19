@@ -3,6 +3,7 @@
 
 import { DEFAULT_HOUSE, dimensionsFromPlan, flightCeiling, formatAltitudeBand } from "./dimensions.js";
 import {
+  MINI_REPLAY,
   replayDuration,
   RECONSTRUCTION_LABEL,
   createPlayback as defaultCreatePlayback,
@@ -41,7 +42,8 @@ export function zoneLegendEntries(dimensions) {
 }
 
 export function mountFlightPanel(container, deps = {}) {
-  const dimensions = deps.plan === undefined ? deps.dimensions || DEFAULT_HOUSE : dimensionsFromPlan(deps.plan);
+  const preset = deps.replayPreset === "mini" ? MINI_REPLAY : DEFAULT_HOUSE;
+  const dimensions = deps.plan === undefined ? deps.dimensions || preset : dimensionsFromPlan(deps.plan);
   const duration = replayDuration(dimensions);
   const documentRef = container.ownerDocument || globalThis.document;
   if (!documentRef) {
@@ -173,7 +175,9 @@ export function mountFlightPanel(container, deps = {}) {
   status.setAttribute("role", "status");
   status.setAttribute("aria-live", "polite");
 
-  const labelLine = make("p", "cc-house-reconstruction-label", RECONSTRUCTION_LABEL);
+  const labelLine = make("p", "cc-house-reconstruction-label", dimensions === MINI_REPLAY
+    ? "Estimated mini drone: 10 cm span × 2 cm high. " + RECONSTRUCTION_LABEL
+    : RECONSTRUCTION_LABEL);
   const routeStatusLine = make("p", "cc-house-route-status", "");
   routeStatusLine.setAttribute("data-route-approved", "false");
   const commandLine = make(
@@ -238,7 +242,7 @@ export function mountFlightPanel(container, deps = {}) {
       root.setAttribute("data-route-approved", "false");
     } else {
       routeStatusLine.textContent =
-        "Replay only: this reconstruction is not a host-approved mission and not physical flight.";
+        "Replay only: not approved for simulated flight. This is not physical flight.";
       routeStatusLine.setAttribute("data-route-approved", "false");
       root.setAttribute("data-route-approved", "false");
     }
