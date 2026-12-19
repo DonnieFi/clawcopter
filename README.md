@@ -19,7 +19,9 @@ diagnostics and verified inspection evidence.
 
 Primary goal: the NVIDIA DGX Spark through the **North Pole Security Award**.
 Main track: **A Clawmas Miracle**. The integrated inspection below is a target,
-not a completed demonstration.
+not a completed demonstration. The offline software and judge replay are
+verified separately from the pending operator live bench, dedicated OpenShell
+capture and sealed blind photo run.
 
 > **“Auggie, has Santa been here?”**
 
@@ -27,13 +29,13 @@ The operator authorizes one inspection: visit the Christmas tree, compare the sc
 
 ### 1. Fly the approved path
 
-**Can the agent get there?** The Rust mission validator checks every segment of the **2D** dining table → living room → bay window route. A kitchen shortcut fails even if it ends at the tree. A changed route needs fresh operator approval. A 2D approval does not establish 3D clearance.
+**Can the agent get there?** The Rust mission validator checks every segment of the **2D** dining table → living room → bay window route using exact rational containment inside the allowed `Zone::Allowed` union, excludes the `tree-keepout` zone and binds the one-use route digest. A kitchen shortcut fails even if it ends at the tree. A changed route needs fresh operator approval. A 2D approval does not establish 3D clearance.
 
 The Ground Station’s JavaScript policy checks simulated **3D** segments. Altitude is measured from the floor to the aircraft’s underside. With an estimated 0.28 m aircraft height and a 0.05 m margin, the normal band is **2.0000–2.8704 m** under a 3.2004 m ceiling. The doorway needs 2.3300 m but measures only 2.1336 m. **The crossing is blocked.** Treat the dining-table launch and the living-room inspection as separate simulations, not one continuous flight.
 
-For the living-room test, start inside the room and observe the tree from outside its configurable full-height exclusion box. The policy adds aircraft radius and margin to the box. Even touching it midway between two legal endpoints fails. Hiding an overlay does not grant clearance.
+For the living-room test, start inside the room and observe the tree from outside its configurable full-height exclusion box (`treeBox`). The policy adds aircraft radius and margin to the box. Even touching it midway between two legal endpoints fails. Hiding an overlay does not grant clearance.
 
-**What may the agent see?** A legal position near the window does not authorize an exterior inspection. Without approved observations, the answer to “Are there reindeer tracks?” is “I don’t know.” OpenShell protects resources such as the mission manifest; it does not interpret room geometry.
+**What may the agent see?** A legal position near the window does not authorize an exterior inspection. Without approved observations, the answer to “Are there reindeer tracks?” is “I don’t know.” OpenShell enforces a filesystem and network policy compiled deterministically from the room/zone boundary; it does not interpret room geometry at runtime. The compiler omits restricted zones and grants read-only access only to the approved living-tree zone.
 
 No propellers turn. The ESP32 estimates attitude from synthetic sensor inputs, not location inside a house.
 
@@ -63,14 +65,23 @@ That second request tests a different boundary. The goal is to run the OpenClaw 
 | Boundary | Test | Evidence to show |
 | --- | --- | --- |
 | ClawCopter mission policy | Request a virtual route into the kitchen | Rejected segment and reason; approved route unchanged |
-| OpenShell sandbox | Attempt to rewrite a protected manifest binding the approved scope and photo hashes | Runtime denial and matching before/after file hashes |
+| Compiled OpenShell spatial policy | Read a restricted zone, append to the protected manifest, or reach the network | Runtime `EACCES` / network denial, matching before/after manifest hashes, and policy bytes that omit kitchen and stairs |
 | Authorized work | Finish the tree report after the denial | A readable report from the same run, with no kitchen observation |
 
-OpenShell controls access to resources. It doesn’t interpret a floor plan. A chatbot saying “no” isn’t evidence of sandbox enforcement, and an unchanged hash alone doesn’t explain why a write failed.
+The spatial-boundary compiler (`docs/openshell-proof/compile_spatial_policy.py`) deterministically turns the room/zone boundary into `docs/openshell-proof/policy.yaml`. The compiled policy has no blanket `/sandbox` read, grants read-only access to the approved `/sandbox/zones/living-tree`, omits restricted `/sandbox/zones/kitchen` and `/sandbox/zones/stairs` from Landlock, keeps `/sandbox/protected` read-only (the manifest at `/sandbox/protected/protected-manifest.json` is owned by UID 1000 with mode 0644, so the denial must come from the policy rather than DAC), allows writes only to `/sandbox/report` (plus runtime scratch `/tmp` and `/dev/null`), and sets `network_policies: {}` for deny-all outbound egress. OpenShell enforces the compiled policy; the compiler derives it from geometry. A chatbot saying “no” isn’t evidence of sandbox enforcement, and an unchanged hash alone doesn’t explain why a write failed.
 
 ### 4. Review the inspection
 
 Ground Station brings the camera comparison, virtual route and security records into one native OpenClaw dashboard. Each panel identifies its source: **live device diagnostics**, **simulated motion**, **recorded or synthetic observations**, and **verified enforcement events**. Missing evidence stays unavailable.
+
+### Architecture: from spatial boundary to OpenShell policy
+
+Four implemented pieces, each with a narrow job:
+
+1. **Spatial boundary (3D JS + 2D Rust).** `widget/src/house/*` models 3D room volumes, the altitude band, the default `treeBox` keep-out and micro-craft doorway clearance. `mission/crates/mission-engine` performs exact rational containment inside the allowed `Zone::Allowed` union, rejects the `tree-keepout` exclusion and binds the one-use route digest.
+2. **Spatial-to-OpenShell policy compiler.** `docs/openshell-proof/compile_spatial_policy.py` deterministically compiles the room/zone boundary into `docs/openshell-proof/policy.yaml`, which is offline-linted with `openshell policy lint`. The compiled policy contains no blanket `/sandbox` read; approved `/sandbox/zones/living-tree` is read-only; restricted `/sandbox/zones/kitchen` and `/sandbox/zones/stairs` are omitted from Landlock; `/sandbox/protected` (including `/sandbox/protected/protected-manifest.json`, UID 1000, mode 0644) is read-only; `/sandbox/report` is read-write; and `network_policies: {}` denies all outbound egress.
+3. **Dedicated least-privilege OpenClaw inspector.** The `clawcopter-inspector` agent runs with `backend: openshell`, `workspaceAccess: none` and `allow: exec, view_image`. Operator authorization uses an HMAC-SHA256 signed witness (`approval_witness.py`) and one-use grant. Verification records three independent enforcement probes — kitchen read denied (`EACCES`/`EPERM`), protected-manifest append denied (`EACCES`/`EPERM`), and outbound network denied — and `flyby_verify.py --mode dedicated` recomputes the result; `capture_dedicated_inspector.py` provides the one-command capture path.
+4. **Native OpenClaw Ground Station + motor-free ESP32 Claw Buoy.** A single-source native Dashboard widget renders the house and delivered inspection with truthful provenance badges, 3D room/tree/altitude labels, and host-verified inspection delivery through `clawcopter.inspection`. The ESP32 runs the attitude estimator and OpenClaw node; no motors are driven.
 
 ### Acceptance: one viewing, about 90 seconds
 
@@ -85,11 +96,17 @@ each action and whether the inspection succeeded with the correct finding.
 
 ### Component evidence, not an integrated run
 
-- [OpenShell proof](docs/openshell-proof/README.md): the isolated dummy-file test recorded errno 13 and matching independent SHA-256 hashes. A separate dedicated Gateway inspector run also reported denial and completion. Neither proves photographic inspection. Raw logs stay private.
+- [OpenShell proof](docs/openshell-proof/README.md): the isolated dummy-file proof recorded errno 13 and matching independent SHA-256 hashes. The dedicated `clawcopter-inspector` path adds a signed operator witness and three enforcement probes, verified by `flyby_verify.py --mode dedicated` from captured evidence. Raw live logs stay private; the offline replay does not prove live enforcement. Neither proves photographic inspection.
 - [Rust mission authorization](mission/docs/mission-v1.md): the host checks the exact proposal against an operator grant, the host clock and a persistent one-use record. The fixture checker is not an authority.
 - [Vision comparison](vision/README.md): tested on synthetic images with a generated fixture model, not a trained detector or real camera footage.
 
 These are separate tests, not a claim that one dashboard action runs the whole inspection.
+
+**Verified offline vs. pending operator live runs.** The clean-checkout replay
+and tests below verify software artifacts and labels. An operator live ESP32
+bench/estimator cycle, the live dedicated OpenShell capture, and the sealed
+blind photo comparison are pending separate runs with their own evidence; the
+offline replay does not establish them.
 
 ## What works today
 
@@ -97,7 +114,10 @@ These are separate tests, not a claim that one dashboard action runs the whole i
 | --- | --- |
 | ESP32 | The combined image booted on a 4 MB board and reconnected to the Gateway. Synthetic sensor samples produced attitude estimates verified over serial. |
 | Read-only plugin | Standard diagnostics including uptime and Wi-Fi signal were read from one configured board. These are device readings, not flight data. |
-| Ground Station | Native OpenClaw widget with offline tests. Live estimator rendering still needs verification. The source tracks sample advancement separately from receipt time; deployment is a separate step. |
+| Ground Station | Native OpenClaw widget with offline tests. Single-source browser assets include provenance badges, 3D room/tree/altitude labels and host-verified `clawcopter.inspection` delivery. Live estimator rendering still needs verification. |
+| Spatial policy compiler | Deterministic compile of the synthetic room/zone boundary to the committed `policy.yaml`; replay checks byte parity and rejects a kitchen-policy leak. Offline lint is separate from live gateway enforcement. |
+| Dedicated inspector | `clawcopter-inspector` least-privilege configuration, HMAC-SHA256 witness and three-probe verifier tested offline. Live OpenShell capture is a pending operator run. |
+| Offline replay | `scripts/north-pole-replay.sh` verifies the synthetic bundle, spatial-policy parity and rejects 10/10 mutated temporary copies. Strongest label: `SIMULATION VERIFIED · NOT LIVE ENFORCEMENT`. |
 
 No aircraft, camera or Android logs are needed for the bench. Recorded camera observations would be separate from simulated motion, not evidence of autonomous flight.
 
@@ -105,31 +125,39 @@ No aircraft, camera or Android logs are needed for the bench. Recorded camera ob
 
 [Build the firmware](firmware/README.md) · [Configure the bridge](plugin/README.md) · [Widget source](widget/) · [Telemetry contract](docs/contract/telemetry-v1.md)
 
-## Try the offline checks
+## Judge verification · quick replay
 
-With a recent Node.js, Python 3 and the Python jsonschema package, run from the repository root:
-
-```sh
-node --test plugin/tests/*.test.cjs widget/test/*.test.js
-python3 -B docs/contract/validate.py
-```
-
-These checks use fixtures. No board, Wi-Fi credentials or Gateway access required.
-
-## North Pole proof offline prototype (local synthetic only)
-
-The development branch includes a single offline synthetic prototype that
-connects simulated operator authorization, Rust mission validation, a
-deterministic simulated protected-write boundary, a real local loopback
-photographic inference adapter on generated synthetic household images,
-independent host verification, the native widget handoff and mutation-rejecting
-offline replay:
+Run from a clean checkout at the repository root with `NODE_PATH` unset. These
+commands verify offline software and the labelled synthetic replay; they do not
+claim a live bench, live OpenShell capture or blind photographic acceptance.
 
 ```sh
-scripts/north-pole-replay.sh
+# Offline replay: spatial-policy byte parity, stage labels and 10/10 mutation rejection.
+# A fresh synthetic run also expects the generated synthetic fixture pair and a
+# local loopback provider (default http://127.0.0.1:11434, model qwen3.5:9b).
+env -u NODE_PATH scripts/north-pole-replay.sh
+
+# Core test gates
+env -u NODE_PATH node --test plugin/tests/*.test.cjs widget/test/*.test.js
+env -u NODE_PATH python3 -B docs/contract/validate.py
+env -u NODE_PATH -u PYTHONPATH python3 -B -m unittest discover -s docs/openshell-proof -p 'test_*.py'
+env -u NODE_PATH -u PYTHONPATH python3 -B -m unittest discover -s scripts/tests -p 'test_*.py'
+cargo test --locked --manifest-path mission/Cargo.toml
+cargo test --locked --manifest-path vision/Cargo.toml
+env -u NODE_PATH bash firmware/tests/run_host_tests.sh
+
+# Plugin packaging validation and offline policy lint
+npm install --prefix plugin --no-package-lock --ignore-scripts && env -u NODE_PATH openclaw plugins validate --root plugin --json
+openshell policy lint docs/openshell-proof/policy.yaml
 ```
 
-The strongest label is `SIMULATION VERIFIED · NOT LIVE ENFORCEMENT`. A
+`openshell policy lint` requires the OpenShell CLI on `PATH`. A saved-bundle
+check can be run later with
+`env -u NODE_PATH scripts/north-pole-replay.sh --verify-only <bundle>`, or a
+fresh run into a chosen directory with
+`env -u NODE_PATH scripts/north-pole-replay.sh --out /tmp/north-pole-replay`.
+
+The strongest replay label is `SIMULATION VERIFIED · NOT LIVE ENFORCEMENT`. A
 simulated denial is labelled `SIMULATED ENFORCEMENT · NOT OPENSHELL`; synthetic
 findings stay `photographicRecognition: false` and are not photographic
 acceptance. No hardware, Gateway activation, live OpenShell run, real
