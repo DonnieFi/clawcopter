@@ -55,6 +55,12 @@ Symlinks, path escapes, missing/unreadable files, files over 8 MiB and
 observation resources over 2 MiB decoded are rejected. There is no fallback
 directory and no bundled-fixture delivery.
 
+The live widget checks on mount, reconnect, visibility return and **Refresh
+inspection**. A missing or failed delivery stays unavailable without automatic
+retries. After publishing a new report, click **Refresh inspection**. Visible
+widgets revalidate available reports every five seconds. This is independent
+of live device telemetry.
+
 Without a configured directory the method returns:
 
 ```json

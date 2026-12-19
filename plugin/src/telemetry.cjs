@@ -64,7 +64,8 @@ function createTelemetryHandler({
       return;
     }
 
-    await poller.pollOnce();
+    // Join an active cycle, but don't start five extra node calls per viewer.
+    if (!poller.isRunning() || poller.isPolling()) await poller.pollOnce();
     assertHandlerCurrent?.();
 
     const linkReady = store.isLinkReady();

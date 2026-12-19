@@ -295,3 +295,23 @@ test('redactSensitive handles arrays and nested objects without mutating input',
   assert.deepEqual(output, { wifi: { ssid: REDACTED, bssid: REDACTED, rssi: -40 }, list: [{ token: REDACTED, ok: 1 }] });
   assert.equal(input.wifi.ssid, 'secret-net', 'input must not be mutated');
 });
+
+test('dashboard reads share the running service cycle instead of invoking the board again', async () => {
+  const { runtime, calls } = createGatewayRuntime();
+  let service;
+  const { methods } = registerPlugin({
+    runtime,
+    pluginConfig: { deviceId: 'clawcopter-01' },
+    registerService(value) { service = value; },
+  });
+  service.start();
+  try {
+    const first = await invokeTelemetry(methods[0].handler);
+    const second = await invokeTelemetry(methods[0].handler);
+    assert.equal(first.payload.online, true);
+    assert.equal(second.payload.estimator.samples, first.payload.estimator.samples);
+    assert.equal(calls.length, 5);
+  } finally {
+    service.stop();
+  }
+});

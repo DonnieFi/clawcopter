@@ -14,13 +14,13 @@
 <script type="module">
 import { buildHouseModel } from "./src/house/geometry.js";
 import { mountHouseScene } from "./src/house/renderer.js";
-import { reconstructionKeyframes } from "./src/house/replay.js";
+import { createPlayback } from "./src/house/replay.js";
 import { attemptKitchenEntry } from "./src/house/policy.js";
 
 const model = buildHouseModel();
 const scene = mountHouseScene(document.querySelector("#host"), {
   model,
-  path: reconstructionKeyframes().map((frame) => frame.position),
+  pathSections: createPlayback().pathSections,
 });
 const denial = attemptKitchenEntry({ x: 2, y: 2, z: 2 });
 scene.showDenial(denial);

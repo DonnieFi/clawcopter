@@ -348,6 +348,12 @@ export function exportSpatialBoundary(dimensions = DEFAULT_HOUSE) {
 }
 
 // Reference point is the underside. Preserve both existing and envelope limits.
+export function formatAltitudeBand(minimum, ceiling) {
+  if (!Number.isFinite(minimum) || !Number.isFinite(ceiling)) return "ALTITUDE BAND (unavailable)";
+  const floor = Number.isInteger(minimum) ? minimum.toFixed(1) : String(minimum);
+  return `ALTITUDE BAND (${floor}–${ceiling.toFixed(2)} m)`;
+}
+
 export function flightCeiling(measured, estimated, height = estimated.defaultAircraftHeightM) {
   return measured.ceilingM - Math.max(estimated.ceilingClearanceM, height + estimated.safetyMarginM);
 }

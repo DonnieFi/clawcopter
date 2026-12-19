@@ -140,6 +140,7 @@ export function buildHouseModel(dimensions = DEFAULT_HOUSE) {
       status: house.status,
       estimated: false,
       warmLight: house.warmLight === true,
+      table,
       rooms,
       openings,
       furnishings: Array.isArray(house.furnishings) ? house.furnishings : [],

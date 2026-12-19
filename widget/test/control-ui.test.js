@@ -533,3 +533,28 @@ finally:
     mounted.dispose();
   }
 });
+
+test("missing inspection stays idle across ticks and host notifications until manual refresh", async () => {
+  const host = createHost(async (method) => {
+    if (method === "clawcopter.inspection") throw Object.assign(new Error("no report"), { code: "EVIDENCE_MISSING" });
+    return FULL_RESPONSE;
+  });
+  const { container, mounted } = mountWidgetWithContext({}, host);
+  try {
+    await flush();
+    host.notifyConnection({ connected: true });
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    assert.equal(callsFor(host, "clawcopter.inspection").length, 1);
+    assert.ok(callsFor(host, "clawcopter.telemetry").length > 1);
+    const button = findByClass(container, "cc-inspection-refresh")[0];
+    button.dispatch("click");
+    button.dispatch("click");
+    await flush();
+    assert.equal(callsFor(host, "clawcopter.inspection").length, 2);
+    mounted.dispose();
+    button.dispatch("click");
+    assert.equal(callsFor(host, "clawcopter.inspection").length, 2);
+  } finally {
+    mounted.dispose();
+  }
+});

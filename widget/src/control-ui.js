@@ -36,7 +36,7 @@ import { mountHouseScene } from "./house/renderer.js";
 export const PLUGIN_ID = "clawcopter";
 export const WIDGET_ID = "clawcopter-telemetry";
 export const REQUEST_TIMEOUT_MS = 3_000;
-export const INSPECTION_POLL_INTERVAL_MS = 1_000;
+export const INSPECTION_POLL_INTERVAL_MS = 5_000;
 const TICK_INTERVAL_MS = 500;
 const TELEMETRY_METHOD = "clawcopter.telemetry";
 const INSPECTION_METHOD = "clawcopter.inspection";
@@ -294,9 +294,22 @@ const WIDGET_CSS = `
 .cc-house-panel * { box-sizing: border-box; max-width: 100%; }
 .cc-house-panel p { margin: 0; max-width: 100%; overflow-wrap: anywhere; }
 .cc-house-scene { position: relative; min-height: 320px; height: clamp(320px, 42vw, 520px); max-width: 100%; overflow: hidden; }
+.cc-house-doorway-cut:not([hidden]) {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  text-align: center;
+  font-weight: 700;
+  background: rgba(8, 18, 28, 0.9);
+  color: #fff1f2;
+  pointer-events: none;
+}
 .cc-house-controls, .cc-house-toggles { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; max-width: 100%; }
 .cc-house-controls .cc-house-scrubber { flex: 1 1 160px; width: auto; min-width: 0; max-width: 100%; margin: 4px 0; }
-.cc-house-canvas { display: block; width: 100%; max-width: 100%; height: 100%; min-height: 320px; border-radius: 8px; background: #eef2f4; }
+.cc-house-canvas { display: block; width: 100%; max-width: 100%; height: 100%; border-radius: 8px; background: #eef2f4; }
 .cc-house-scene[data-fallback="true"] { min-height: 0; height: auto; }
 .cc-house-scene[data-fallback="true"] .cc-house-canvas { display: none; }
 .cc-house-fallback {
@@ -341,10 +354,15 @@ const WIDGET_CSS = `
 .cc-house-legend-chip[data-zone="keep-out"] { color: #7c2d12; background: #fff7ed; border-color: #c2410c; }
 .cc-house-legend-chip[data-zone="band"] { color: #075985; background: #f0f9ff; border-color: #0284c7; }
 .cc-house-overlay { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-.cc-house-overlay-band {
+.cc-house-overlay-key {
   position: absolute;
-  left: 8px;
-  top: 8px;
+  inset: 8px 8px auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: flex-start;
+}
+.cc-house-overlay-band, .cc-house-overlay-floor {
   padding: 3px 8px;
   border: 2px solid #38bdf8;
   border-radius: 6px;
@@ -356,8 +374,14 @@ const WIDGET_CSS = `
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
+.cc-house-overlay-floor {
+  color: #fff1f2;
+  background: #640d24;
+  border-color: #f43f5e;
+}
 .cc-house-label {
   position: absolute;
+  transform: translate(-50%, -50%);
   left: 0;
   top: 0;
   padding: 2px 7px;
@@ -977,7 +1001,7 @@ const WIDGET_CSS = `
     overflow-wrap: anywhere;
   }
   .cc-house-label { font-size: 0.58rem; padding: 1px 4px; }
-  .cc-house-overlay-band { font-size: 0.6rem; }
+  .cc-house-overlay-band, .cc-house-overlay-floor { font-size: 0.6rem; }
   .cc-house-scene { height: clamp(260px, 48vw, 420px); min-height: 260px; }
 }
 @media (max-width: 420px) {
@@ -2726,7 +2750,7 @@ function mountLiveWidget(container, context, doc, layout) {
   };
 
   const poll = () => {
-    if (disposed) return;
+    if (disposed || doc.hidden) return;
     const host = currentContext?.host;
     if (!host || typeof host.request !== "function") {
       model.markFailure("Host request API is unavailable", Date.now());
@@ -2778,7 +2802,7 @@ function mountLiveWidget(container, context, doc, layout) {
   };
 
   const pollInspection = () => {
-    if (disposed) return;
+    if (disposed || doc.hidden) return;
     const host = currentContext?.host;
     if (!host || typeof host.request !== "function") {
       if (setInspectionDelivery({ available: false, reason: "host-unavailable" })) render();
@@ -2830,12 +2854,29 @@ function mountLiveWidget(container, context, doc, layout) {
       });
   };
 
+  const refresh = element(doc, "button", "cc-house-button cc-inspection-refresh", "Refresh inspection");
+  refresh.setAttribute("type", "button");
+  refresh.addEventListener("click", pollInspection);
+  layout.inspection.panel.append(refresh);
   const pollTimer = setInterval(poll, LIVE_POLL_INTERVAL_MS);
-  const inspectionTimer = setInterval(pollInspection, INSPECTION_POLL_INTERVAL_MS);
-  const tickTimer = setInterval(render, TICK_INTERVAL_MS);
+  // Revalidate a displayed report, but don't repeatedly request an absent one.
+  const inspectionTimer = setInterval(() => {
+    if (inspectionDelivery?.available) pollInspection();
+  }, INSPECTION_POLL_INTERVAL_MS);
+  const tickTimer = setInterval(() => { if (!doc.hidden) render(); }, TICK_INTERVAL_MS);
+  const onVisible = () => {
+    if (doc.hidden || disposed) return;
+    render();
+    poll();
+    pollInspection();
+  };
+  doc.addEventListener?.("visibilitychange", onVisible);
+  let connected = connectionUsable();
   const unsubscribe = currentContext?.host?.subscribe?.(() => {
     if (disposed) return;
-    if (!connectionUsable()) {
+    const wasConnected = connected;
+    connected = connectionUsable();
+    if (!connected) {
       if (inFlight) cancelInFlight();
       if (inspectionInFlight) cancelInspectionInFlight();
       if (setInspectionDelivery({ available: false, reason: "connection-unavailable" })) render();
@@ -2846,7 +2887,7 @@ function mountLiveWidget(container, context, doc, layout) {
       return;
     }
     poll();
-    pollInspection();
+    if (!wasConnected) pollInspection();
     render();
   });
 
@@ -2855,6 +2896,8 @@ function mountLiveWidget(container, context, doc, layout) {
     disposed = true;
     clearInterval(pollTimer);
     clearInterval(inspectionTimer);
+    refresh.removeEventListener("click", pollInspection);
+    doc.removeEventListener?.("visibilitychange", onVisible);
     clearInterval(tickTimer);
     cancelInFlight();
     cancelInspectionInFlight();

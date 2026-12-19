@@ -141,6 +141,12 @@ land 16–20 s, then ground 20–24 s. The firmware does not expose the simulato
 clock. Consumers MUST use `phase` and `altitudeM`; they MUST NOT infer phase
 from uptime, wall time, or altitude.
 
+ESP32 compatibility: the JS bridge normalizes the exact binary32 value of
+`1.2f` promoted to double (`1.2000000476837158`) to `1.2` before validation
+only for `hover` in estimator and diagnostics simulation data. No tolerance
+applies to other over-limit readings. The v1 schema and widget still cap
+altitude at 1.2 m.
+
 Everything under `real` is a real-board diagnostic. Everything under
 `simulation` and `simulation.syntheticInput` is synthetic, including the
 altitude and the Euler angles estimated from injected IMU samples.

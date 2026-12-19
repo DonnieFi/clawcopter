@@ -24,7 +24,7 @@ the read-only bridge backend and the native dashboard gallery widget.
     `clawcopter.inspection` delivery; no fallback directory or bundled fixture)
     keep the JavaScript bridge default
   - `controlUi.entry` points at the immutable built asset
-    `dist/control-ui/bdb4e069e4bd8cc25a2522d07b27be7d232a07f84603736518634d41a1a0cc98/index.js`.
+    `dist/control-ui/c79476957f59eb0211c30f5e306416a6d20cad138492c8fbdb438a897ef6feac/index.js`.
 - `dist/control-ui/<hash>/index.js` — generated, minified browser bundle.
 - `adapter/src/*.cts` — strict TypeScript opt-in adapter source; `tsconfig.json`
   checks and builds it.
@@ -86,7 +86,7 @@ Verified in the current tree:
   `OK: telemetry, RPC, freshness, invocation and inspection fixtures`.
 - The Control UI bundle was rebuilt twice from the synced browser source; both
   builds produced the same generation directory
-  `dist/control-ui/bdb4e069e4bd8cc25a2522d07b27be7d232a07f84603736518634d41a1a0cc98/`
+  `dist/control-ui/c79476957f59eb0211c30f5e306416a6d20cad138492c8fbdb438a897ef6feac/`
   and identical `index.js` bytes. The older generation directory was retired;
   only the manifest-referenced generation remains.
 

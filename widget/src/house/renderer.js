@@ -2,6 +2,7 @@
 // No Three.js, no CDN, and no network resources. Hiding overlays is only visual;
 // it never changes authorization, which is not decided in this module.
 
+import { formatAltitudeBand } from "./dimensions.js";
 import { buildHouseModel } from "./geometry.js";
 
 const FOV = 0.78;
@@ -24,9 +25,9 @@ const COLORS = Object.freeze({
   trim: "#f7f3ea",
   teal: [0.08, 0.72, 0.64, 0.04],
   tealEdge: [0.08, 0.62, 0.56, 0.55],
-  amber: [0.94, 0.62, 0.14, 0.025],
-  amberEdge: [0.92, 0.58, 0.1, 0.32],
-  amberBand: [0.95, 0.64, 0.16, 0.035],
+  noFly: [0.96, 0.08, 0.19, 0.24],
+  noFlyEdge: [0.88, 0.03, 0.12, 0.98],
+  noFlyStripe: [0.85, 0.03, 0.1, 0.58],
   barrier: "#d32f2f",
   tableBlue: [0.16, 0.43, 0.86, 0.8],
   tableRing: [0.1, 0.3, 0.72, 0.9],
@@ -495,7 +496,7 @@ function makeHouse(rawModel) {
     return id === "table" || kind.includes("table");
   });
   let table = null;
-  if (tableEntry) {
+  if (tableEntry && !model.table) {
     const b = tableEntry.box;
     let radius = Math.max(0.08, Math.min(b.sx, b.sz) / 2);
     if (Number.isFinite(Number(tableEntry.raw.radiusM))) {
@@ -1350,86 +1351,59 @@ function addFurnishings(builder, house) {
 // ---------------------------------------------------------------------------
 // Boundaries, overlays and aircraft
 
-function addBoundaries(builder, house) {
-  const permitted = house.permittedRooms.length ? house.permittedRooms : house.rooms;
-  const teal = COLORS.teal;
-  const tealEdge = COLORS.tealEdge;
-  const amber = COLORS.amber;
-  const amberEdge = COLORS.amberEdge;
-
-  for (const room of permitted) {
-    const b = room.box;
-    if (room.footprint && room.footprint.length >= 3) {
-      const y0 = Math.min(house.minAltitude, b.maxY);
-      const y1 = Math.min(house.ceiling, b.maxY);
-      const poly = room.footprint;
-      let cx = 0;
-      let cz = 0;
-      for (const point of poly) { cx += point.x; cz += point.z; }
-      cx /= poly.length;
-      cz /= poly.length;
-      if (y1 > y0 + 0.02) {
-        for (let i = 0; i < poly.length; i += 1) {
-          const p = poly[i];
-          const q = poly[(i + 1) % poly.length];
-          builder.addTriangle([cx, y0, cz], [p.x, y0, p.z], [q.x, y0, q.z], teal, [0, 1, 0]);
-          builder.addTriangle([cx, y1, cz], [q.x, y1, q.z], [p.x, y1, p.z], teal, [0, 1, 0]);
-          builder.addQuad([p.x, y0, p.z], [q.x, y0, q.z], [q.x, y1, q.z], [p.x, y1, p.z], teal);
-          builder.addLine([p.x, y0, p.z], [q.x, y0, q.z], tealEdge);
-          builder.addLine([p.x, y1, p.z], [q.x, y1, q.z], tealEdge);
-          builder.addLine([p.x, y1, p.z], [q.x, y1, q.z], COLORS.bandEdge);
-        }
-      }
-      const amberTop = Math.min(house.minAltitude, b.maxY - 0.02);
-      if (amberTop > b.minY + 0.04) {
-        for (let i = 0; i < poly.length; i += 1) {
-          const p = poly[i];
-          const q = poly[(i + 1) % poly.length];
-          builder.addQuad(
-            [p.x, b.minY + 0.025, p.z],
-            [q.x, b.minY + 0.025, q.z],
-            [q.x, amberTop, q.z],
-            [p.x, amberTop, p.z],
-            amber,
-          );
-        }
-      }
+function addRoomBands(builder, room, house) {
+  const b = room.box;
+  const floor = clamp(house.minAltitude, b.minY, b.maxY);
+  const ceiling = Math.min(house.ceiling, b.maxY);
+  const poly = room.footprint ?? [
+    { x: b.minX, z: b.minZ }, { x: b.maxX, z: b.minZ },
+    { x: b.maxX, z: b.maxZ }, { x: b.minX, z: b.maxZ },
+  ];
+  const cx = poly.reduce((sum, p) => sum + p.x, 0) / poly.length;
+  const cz = poly.reduce((sum, p) => sum + p.z, 0) / poly.length;
+  for (let i = 0; i < poly.length; i += 1) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    const floorP = [p.x, floor, p.z];
+    const floorQ = [q.x, floor, q.z];
+    if (ceiling > floor) {
+      const highP = [p.x, ceiling, p.z];
+      const highQ = [q.x, ceiling, q.z];
+      builder.addTriangle([cx, floor, cz], floorP, floorQ, COLORS.teal, [0, 1, 0]);
+      builder.addTriangle([cx, ceiling, cz], highQ, highP, COLORS.teal, [0, 1, 0]);
+      builder.addQuad(floorP, floorQ, highQ, highP, COLORS.teal);
+      builder.addLine(floorP, highP, COLORS.tealEdge);
+      builder.addLine(highP, highQ, COLORS.bandEdge);
+    }
+    if (floor <= b.minY) {
+      builder.addLine(floorP, floorQ, COLORS.tealEdge);
       continue;
     }
-    const y0 = Math.min(house.minAltitude, b.maxY);
-    const y1 = Math.min(house.ceiling, b.maxY);
-    if (y1 > y0 + 0.02) {
-      builder.addBox(b.minX, b.maxX, y0, y1, b.minZ, b.maxZ, teal);
-      builder.addEdgeBox(b.minX, b.maxX, y0, y1, b.minZ, b.maxZ, tealEdge);
-      for (const y of [y0, y1]) {
-        builder.addLine([b.minX, y, b.minZ], [b.maxX, y, b.minZ], COLORS.bandEdge);
-        builder.addLine([b.maxX, y, b.minZ], [b.maxX, y, b.maxZ], COLORS.bandEdge);
-        builder.addLine([b.maxX, y, b.maxZ], [b.minX, y, b.maxZ], COLORS.bandEdge);
-        builder.addLine([b.minX, y, b.maxZ], [b.minX, y, b.minZ], COLORS.bandEdge);
-      }
-    }
-    const amberTop = Math.min(house.minAltitude, b.maxY - 0.02);
-    if (amberTop > b.minY + 0.04) {
-      builder.addBox(
-        b.minX + 0.006, b.maxX - 0.006,
-        b.minY + 0.025, amberTop,
-        b.minZ + 0.006, b.maxZ - 0.006,
-        amber,
-      );
-      builder.addBox(
-        b.minX + 0.006, b.maxX - 0.006,
-        amberTop, Math.min(amberTop + 0.04, b.maxY),
-        b.minZ + 0.006, b.maxZ - 0.006,
-        COLORS.amberBand,
-      );
-      builder.addEdgeBox(
-        b.minX + 0.006, b.maxX - 0.006,
-        b.minY + 0.025, amberTop,
-        b.minZ + 0.006, b.maxZ - 0.006,
-        amberEdge,
+
+    // Keep the shared boundary open at the table. Shade the floor under
+    // the furniture, not a lid through the takeoff/landing column.
+    const base = Math.min(b.minY + 0.02, floor);
+    builder.addTriangle([cx, base, cz], [p.x, base, p.z], [q.x, base, q.z], COLORS.noFly, [0, 1, 0]);
+    builder.addQuad([p.x, b.minY, p.z], [q.x, b.minY, q.z], floorQ, floorP, COLORS.noFly);
+    builder.addLine(floorP, floorQ, COLORS.noFlyEdge);
+    builder.addLine([p.x, b.minY, p.z], floorP, COLORS.noFlyEdge);
+
+    // A diagonal hatch makes the restriction legible without color.
+    const dx = q.x - p.x;
+    const dz = q.z - p.z;
+    const stripes = clamp(Math.ceil(Math.hypot(dx, dz) / 0.6), 1, 32);
+    for (let j = 0; j < stripes; j += 1) {
+      builder.addLine(
+        [p.x + dx * j / stripes, b.minY, p.z + dz * j / stripes],
+        [p.x + dx * (j + 1) / stripes, floor, p.z + dz * (j + 1) / stripes],
+        COLORS.noFlyStripe,
       );
     }
   }
+}
+
+function addBoundaries(builder, house) {
+  for (const room of house.permittedRooms) addRoomBands(builder, room, house);
 
   for (const barrier of house.barriers) {
     const b = barrier.box;
@@ -1462,14 +1436,16 @@ function addBoundaries(builder, house) {
     const t = house.table;
     builder.addCylinder(t.x, t.z, t.top + 0.012, t.top + 0.04, t.radius, COLORS.tableBlue, 24);
     const seg = 28;
+    const pad = t.top + 0.043;
+    const rim = (angle, y) => [t.x + Math.cos(angle) * t.radius, y, t.z + Math.sin(angle) * t.radius];
     for (let i = 0; i < seg; i += 1) {
       const a0 = (i / seg) * TAU;
       const a1 = ((i + 1) / seg) * TAU;
-      builder.addLine(
-        [t.x + Math.cos(a0) * t.radius, t.top + 0.043, t.z + Math.sin(a0) * t.radius],
-        [t.x + Math.cos(a1) * t.radius, t.top + 0.043, t.z + Math.sin(a1) * t.radius],
-        COLORS.tableRing,
-      );
+      builder.addLine(rim(a0, pad), rim(a1, pad), COLORS.tableRing);
+      if (house.minAltitude > pad) {
+        builder.addLine(rim(a0, house.minAltitude), rim(a1, house.minAltitude), COLORS.tableRing);
+        if (i % (seg / 4) === 0) builder.addLine(rim(a0, pad), rim(a0, house.minAltitude), COLORS.tableRing);
+      }
     }
   }
 }
@@ -1740,7 +1716,7 @@ function buildFallbackSchematic(doc, house) {
     viewBox: `0 0 ${width} ${height}`,
     role: "img",
     "aria-label":
-      `Compact 2D schematic of the provisional house estimate. ${altitudeBandText(house)}. ` +
+      `Compact 2D schematic of the provisional house estimate. ${formatAltitudeBand(house.minAltitude, house.ceiling)}. ` +
       "DINING (ALLOWED), LIVING (ALLOWED), KITCHEN (DENIED), STAIRS (EXCLUDED), TREE KEEP-OUT.",
   });
   if (typeof svg.setAttribute === "function") svg.setAttribute("class", "cc-house-schematic");
@@ -1895,11 +1871,9 @@ function buildFallbackSchematic(doc, house) {
   return { svg, mapPoint, denialGroup, denialLine, denialPoint, denialLabel };
 }
 
-function altitudeBandText(house) {
-  if (!house) return "ALTITUDE BAND (unavailable)";
-  const minimum = finite(house.minAltitude, 0);
-  const ceiling = finite(house.ceiling, minimum);
-  return `ALTITUDE BAND (${minimum.toFixed(1)}–${ceiling.toFixed(2)} m)`;
+function noFlyText(house) {
+  if (house.minAltitude <= house.bounds.minY) return "";
+  return `NO-FLY BELOW ${house.minAltitude} m · dining-table takeoff/landing only`;
 }
 
 function fallbackHandle(canvas, host, doc, opts = {}) {
@@ -1938,8 +1912,8 @@ function fallbackHandle(canvas, host, doc, opts = {}) {
       wrap.appendChild(schematic.svg);
       const band = doc.createElement("p");
       band.className = "cc-house-fallback-band";
-      band.textContent =
-        `${altitudeBandText(house)} · green allowed · red denied · grey excluded · orange tree keep-out`;
+      band.textContent = [formatAltitudeBand(house.minAltitude, house.ceiling), noFlyText(house),
+        "green allowed · red denied · grey excluded · orange tree keep-out"].filter(Boolean).join(" · ");
       wrap.appendChild(band);
       denialStatus = doc.createElement("p");
       denialStatus.className = "cc-house-fallback-denial";
@@ -2046,11 +2020,12 @@ function buildHouseLabelSpecs(house) {
     specs.push({
       id: room.id,
       text: label.text,
+      shortText: label.text.split(" (")[0],
       zone: label.zone,
       position: {
         x: cx,
         y: clamp(
-          house.minAltitude * 0.8,
+          label.zone === "allowed" ? (house.minAltitude + house.ceiling) / 2 : house.minAltitude * 0.8,
           room.box.minY + 0.35,
           Math.max(room.box.minY + 0.35, room.box.maxY - 0.15),
         ),
@@ -2135,13 +2110,24 @@ export function mountHouseScene(target, options = {}) {
   const house = makeHouse(opts.model ?? buildHouseModel(opts.dimensions));
   const overlay = doc && typeof doc.createElement === "function" ? doc.createElement("div") : null;
   const overlayLabels = [];
+  let floorLabel = null;
   if (overlay) {
     overlay.className = "cc-house-overlay";
     overlay.setAttribute("aria-hidden", "true");
     const band = doc.createElement("div");
     band.className = "cc-house-overlay-band";
-    band.textContent = altitudeBandText(house);
-    overlay.appendChild(band);
+    band.textContent = formatAltitudeBand(house.minAltitude, house.ceiling);
+    const key = doc.createElement("div");
+    key.className = "cc-house-overlay-key";
+    key.appendChild(band);
+    const floorText = noFlyText(house);
+    if (floorText) {
+      floorLabel = doc.createElement("div");
+      floorLabel.className = "cc-house-overlay-floor";
+      floorLabel.textContent = floorText;
+      key.appendChild(floorLabel);
+    }
+    overlay.appendChild(key);
     for (const spec of buildHouseLabelSpecs(house)) {
       const label = doc.createElement("div");
       label.className = "cc-house-label";
@@ -2157,6 +2143,7 @@ export function mountHouseScene(target, options = {}) {
   function applyTogglePatch(patch) {
     if (!patch || typeof patch !== "object") return;
     if ("boundaries" in patch) toggles.boundaries = Boolean(patch.boundaries);
+    if (floorLabel) floorLabel.hidden = !toggles.boundaries;
     if ("furnishings" in patch) toggles.furnishings = Boolean(patch.furnishings);
     if ("cutaway" in patch) toggles.cutaway = Boolean(patch.cutaway);
     if ("path" in patch) toggles.path = Boolean(patch.path);
@@ -2164,7 +2151,7 @@ export function mountHouseScene(target, options = {}) {
   }
   applyTogglePatch(opts.toggles);
 
-  let pathPoints = normalizePath(opts.path !== undefined ? opts.path : opts.pathSegments);
+  let pathSections = (opts.pathSections ?? [opts.path ?? opts.pathSegments]).map(normalizePath);
 
   function initialAircraft() {
     const direct = readPoint(opts.aircraft, NaN) || readPoint(opts.position, NaN);
@@ -2176,7 +2163,7 @@ export function mountHouseScene(target, options = {}) {
     } catch {
       // ignore playback read failure
     }
-    if (pathPoints.length) return { ...pathPoints[0] };
+    if (pathSections[0]?.length) return { ...pathSections[0][0] };
     if (house.table) {
       const launch = house.table.raw ? readPoint(house.table.raw.launchPoint, NaN) : null;
       if (launch) return launch;
@@ -2256,6 +2243,10 @@ export function mountHouseScene(target, options = {}) {
     bufferHeight = size.height;
     canvasCssWidth = size.cssW;
     canvasCssHeight = size.cssH;
+    // The full zone names stay in the legend even in a compact tile.
+    for (const { spec, label } of overlayLabels) {
+      label.textContent = Math.min(size.cssW, size.cssH) < 430 ? spec.shortText ?? spec.text : spec.text;
+    }
     if (canvas.width !== size.width) canvas.width = size.width;
     if (canvas.height !== size.height) canvas.height = size.height;
     if (canvas.style) {
@@ -2370,7 +2361,7 @@ export function mountHouseScene(target, options = {}) {
 
   function setPath(points) {
     if (disposed) return;
-    pathPoints = normalizePath(points);
+    pathSections = [normalizePath(points)];
     render();
   }
 
@@ -2644,7 +2635,9 @@ export function mountHouseScene(target, options = {}) {
     if (toggles.furnishings) addFurnishings(builder, house);
     if (!fpv) addAircraft(builder, state.aircraft);
     if (toggles.boundaries) addBoundaries(builder, house);
-    if (toggles.path && !fpv) addPath(builder, pathPoints);
+    if (toggles.path && !fpv) {
+      for (const section of pathSections) addPath(builder, section);
+    }
     if (state.denial) addDenial(builder, state.denial, state.aircraft);
     const geometry = builder.build(cam.eye);
 
@@ -2709,7 +2702,8 @@ export function mountHouseScene(target, options = {}) {
     if (!hasLabel) {
       canvas.setAttribute(
         "aria-label",
-        "Provisional estimate of the downstairs house. Drag to orbit, shift-drag or right-drag to pan, wheel to zoom. Not a survey and not authorization.",
+        `Provisional estimate of the downstairs house. ${formatAltitudeBand(house.minAltitude, house.ceiling)}. ${noFlyText(house)} ` +
+        "Drag to orbit, shift-drag or right-drag to pan, wheel to zoom. Not a survey and not authorization.",
       );
     }
   }

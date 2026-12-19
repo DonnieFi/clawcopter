@@ -313,6 +313,16 @@ function validateCommandPayload(command, payload) {
     }
   }
 
+  // ESP32 promotes 1.2f to double when encoding hover. Normalize only
+  // that exact binary32 value, before the unchanged v1 range check.
+  if (command === 'clawcopter.estimator' || command === 'clawcopter.diagnostics') {
+    const nested = command === 'clawcopter.diagnostics';
+    const sim = nested ? payload.simulation : payload;
+    if (isObject(sim) && sim.phase === 'hover' && sim.altitudeM === Math.fround(1.2)) {
+      const canonical = { ...sim, altitudeM: 1.2 };
+      payload = nested ? { ...payload, simulation: canonical } : canonical;
+    }
+  }
   const error = VALIDATORS[command](payload);
   if (error) return error;
   return { ok: true, payload };

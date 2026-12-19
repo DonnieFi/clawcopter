@@ -1,7 +1,7 @@
 // Accessible controls for the reconstructed flight and the simulated kitchen attempt.
 // No three.js and no network access live here; the scene and domain logic are injected.
 
-import { DEFAULT_HOUSE, dimensionsFromPlan, flightCeiling } from "./dimensions.js";
+import { DEFAULT_HOUSE, dimensionsFromPlan, flightCeiling, formatAltitudeBand } from "./dimensions.js";
 import {
   replayDuration,
   RECONSTRUCTION_LABEL,
@@ -26,10 +26,7 @@ export function altitudeBandLabel(dimensions) {
     Number.isFinite(dimensions?.estimated?.ceilingClearanceM)
     ? flightCeiling(dimensions.measured, dimensions.estimated)
     : NaN;
-  if (!Number.isFinite(minimum) || !Number.isFinite(ceiling)) {
-    return "ALTITUDE BAND (unavailable)";
-  }
-  return `ALTITUDE BAND (${minimum.toFixed(1)}–${ceiling.toFixed(2)} m)`;
+  return formatAltitudeBand(minimum, ceiling);
 }
 
 export function zoneLegendEntries(dimensions) {
@@ -191,6 +188,11 @@ export function mountFlightPanel(container, deps = {}) {
   status.appendChild(timeLine);
 
   const sceneHost = make("div", "cc-house-scene");
+  const doorwayCut = make("div", "cc-house-doorway-cut",
+    "Doorway blocked · Replay cuts to the next room. No crossing simulated.");
+  doorwayCut.setAttribute("role", "status");
+  doorwayCut.hidden = true;
+  sceneHost.appendChild(doorwayCut);
   const fallbackNote = make("p", "cc-house-fallback-note", "");
   fallbackNote.hidden = true;
 
@@ -202,6 +204,10 @@ export function mountFlightPanel(container, deps = {}) {
   container.appendChild(root);
 
   const frames = reconstructionKeyframes(dimensions);
+  const pathSections = playback.pathSections ?? [frames.map(frame => frame.position)];
+  if (pathSections.length > 1) {
+    labelLine.textContent += " Doorway blocked: dining and living room scenes are separate.";
+  }
   const routeCrossesBlocked =
     typeof deps.evaluateSegment === "function" &&
     frames.some((frame, i) => i > 0 &&
@@ -246,7 +252,7 @@ export function mountFlightPanel(container, deps = {}) {
       playback,
       toggles: { ...toggles },
       view: viewSelect.value,
-      path: frames.map((frame) => frame.position),
+      pathSections,
     });
     if (scene && scene.fallback === true) {
       fallbackNote.hidden = false;
@@ -258,6 +264,7 @@ export function mountFlightPanel(container, deps = {}) {
 
   function syncTimeDisplay() {
     const state = playback.getState();
+    doorwayCut.hidden = !state.doorwayCut;
     scrubber.value = String(state.timeS);
     scrubber.setAttribute("value", String(state.timeS));
     scrubber.setAttribute("aria-valuetext", `${state.timeS.toFixed(2)} seconds`);
@@ -280,6 +287,10 @@ export function mountFlightPanel(container, deps = {}) {
     showScene();
     playback.play();
     advance(0);
+    if (!frame && typeof requestAnimationFrame === "function") {
+      lastFrame = 0;
+      frame = requestAnimationFrame(tick);
+    }
   });
 
   listen(pauseButton, "click", () => {
@@ -368,12 +379,12 @@ export function mountFlightPanel(container, deps = {}) {
   let lastFrame = 0;
   let frame = 0;
   const tick = (now) => {
-    if (disposed) return;
-    if (lastFrame && playback.getState().playing) advance((now - lastFrame) / 1000);
+    frame = 0;
+    if (disposed || !playback.getState().playing) return;
+    if (lastFrame && !advance((now - lastFrame) / 1000).playing) return;
     lastFrame = now;
     frame = requestAnimationFrame(tick);
   };
-  if (typeof requestAnimationFrame === "function") frame = requestAnimationFrame(tick);
   showScene();
 
   function advance(dtSeconds) {
