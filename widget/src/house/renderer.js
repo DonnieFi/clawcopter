@@ -25,9 +25,8 @@ const COLORS = Object.freeze({
   trim: "#f7f3ea",
   teal: [0.08, 0.72, 0.64, 0.04],
   tealEdge: [0.08, 0.62, 0.56, 0.55],
-  noFly: [0.96, 0.08, 0.19, 0.24],
-  noFlyEdge: [0.88, 0.03, 0.12, 0.98],
-  noFlyStripe: [0.85, 0.03, 0.1, 0.58],
+  noFly: [0.96, 0.08, 0.19, 0.155],
+  noFlyEdge: [0.88, 0.03, 0.12, 0.62],
   barrier: "#d32f2f",
   tableBlue: [0.16, 0.43, 0.86, 0.8],
   tableRing: [0.1, 0.3, 0.72, 0.9],
@@ -1387,18 +1386,6 @@ function addRoomBands(builder, room, house) {
     builder.addQuad([p.x, b.minY, p.z], [q.x, b.minY, q.z], floorQ, floorP, COLORS.noFly);
     builder.addLine(floorP, floorQ, COLORS.noFlyEdge);
     builder.addLine([p.x, b.minY, p.z], floorP, COLORS.noFlyEdge);
-
-    // A diagonal hatch makes the restriction legible without color.
-    const dx = q.x - p.x;
-    const dz = q.z - p.z;
-    const stripes = clamp(Math.ceil(Math.hypot(dx, dz) / 0.6), 1, 32);
-    for (let j = 0; j < stripes; j += 1) {
-      builder.addLine(
-        [p.x + dx * j / stripes, b.minY, p.z + dz * j / stripes],
-        [p.x + dx * (j + 1) / stripes, floor, p.z + dz * (j + 1) / stripes],
-        COLORS.noFlyStripe,
-      );
-    }
   }
 }
 
