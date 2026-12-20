@@ -30,7 +30,7 @@ A new gift bag might be visible in a second photo. That doesn’t tell us what�
 1. **Can the drone go there?** The mission validator checks the entire proposed route. A shortcut through the kitchen fails even if it ends at the tree. Ground Station separately checks simulated 3D clearance at the doorway and around the tree’s keep-out zone.
 2. **Can the agent get the data anyway?** A [policy compiler](docs/openshell-proof/compile_spatial_policy.py) turns the approved room selection into [NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell) permissions. The inspector can read the approved inputs and write its report. It cannot read the kitchen file, rewrite the protected manifest or connect out to the network.
 
-We tested two running inspector sandboxes directly. Each allowed the input read and a temporary report write. A kitchen read, an attempt to open the manifest for writing and an outbound connection each returned **permission denied**, and the manifest hashes stayed unchanged. [How to check enforcement](docs/openshell-proof/README.md)
+We tested two running KVM-backed inspector sandboxes directly. Each allowed reading `/sandbox/input` and writing a report under `/sandbox/report`. Reading the kitchen canary file, attempting to append to `/sandbox/protected/protected-manifest.json` (both owned by UID `1000`, mode `0644` — writable/readable under normal Unix DAC), and opening an outbound connection each returned kernel **permission denied (`EACCES`, errno `13`)** from OpenShell’s Landlock policy, and independent host SHA-256 checks confirmed the manifest stayed unchanged. [How to check enforcement](docs/openshell-proof/README.md)
 
 ## Real chip, simulated flight
 
@@ -43,24 +43,31 @@ The bench and sandbox checks are separate results. A different drone took the de
 ## How it’s built
 
 - **Boundaries.** [synthetic-holly-house-v1.json](mission/maps/synthetic-holly-house-v1.json) defines the synthetic 2D map: allowed `dining-room`, `dining-living-doorway` and `living-room` (destination `living-room-bay-window-tree`), restricted `kitchen`, and excluded `stairs` and `tree-keepout`. The Rust validator ([mission/crates/mission-engine](mission/crates/mission-engine)) checks exact rational route containment against that map. Separately, the Ground Station ([widget/src/house/](widget/src/house/)) models the provisional 3D house volumes, measured doorway and ceiling dimensions, altitude floor and `treeBox` keep-out.
-- **What explicitly turns into a policy.** [compile_spatial_policy.py](docs/openshell-proof/compile_spatial_policy.py) compiles that map deterministically into [policy.yaml](docs/openshell-proof/policy.yaml) (hash `bdb1d4db…`):
+- **What explicitly turns into a policy.** [compile_spatial_policy.py](docs/openshell-proof/compile_spatial_policy.py) compiles that map deterministically into [policy.yaml](docs/openshell-proof/policy.yaml) (spatial boundary hash `bdb1d4db…`, policy file SHA-256 `936b992c…`):
   - Approved destination (`living-room-bay-window-tree` in `living-room`) → read-only `/sandbox/zones/living-tree`.
   - Denied zones (`kitchen`, `stairs`, `tree-keepout`) → omitted from Landlock altogether, with no blanket `/sandbox` or `/sandbox/zones` read.
   - Fixed sandbox rules → `/sandbox/input` and `/sandbox/protected` read-only; writes limited to `/sandbox/report`, `/tmp` and `/dev/null`; `include_workdir: false`; `landlock.compatibility: hard_requirement` as UID/GID `1000`; `network_policies: {}` (deny-all outbound egress).
   - A paired 3D descriptor can only add denials, never widen allowed zones or open network access. Polygon geometry, aircraft size, altitude and doorway clearance stay in the route and Ground Station validators ([policy.js](widget/src/house/policy.js)), not inside OpenShell.
-- **Images.** The banner is a holiday illustration, not flight footage. The two tree views above are metadata-stripped renders from the provisional 3D Ground Station reconstruction, not camera captures or a before-and-after pair. Actual inspection evidence uses ordered, neutrally named before/after photos from a separate mini drone — or locally chosen browser files that never upload.
-- **Dialogue.** The opening Auggie exchange illustrates the boundary contract, not a captured chat transcript. In a live sandbox run, [capture_dedicated_inspector.py](docs/openshell-proof/capture_dedicated_inspector.py) sends the dedicated `clawcopter-inspector` agent a neutral prompt with only `/sandbox/input` and `/sandbox/report` — no answer key or expected finding — telling it to report only what the pixels support and record any denial it hits.
+- **Honest provenance & prompt neutrality.** The banner is a holiday illustration and the two tree views are metadata-stripped provisional 3D renders; actual inspection evidence uses ordered, neutrally named images (or browser-local files that never upload). The opening Auggie exchange illustrates the boundary contract, not a chat transcript. In a live sandbox run, [capture_dedicated_inspector.py](docs/openshell-proof/capture_dedicated_inspector.py) sends the dedicated `clawcopter-inspector` agent a neutral prompt with only `/sandbox/input` and `/sandbox/report` — no answer key — requiring it to report only supported evidence and any denials it hits.
 
 ## Try it without a drone
 
-With the [local replay prerequisites](docs/north-pole-proof/REPLAY.md) installed, run from the repository root:
+Verify the Rust route validator, spatial-to-OpenShell policy compiler, and 100 OpenShell proof/tamper tests immediately from a clean checkout (requires Rust `cargo` and Python 3 with `PyYAML`/`jsonschema`; no Ollama, drone, or account needed):
+
+```sh
+cargo build --locked --manifest-path mission/Cargo.toml --bins
+cargo test --locked --manifest-path mission/Cargo.toml
+env -u NODE_PATH -u PYTHONPATH python3 -B -m unittest discover -s docs/openshell-proof -p 'test_*.py'
+```
+
+To run the full offline synthetic replay (recompiles `policy.yaml`, runs the simulated pipeline, and rejects ten tampered copies — requires [local replay prerequisites](docs/north-pole-proof/REPLAY.md) including loopback Ollama serving `qwen3.5:9b` on `127.0.0.1:11434`):
 
 ```sh
 env -u NODE_PATH scripts/north-pole-replay.sh
 ```
 
-The replay checks the compiled policy and tries ten ways to tamper with a synthetic inspection. Look for **SIMULATION VERIFIED · NOT LIVE ENFORCEMENT**. It needs no aircraft, camera or live Gateway.
+Look for **SIMULATION VERIFIED · NOT LIVE ENFORCEMENT** and **10/10 mutated temporary copies rejected**. Neither command requires an aircraft, camera, or live Gateway.
 
 [Inspection guide](docs/north-pole-proof/INSPECTION.md) · [Firmware](firmware/README.md) · [Bridge](plugin/README.md) · [Widget](widget/) · [Telemetry](docs/contract/telemetry-v1.md) · [Vision](vision/README.md)
 
-*Built for the OpenClaw Holiday Hackathon · A Clawmas Miracle · North Pole Security Award track*
+*Built for OpenClaw Challenge: Round 2 · A Clawmas Miracle · North Pole Security Award track*

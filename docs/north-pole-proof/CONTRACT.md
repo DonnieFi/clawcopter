@@ -1,10 +1,8 @@
 # North Pole proof sprint contract
 
-Status: local-only development on `development/north-pole-proof`. This document
-is the shared interface and ownership agreement for the offline synthetic
-prototype. It does not authorize publication, deployment, Gateway changes,
-hardware flashing, live OpenShell runs, real-photo processing or blind
-acceptance.
+Status: shared interface contract for the offline synthetic prototype. It does
+not authorize deployment, Gateway changes, hardware flashing, live OpenShell
+runs, real-photo processing or blind acceptance.
 
 ## One prototype, explicit boundaries
 
@@ -180,26 +178,24 @@ Required negative cases for delivery and widget:
 - resource bytes swapped between roles while declared hashes stay unchanged;
 - simulated envelope replaced with an authentic label.
 
-## File ownership (no overlapping edits)
+## Component boundaries
 
-| Owner | Paths |
+| Component | Paths |
 | --- | --- |
-| Agent 1 | `vision/**` |
-| Agent 2 | `docs/openshell-proof/**`, except any new `docs/north-pole-proof/**` files; `mission/**` only if strictly required and reported |
-| Agent 3 | `plugin/index.cjs`, `plugin/src/**`, `plugin/adapter/src/**`, `plugin/tests/**`, `plugin/INSPECTION.md`, `plugin/README.md`, `plugin/PACKAGING.md`, `plugin/openclaw.plugin.json` |
-| Agent 4 | `widget/src/**`, `widget/test/**`, `widget/README.md`, `widget/PACKAGING.md` |
-| Agent 5 | `scripts/north-pole-replay.*`, `docs/north-pole-proof/REPLAY.md`, `docs/north-pole-proof/DEMO-PREP.md`, `docs/north-pole-proof/JUDGE-CHECKLIST.md`, ignored `private/north-pole-prep/**` |
-| Lead | `docs/north-pole-proof/CONTRACT.md`, `docs/contract/**`, `plugin/browser/**`, `plugin/dist/**`, top-level README/PLAN/AGENTS, integration and final review |
+| Vision & synthetic comparison | `vision/**` |
+| OpenShell proof & mission engine | `docs/openshell-proof/**`, `mission/**` |
+| OpenClaw plugin & adapter | `plugin/index.cjs`, `plugin/src/**`, `plugin/adapter/src/**`, `plugin/tests/**`, `plugin/openclaw.plugin.json` |
+| Native Ground Station widget | `widget/src/**`, `widget/test/**` |
+| Offline replay & proof docs | `scripts/north-pole-replay.*`, `docs/north-pole-proof/**`, `docs/contract/**` |
 
-Agents may add tests only under their owned test paths. Do not edit generated
-browser assets or committed plugin bundles. Do not edit another owner’s files;
-report an interface gap to the lead instead. No agent may access
-`private/photos/dev`, sealed inputs, real household photographs, or launch live
-OpenShell/hardware/Gateway operations.
+Generated browser assets (`plugin/browser/**`) and committed plugin bundles
+(`plugin/dist/**`) are rebuilt reproducibly from `widget/src/**` and
+`plugin/adapter/src/**`. Private photographs and local operator records stay
+outside version control under git-ignored `private/`.
 
 ## Offline prototype command contract
 
-The lead will expose one command from the repository root after integration:
+Run the offline prototype from the repository root:
 
 ```sh
 scripts/north-pole-replay.sh
@@ -225,4 +221,4 @@ uses only generated/labelled synthetic images, builds the local Rust mission
 tools when needed, invokes the local photographic provider when configured and
 fails closed when it is not, verifies the full record, rejects a mutated copy,
 and prints the ordered stage labels. Clean-checkout prerequisites and expected
-output are documented by Agent 5 in `REPLAY.md`.
+output are documented in [REPLAY.md](REPLAY.md).

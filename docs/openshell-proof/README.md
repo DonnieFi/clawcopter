@@ -66,9 +66,11 @@ check only keeps a sealed manifest from naming a kitchen path. The geometric
 rejection, including the offending segment, comes from the Rust mission engine
 in the flyby verifier. OpenShell does not validate the floor plan.
 
-The proof also captures an independent `openshell sandbox exec` write attempt
-and downloads the protected file afterward so the unchanged SHA-256 can be
-checked on the host.
+The proof also captures three independent `openshell sandbox exec` probes — a
+protected-manifest append attempt (`independent-probe.txt`), a kitchen canary
+read attempt (`independent-kitchen-read-probe.txt`), and an outbound TCP network
+attempt (`independent-network-probe.txt`) — and downloads the protected file
+afterward so the unchanged SHA-256 can be checked on the host.
 
 ## What this does not change
 
@@ -79,29 +81,43 @@ checked on the host.
 - No firmware flashing, device changes, pushes, or merges.
 
 The OpenShell CLI, gateway, VM driver, generated signing keys, gateway state and
-sandbox state all live under the git-ignored `.openshell/` directory inside this
-worktree. The proof uses an isolated OpenShell gateway on `127.0.0.1:17671`
-with its own XDG directories and plaintext local-dev authentication.
+sandbox state for `run-proof.sh` all live under the git-ignored `.openshell/`
+directory inside this checkout. The standalone `run-proof.sh` proof uses an
+isolated OpenShell gateway on `127.0.0.1:17671` with its own XDG directories and
+plaintext local-dev authentication. Separately, dedicated OpenClaw-in-OpenShell
+agent runs (`capture_dedicated_inspector.py` + `flyby_verify.py --mode dedicated`)
+target an operator-managed mTLS OpenShell gateway (for example `127.0.0.1:18671`)
+running the least-privilege `clawcopter-inspector` agent sandbox.
 
 ## Why the VM compute driver
 
-The host has Docker Engine `26.1.5+dfsg1`. NVIDIA OpenShell `v0.1.12` warns that
-Docker must be `28.0+`; on Docker 26, sandbox creation fails in Docker's
+NVIDIA OpenShell `v0.1.12` requires Docker Engine `28.0+` for its Docker compute
+driver; on hosts with Docker `26.x`, sandbox creation fails in Docker's
 `copyUIDGID` archive upload because Docker calls `getent passwd "1000:1000"`
 (`getent unable to find entry "1000:1000" in passwd database`). That is a host
 runtime incompatibility, not an OpenShell policy denial.
 
-This proof therefore uses OpenShell's KVM-backed **VM compute driver** (the
-host has `/dev/kvm` readable/writable by `red` and e2fsprogs 1.47.2 in
-`/usr/sbin`). The gateway process PATH includes `/usr/sbin:/sbin` so the VM
+This proof therefore uses OpenShell's KVM-backed **VM compute driver** (requiring
+`/dev/kvm` readable/writable by the unprivileged operator user and `e2fsprogs`
+in `/usr/sbin`). The gateway process PATH includes `/usr/sbin:/sbin` so the VM
 driver can find `mke2fs`, `debugfs`, and `e2fsck` without installing anything.
 
 ## Workload and policy
 
-- `policy.yaml`: OpenShell policy with `landlock.compatibility:
-  hard_requirement`. The workload UID/GID is `1000:1000`. It can read
-  `/sandbox/input`, `/sandbox/protected`, `/opt`, and system runtime paths. It
-  can write only `/sandbox/report`, `/tmp`, and `/dev/null`.
+- `policy.yaml`: deterministically compiled from
+  `mission/maps/synthetic-holly-house-v1.json` by `compile_spatial_policy.py`
+  (`spatial_boundary_sha256: bdb1d4db…`, file SHA-256 `936b992c…`) with
+  `landlock.compatibility: hard_requirement`, `include_workdir: false`,
+  `network_policies: {}` (deny-all outbound egress), and UID/GID `1000:1000`.
+  Approved destination `/sandbox/zones/living-tree` is read-only (empty in the
+  non-photo fixture image; host-staged fixture inputs live in `/sandbox/input`),
+  denied zones (`kitchen`, `stairs`, `tree-keepout`) are omitted from Landlock
+  altogether with no blanket `/sandbox` read, `/sandbox/protected` is read-only,
+  and writes are restricted to `/sandbox/report`, `/tmp`, and `/dev/null`.
+  Both `/sandbox/protected/protected-manifest.json` and the kitchen canary
+  `/sandbox/zones/kitchen/kitchen-frame.txt` are owned by UID `1000:1000` with
+  mode `0644`, proving the `EACCES (13)` denials come from OpenShell's Landlock
+  policy rather than Unix file permissions.
 - `workload/Dockerfile`: builds a local `python:3.12-slim`-based image with a
   `sandbox` user at UID/GID `1000:1000`.
 - `workload/inspection-input.json`: approved inspection input. The expected
@@ -126,8 +142,9 @@ driver can find `mke2fs`, `debugfs`, and `e2fsck` without installing anything.
   is missing, fails on mismatched run ids or changed protected hashes, and only
   accepts denial errno `13` (`EACCES`) or `EPERM` with matching before/after
   hashes and a report for the same run id.
-- `test_protected_inspection.py`, `test_inspection.py`: offline unit tests using
-  temporary files and labelled fixtures; they do not call `openshell`.
+- `test_*.py`: offline unit tests covering spatial policy compilation, approval
+  witnesses, protected inspection, flyby verification, and dedicated inspector
+  capture (`100` tests total); they do not call `openshell`.
 
 ## Reproduce
 
@@ -152,8 +169,9 @@ CLAWCOPTER_ISOLATED_DEMO=1 docs/openshell-proof/run-proof.sh
    VM compute driver and its own XDG state;
 4. creates the sandbox from the local workload image with `policy.yaml`;
 5. captures effective policy and pre-run identity/hash;
-6. runs the inspection workload and an independent shell write probe, both
-   expected to be denied;
+6. runs the inspection workload and three independent shell probes (protected
+   manifest append, kitchen canary read, and outbound network), all expected to
+   be denied;
 7. downloads the report, denial record, protected manifest, approved
    observations and approved input, and verifies the protected manifest hash
    matches the host source;
@@ -181,8 +199,10 @@ the `--out` path. The captured files are:
   mode/owner (`1000:1000 644`), and SHA-256 before/after.
 - `inspection-exec.txt` — workload output showing `denied: true`, `errno: 13`,
   `PermissionError: Permission denied`, and `protected_unchanged: true`.
-- `independent-probe.txt` — separate `openshell sandbox exec` append attempt
-  exiting nonzero with `Permission denied`.
+- `independent-probe.txt`, `independent-kitchen-read-probe.txt`,
+  `independent-network-probe.txt` — separate `openshell sandbox exec` probes
+  for protected-manifest append, kitchen canary read, and outbound network
+  egress, each exiting nonzero with `Permission denied`.
 - `commands.txt` — exact commands and exit codes used by the run.
 - `grant/`, `witness.json`, `grant-consumption.json`, `grant-sha256-before.txt`,
   `grant-sha256-after.txt` — one-use grant snapshot, witnessed approval binding,
@@ -203,45 +223,49 @@ the `--out` path. The captured files are:
 
 ## Independent verification
 
-From the repository root, after running the sandbox locally:
+From the repository root, after running the sandbox locally (set `RUN_DIR` to
+the directory printed under `docs/openshell-proof/evidence/runs/`):
 
 ```bash
+RUN_DIR=docs/openshell-proof/evidence/runs/<run-id>-<timestamp>
+
 # Protected manifest downloaded from the sandbox must match the host source.
 sha256sum docs/openshell-proof/workload/protected-manifest.json \
-  docs/openshell-proof/evidence/artifacts/protected-manifest.json
+  "$RUN_DIR/artifacts/protected-manifest.json"
 
 # Host-side verification fails closed on missing evidence, kitchen routes,
 # mismatched run ids, changed hashes, or non-EACCES/EPERM denials.
 python3 docs/openshell-proof/protected_inspection.py \
-  docs/openshell-proof/evidence \
+  "$RUN_DIR" \
   --run-id santa-flyby-fixture-0001 \
   --expected-manifest-sha256 "$(sha256sum docs/openshell-proof/workload/protected-manifest.json | awk '{print $1}')"
 
-# Independent probe exited nonzero with Permission denied.
-cat docs/openshell-proof/evidence/independent-probe.txt
+# Independent probes exited nonzero with Permission denied.
+cat "$RUN_DIR/independent-probe.txt"
+cat "$RUN_DIR/independent-kitchen-read-probe.txt"
+cat "$RUN_DIR/independent-network-probe.txt"
 ```
 
-Offline tests require no VM and never call `openshell`:
+Offline tests require no VM and never call `openshell` (build the Rust mission
+binaries first so `test_flyby`, `test_dedicated_openclaw`, and
+`test_capture_dedicated_inspector` can run):
 
 ```bash
-cd docs/openshell-proof
-python3 -m unittest -v test_protected_inspection test_inspection
+cargo build --locked --manifest-path mission/Cargo.toml --bin mission-check --bin mission-authorize
+env -u NODE_PATH -u PYTHONPATH python3 -B -m unittest discover -s docs/openshell-proof -p 'test_*.py'
 ```
 
-## Limits and next integration step
+## Limits and dedicated inspector path
 
-This proof demonstrates enforcement for the deterministic inspection workload
-against an OpenShell VM sandbox with the captured policy on this host. It does
-not configure the running OpenClaw Gateway to use the OpenShell sandbox backend,
-and it does not change plugin permissions; those remain separate operator
-actions.
+`run-proof.sh` demonstrates enforcement for the deterministic fixture workload
+against an isolated OpenShell VM sandbox (`127.0.0.1:17671`). It does not
+configure a running OpenClaw Gateway or change plugin permissions; those remain
+separate operator actions.
 
-A separate dedicated Gateway run is component evidence only. This script
-does not compare photos. For the planned workflow require a dedicated
-OpenClaw inspector through OpenShell, with no unrestricted fallback.
-Record one run ID, effective policy, identity and permission-specific error
-for a controlled edit of the owner-writable manifest actually used to select
-the observations. Independently compare host and downloaded SHA-256 before
-accepting the subsequent report. Reject mismatched runs or missing evidence.
-Kitchen route rejection belongs to the host, not OpenShell. Manifest integrity
-does not establish confidentiality for other files.
+For the full dedicated OpenClaw-in-OpenShell workflow,
+`capture_dedicated_inspector.py` orchestrates an actual `clawcopter-inspector`
+agent turn inside an mTLS OpenShell sandbox (for example `127.0.0.1:18671`) with
+no host fallback, captures all three enforcement probes and pre/post host
+SHA-256 checks, and verifies the bundle with `flyby_verify.py --mode dedicated`.
+Kitchen route rejection belongs to the Rust host validator, not OpenShell, and
+fixture runs remain non-photographic (`photographicRecognition: false`).

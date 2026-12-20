@@ -238,15 +238,17 @@ method in fixture mode.
 
 ```bash
 cd widget
+npm ci            # installs the pinned @anomaly/tear devDependency
 node --test test/*.test.js
 ```
 
-No install is required; the tests use Node's built-in runner and a local DOM
-stub. Live tests stub `host.request`; no live Gateway, board, or network calls
-are made.
+The tests use Node's built-in runner, a local DOM stub, and `@anomaly/tear` for
+property-based checks. Live tests stub `host.request`; no live Gateway, board,
+or network calls are made.
 
 ## Scope
 
-This directory was not installed, built into a hashed Control UI bundle, added
-to a manifest, or wired to a backend Gateway method. Packaging steps are in
-`PACKAGING.md`; the host plugin must provide the `clawcopter.telemetry` RPC.
+`widget/src/` is the canonical browser UI source for the native OpenClaw
+Dashboard widget. `node widget/sync-browser.mjs` syncs it into `plugin/browser/`
+and the immutable hashed Control UI bundle is built into
+`plugin/dist/control-ui/` per `PACKAGING.md` and `plugin/PACKAGING.md`.

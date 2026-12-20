@@ -10,9 +10,9 @@ One ESP-IDF v5.5.7 image that runs:
 - A deterministic synthetic IMU feed that drives the upstream estimator at
   500 Hz. Nothing in this image drives a motor.
 
-The optional local screen is owned by a separate worker: this project excludes
-`screen.c` and `screen.h`. When `CONFIG_CLAWCOPTER_SCREEN=y`, `main/CMakeLists.txt`
-compiles `main/screen.c` and `app_main.c` calls:
+The optional local development LCD is implemented in `main/screen.c` and
+`main/screen.h` and gated behind `CONFIG_CLAWCOPTER_SCREEN=y`. When enabled,
+`main/CMakeLists.txt` compiles `main/screen.c` and `app_main.c` calls:
 
 ```c
 void screen_start(void);
@@ -47,7 +47,7 @@ Supported Gateway auth, in precedence order:
 From `firmware/`:
 
 ```bash
-docker run --rm -v "$(cd ../.. && pwd)":/work -w /work/drone/firmware \
+docker run --rm -v "$(cd ../.. && pwd)":/work -w "/work/$(basename "$(cd .. && pwd)")/firmware" \
   --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "$HOME/.espressif":/tmp/espressif-cache \
   -e IDF_COMPONENT_CACHE_DIR=/tmp/espressif-cache/component-manager \
