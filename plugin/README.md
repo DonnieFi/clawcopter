@@ -55,8 +55,9 @@ Worker boundaries and failure behavior:
 Build, typecheck and test from `plugin/`:
 
 ```bash
-tsc -p tsconfig.json --noEmit        # strict TypeScript check
-tsc -p tsconfig.json                 # rebuild dist/adapter/*.cjs
+npm install --no-package-lock --ignore-scripts
+npm run typecheck                    # strict TypeScript check
+npm run build:adapter                # rebuild dist/adapter/*.cjs
 node --test tests/*.test.cjs
 ```
 

@@ -8,14 +8,14 @@ tests.
 ## Requirements
 
 - Node.js (recent LTS/current; repository checks ran on Node 26) with built-in
-  `node:test`. The plugin has no npm dependencies and no `npm install` step is
-  required for backend tests.
-- Python 3 with the `jsonschema` package already installed for
-  `docs/contract/validate.py`; the validator installs nothing and writes nothing.
-- For plugin CLI checks: an installed `openclaw` CLI. The current tree was
-  checked with OpenClaw `2026.12.15-beta.1`; `openclaw plugins lint` works
-  offline, while `openclaw plugins validate` currently requires an esbuild dev
-  dependency (see gaps below).
+  `node:test`. Plugin backend tests require no npm install; widget Tear tests
+  use `npm ci --prefix widget` (`@anomaly/tear`) and `openclaw plugins validate`
+  uses `npm install --prefix plugin --no-package-lock --ignore-scripts`
+  (`esbuild`).
+- Python 3 with `jsonschema` and `PyYAML` installed for
+  `docs/contract/validate.py` and `docs/openshell-proof/test_*.py`.
+- For plugin CLI checks: an installed `openclaw` CLI (`openclaw plugins lint`
+  and `openclaw plugins validate`).
 - Firmware builds only: ESP-IDF `v5.5.7` (for example
   `espressif/idf:v5.5.7` via Docker) and sibling source checkouts
   `../esp-drone` and `../clawcopter-node` (relative to the repository root).
@@ -30,8 +30,9 @@ From the repository root:
 cd plugin
 node --test tests/*.test.cjs
 
-# Widget unit tests (separate owner)
+# Widget unit tests (install pinned @anomaly/tear devDependency first on a clean checkout)
 cd ..
+npm ci --prefix widget
 node --test widget/test/*.test.js
 
 # Contract fixture validation (reads only)
@@ -39,20 +40,18 @@ python3 -B docs/contract/validate.py
 ```
 
 Expected contract validator output:
-`OK: 6 valid payloads, 5 rejected invalid payloads, 7 RPC envelopes, 8 freshness cases`.
+`OK: 7 valid payloads, 6 rejected invalid payloads, 7 RPC envelopes, 8 freshness cases, 7 invocation cases, 3 inspection payloads, 6 rejected inspection payloads, 3 verification envelopes, 3 rejected verification envelopes`.
 
 Plugin CLI checks:
 
 ```bash
-openclaw plugins lint --root plugin --json
-openclaw plugins validate --root plugin --json
+npm install --prefix plugin --no-package-lock --ignore-scripts
+env -u NODE_PATH openclaw plugins lint --root plugin --json
+env -u NODE_PATH openclaw plugins validate --root plugin --json
 ```
 
-`plugins lint` completes with zero warnings. `plugins validate` currently
-reports `valid: false` because `plugin/package.json` has no `esbuild`
-devDependency; do not install dependencies or edit generated bundles unless you
-own packaging. See `plugin/PACKAGING.md` for the current packaging gaps and
-widget-source drift status.
+Both `plugins lint` and `plugins validate` complete cleanly (`valid: true`).
+See `plugin/PACKAGING.md` for bundle rebuild and manifest parity details.
 
 ## Plugin configuration and local development
 
@@ -104,9 +103,9 @@ Firmware setup details live in `firmware/README.md`; summary:
    ./scripts/build-docker.sh [/path/to/settings-dir] [build-dir]
    ```
 
-   `firmware/sdkconfig` and `firmware/sdkconfig.defaults` pin the portable-safe
-   profile, target `esp32`, 4 MiB two-slot OTA layout, and simulator timing.
-   This task did not rebuild or flash firmware.
+   `firmware/sdkconfig.defaults` pins the portable-safe profile, target
+   `esp32`, 4 MiB two-slot OTA layout, and simulator timing (`firmware/sdkconfig`
+   is generated locally and gitignored).
 
 ## Upgrade/compatibility checklist for future changes
 
@@ -117,9 +116,10 @@ change:
    `docs/contract/`.
 2. `firmware/main/openclaw_adapter.c` command handlers and payload builders.
 3. `plugin/src/allowlist.cjs` and `plugin/src/validation.cjs`.
-4. `plugin/browser/` sync from `widget/src/` (owned by the widget/packaging
-   owner) and a rebuilt immutable `plugin/dist/control-ui/<hash>/index.js`,
-   then update `plugin/openclaw.plugin.json` `controlUi.entry`.
+4. `plugin/browser/` sync from `widget/src/` via `node widget/sync-browser.mjs`
+   and a rebuilt immutable `plugin/dist/control-ui/<hash>/index.js`, then update
+   both `plugin/openclaw.plugin.json` and `plugin/dist/openclaw.plugin.json`
+   `controlUi.entry` identically.
 5. Tests in `plugin/tests/` and `widget/test/`, then re-run the offline commands
    above.
 

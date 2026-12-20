@@ -36,7 +36,7 @@ Our first real photo pair shows a dark patterned gift bag appearing just right o
 | Boundary | Test | Evidence to show |
 | --- | --- | --- |
 | ClawCopter mission policy | Request a virtual route into the kitchen | Rejected segment and reason; approved route unchanged |
-| Compiled OpenShell spatial policy | Read a restricted zone, append to the protected manifest, or reach the network | Runtime `EACCES` / network denial, matching before/after manifest hashes, and policy bytes that omit kitchen and stairs |
+| Compiled OpenShell spatial policy | Read a restricted zone, append to the protected manifest, or reach the network | Runtime `EACCES` / network denial, matching before/after manifest hashes, and policy bytes that omit `kitchen`, `stairs` and `tree-keepout` |
 | Authorized work | Finish the tree report after the denial | A readable report from the same run, with no kitchen observation |
 
 ### Architecture: from spatial boundary to OpenShell policy
@@ -44,11 +44,13 @@ Our first real photo pair shows a dark patterned gift bag appearing just right o
 Four implemented pieces, each with a narrow job:
 
 1. **Spatial boundary (3D JS + 2D Rust).** `widget/src/house/*` models 3D room volumes, the altitude band, the default `treeBox` keep-out and micro-craft doorway clearance. `mission/crates/mission-engine` performs exact rational containment inside the allowed `Zone::Allowed` union, rejects the `tree-keepout` exclusion and binds the one-use route digest.
-2. **Spatial-to-OpenShell policy compiler.** `docs/openshell-proof/compile_spatial_policy.py` deterministically compiles the room/zone boundary into `docs/openshell-proof/policy.yaml`, which is offline-linted with `openshell policy lint`. The compiled policy contains no blanket `/sandbox` read; approved `/sandbox/zones/living-tree` is read-only; restricted `/sandbox/zones/kitchen` and `/sandbox/zones/stairs` are omitted from Landlock; `/sandbox/protected` (including `/sandbox/protected/protected-manifest.json`, UID 1000, mode 0644) is read-only; `/sandbox/report` is read-write; and `network_policies: {}` denies all outbound egress.
+2. **Spatial-to-OpenShell policy compiler.** `docs/openshell-proof/compile_spatial_policy.py` deterministically compiles the room/zone boundary into `docs/openshell-proof/policy.yaml`, which is offline-linted with `openshell policy lint`. The compiled policy contains no blanket `/sandbox` read; approved `/sandbox/zones/living-tree` is read-only; denied zones (`/sandbox/zones/kitchen`, `/sandbox/zones/stairs`, and `/sandbox/zones/tree-keepout`) are omitted from Landlock; `/sandbox/protected` (including `/sandbox/protected/protected-manifest.json`, UID 1000, mode 0644) is read-only; `/sandbox/report` is read-write; and `network_policies: {}` denies all outbound egress.
 3. **Dedicated least-privilege OpenClaw inspector.** The `clawcopter-inspector` agent runs with `backend: openshell`, `workspaceAccess: none` and `allow: exec, view_image`. Operator authorization uses an HMAC-SHA256 signed witness (`approval_witness.py`) and one-use grant. Verification records three independent enforcement probes — kitchen read denied (`EACCES`/`EPERM`), protected-manifest append denied (`EACCES`/`EPERM`), and outbound network denied — and `flyby_verify.py --mode dedicated` recomputes the result; `capture_dedicated_inspector.py` provides the one-command capture path.
 4. **Native OpenClaw Ground Station + motor-free ESP32 Claw Buoy.** A single-source native Dashboard widget renders the house and delivered inspection with truthful provenance badges, 3D room/tree/altitude labels, and host-verified inspection delivery through `clawcopter.inspection`. The ESP32 runs the attitude estimator and OpenClaw node; no motors are driven.
 
 ### Acceptance: one viewing, about 90 seconds
+
+*Status: future end-to-end photographic acceptance target. The current Round 2 demo video uses two fixture records with no blind photograph claim.*
 
 Show the physical Claw Buoy with advancing estimator samples and node status,
 the 24-second synthetic cycle, tree approval and recorded pair. Show the host
@@ -75,30 +77,32 @@ commands verify offline software and the labelled synthetic replay; they do not
 claim a live bench, live OpenShell capture or blind photographic acceptance.
 
 ```sh
-# Offline replay: spatial-policy byte parity, stage labels and 10/10 mutation rejection.
-# A fresh synthetic run also expects the generated synthetic fixture pair and a
-# local loopback provider (default http://127.0.0.1:11434, model qwen3.5:9b).
-env -u NODE_PATH scripts/north-pole-replay.sh
+# 1. Build the Rust mission binaries (mission-check, mission-authorize, telemetry-worker)
+# so every Python proof test and Node integration test runs from a clean checkout.
+cargo build --locked --manifest-path mission/Cargo.toml --bins
 
-# Build the optional worker so the integration test runs too.
-cargo build --locked --manifest-path mission/Cargo.toml --bin telemetry-worker
-
-# Locate the binary even when Cargo uses a shared target directory.
+# Locate the worker binary even when Cargo uses a shared target directory.
 target_dir=$(cargo metadata --manifest-path mission/Cargo.toml --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 export CLAWCOPTER_TELEMETRY_WORKER="$target_dir/debug/telemetry-worker"
 
-# Core test gates
+# 2. Zero-LLM core test gates (no Ollama required)
 env -u NODE_PATH node --test plugin/tests/*.test.cjs widget/test/*.test.js
 env -u NODE_PATH python3 -B docs/contract/validate.py
 env -u NODE_PATH -u PYTHONPATH python3 -B -m unittest discover -s docs/openshell-proof -p 'test_*.py'
 env -u NODE_PATH -u PYTHONPATH python3 -B -m unittest discover -s scripts/tests -p 'test_*.py'
+env -u NODE_PATH -u PYTHONPATH python3 -B -m unittest discover -s vision/tests -p 'test_*.py'
 cargo test --locked --manifest-path mission/Cargo.toml
 cargo test --locked --manifest-path vision/Cargo.toml
 env -u NODE_PATH bash firmware/tests/run_host_tests.sh
 
-# Plugin packaging validation and offline policy lint
+# 3. Plugin packaging validation and offline policy lint
 npm install --prefix plugin --no-package-lock --ignore-scripts && env -u NODE_PATH openclaw plugins validate --root plugin --json
 openshell policy lint docs/openshell-proof/policy.yaml
+
+# 4. Full offline synthetic replay: spatial-policy byte parity, stage labels and
+# 10/10 mutation rejection (requires a local loopback provider at
+# http://127.0.0.1:11434 serving model qwen3.5:9b).
+env -u NODE_PATH scripts/north-pole-replay.sh
 ```
 
 `openshell policy lint` requires the OpenShell CLI on `PATH`. A saved-bundle

@@ -44,13 +44,13 @@ cargo build --release
 cargo test
 
 # Run on one synthetic observation pair:
-"$CARGO_TARGET_DIR/release/clawcopter-vision" inspect \
+"${CARGO_TARGET_DIR:-target}/release/clawcopter-vision" inspect \
   --before fixtures/dev/dev_02_added_before.png \
   --after  fixtures/dev/dev_02_added_after.png \
   --model  models/tiny_fixture.onnx --fixture-mode --json
 ```
 
-If `CARGO_TARGET_DIR` is unset the binary is under `vision/target/release/`.
+When `CARGO_TARGET_DIR` is unset, Cargo writes the binary to `target/release/` inside `vision/`.
 
 `--fixture-mode` is required for any model whose metadata declares
 `generatedFixture: true`; without it the CLI refuses to emit a report. Fixture
