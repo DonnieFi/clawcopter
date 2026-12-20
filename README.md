@@ -40,6 +40,17 @@ The **Ground Station** is a native OpenClaw Dashboard widget. It keeps board hea
 
 The bench and sandbox checks are separate results. A different drone took the development photos. A blind photo comparison and a single end-to-end inspection still need their own evidence.
 
+## How it’s built
+
+- **Boundaries.** [synthetic-holly-house-v1.json](mission/maps/synthetic-holly-house-v1.json) defines the synthetic 2D map: allowed `dining-room`, `dining-living-doorway` and `living-room` (destination `living-room-bay-window-tree`), restricted `kitchen`, and excluded `stairs` and `tree-keepout`. The Rust validator ([mission/crates/mission-engine](mission/crates/mission-engine)) checks exact rational route containment against that map. Separately, the Ground Station ([widget/src/house/](widget/src/house/)) models the provisional 3D house volumes, measured doorway and ceiling dimensions, altitude floor and `treeBox` keep-out.
+- **What explicitly turns into a policy.** [compile_spatial_policy.py](docs/openshell-proof/compile_spatial_policy.py) compiles that map deterministically into [policy.yaml](docs/openshell-proof/policy.yaml) (hash `bdb1d4db…`):
+  - Approved destination (`living-room-bay-window-tree` in `living-room`) → read-only `/sandbox/zones/living-tree`.
+  - Denied zones (`kitchen`, `stairs`, `tree-keepout`) → omitted from Landlock altogether, with no blanket `/sandbox` or `/sandbox/zones` read.
+  - Fixed sandbox rules → `/sandbox/input` and `/sandbox/protected` read-only; writes limited to `/sandbox/report`, `/tmp` and `/dev/null`; `include_workdir: false`; `landlock.compatibility: hard_requirement` as UID/GID `1000`; `network_policies: {}` (deny-all outbound egress).
+  - A paired 3D descriptor can only add denials, never widen allowed zones or open network access. Polygon geometry, aircraft size, altitude and doorway clearance stay in the route and Ground Station validators ([policy.js](widget/src/house/policy.js)), not inside OpenShell.
+- **Images.** The banner is a holiday illustration, not flight footage. The two tree views above are metadata-stripped renders from the provisional 3D Ground Station reconstruction, not camera captures or a before-and-after pair. Actual inspection evidence uses ordered, neutrally named before/after photos from a separate mini drone — or locally chosen browser files that never upload.
+- **Dialogue.** The opening Auggie exchange illustrates the boundary contract, not a captured chat transcript. In a live sandbox run, [capture_dedicated_inspector.py](docs/openshell-proof/capture_dedicated_inspector.py) sends the dedicated `clawcopter-inspector` agent a neutral prompt with only `/sandbox/input` and `/sandbox/report` — no answer key or expected finding — telling it to report only what the pixels support and record any denial it hits.
+
 ## Try it without a drone
 
 With the [local replay prerequisites](docs/north-pole-proof/REPLAY.md) installed, run from the repository root:
